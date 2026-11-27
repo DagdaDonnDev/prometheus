@@ -87,15 +87,49 @@ class KnowledgeBase:
                 return found
         return [c for c in self._fallback_chunks if c.get("domain") == domain]
 
+    def _hand_written(self, chunk: Dict) -> bool:
+        """A passage from one of the .md guides (not a downloaded book)."""
+        key = (chunk.get("domain", ""), chunk.get("source", ""))
+        cache = self.__dict__.setdefault("_guides", {})
+        if key not in cache:
+            cache[key] = bool(key[1]) and (Path(KNOWLEDGE_PATH) / key[0] / f"{key[1]}.md").exists()
+        return cache[key]
+
+    def on_page(self, source: str, page: int) -> List[Dict]:
+        """The passages on one page of a book — what's written next to a picture."""
+        if self.index.ready():
+            return self.index.on_page(source, page)
+        return [c for c in self._fallback_chunks
+                if c.get("source") == source and int(c.get("page_num", 0) or 0) == int(page)]
+
     def _init_personal_searcher(self):
-        """Lazy-init personal doc searcher to avoid circular imports."""
+        """
+        The search over documents they added themselves (Settings → Documents).
+        Its vector store is only opened if there are any: opening it imported
+        ChromaDB and loaded the embedder on the FIRST QUESTION of every run
+        (measured: 1.7 s here before the first answer could start), usually
+        for nothing. warm_personal() does it in the background at startup.
+        """
         if self._personal is None:
             try:
                 from ui.dialogs.doc_context import PersonalDocSearcher
                 self._personal = PersonalDocSearcher()
-                self._personal.initialize()
             except Exception:
                 self._personal = None
+                return
+        p = self._personal
+        if not getattr(p, "_ready", False) and not getattr(p, "_tried", False):
+            try:
+                has_docs = bool(p._index.all_docs())
+            except Exception:
+                has_docs = False
+            if has_docs:
+                p._tried = True
+                p.initialize()
+
+    def warm_personal(self):
+        """Startup (InitWorker, background thread): get the personal search ready."""
+        self._init_personal_searcher()
 
     def _load_fallback(self):
         """Load pre-chunked JSON fallback for keyword search."""
@@ -330,11 +364,20 @@ class KnowledgeBase:
         # comes first. Meaning search alone only read each passage's first
         # ~190 words and missed exact names.
         from core.library.library_index import fuse
-        wide = max(n * 3, 8)
+        from core.ai.librarian import from_heading
+        wide = max(n * 4, 12)
         by_meaning = (self._vector_search(query, domains, wide)
                       if self.ready and self.collection and self.collection.count() > 0 else [])
         by_words = self._keyword_search(query, domains, wide)
-        return fuse(by_meaning, by_words)[:n]
+        # Step 3: a passage with a heading on the subject ("## Finding North")
+        # moves up before the list is cut — by word counts alone it came 9th
+        # for "find north", under a list of mountain ranges ("North-South" ×12)
+        merged = fuse(by_meaning, by_words)
+        for r in merged:
+            if from_heading(r.get("content", ""), query, 1):
+                r["relevance"] = min(1.0, float(r.get("relevance", 0)) + 0.3)
+        merged.sort(key=lambda r: -float(r.get("relevance", 0)))
+        return merged[:n]
 
     def _score_and_format(
         self,
@@ -387,13 +430,21 @@ class KnowledgeBase:
         # reliability grade only as a tie-breaker. Sorting by the grade alone
         # let a well-graded manual push out the passage that answered it.
         from core.library.figures import wants_picture
-        from core.ai.librarian import weighted_share
+        from core.ai.librarian import from_heading, weighted_share
         picture = wants_picture(query)
         weights = self.word_weights(query)
         for r in scored:
             share = weighted_share(query, r.get("content", ""), weights)
+            # The hand-written guides (knowledge_base/<folder>/*.md) were written
+            # for exactly these questions: a small lead over old textbooks (the
+            # bench's "find north" went to a nautical-astronomy textbook)
+            guide = 0.08 if self._hand_written(r) else 0.0
+            # A section whose heading names it ("## Finding North") beats a
+            # passage that only says the word a lot — a list of mountain
+            # ranges, "North-South" a dozen times, won "find north"
+            headed = 0.15 if from_heading(r.get("content", ""), query, 1) else 0.0
             r["match"] = round(0.55 * share + 0.35 * float(r.get("relevance", 0.5))
-                               + 0.10 * r["confidence"]["score"] / 100, 3)
+                               + 0.10 * r["confidence"]["score"] / 100 + guide + headed, 3)
         scored.sort(key=lambda x: (picture and bool(x.get("image_path")), x["match"]), reverse=True)
         distinct = self._diverse(scored)
 

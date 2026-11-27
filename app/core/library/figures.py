@@ -155,7 +155,8 @@ def page_shows(domain: str, source: str, page: int, kb: Path = Path("knowledge_b
     return pages.get(str(int(page or 0)), "")
 
 
-def find_pictures(question: str, kb: Path = Path("knowledge_base"), limit: int = 2) -> List[Dict]:
+def find_pictures(question: str, kb: Path = Path("knowledge_base"), limit: int = 2,
+                  domains: Optional[List[str]] = None) -> List[Dict]:
     """
     The figure pages that show what's asked for — by what's printed on them
     (caption, labels), not by where a text passage happened to be.
@@ -167,37 +168,54 @@ def find_pictures(question: str, kb: Path = Path("knowledge_base"), limit: int =
             somewhere in the page text; then more of the words
     Returns [{"image", "domain", "source", "page", "shows"}], only pages
     whose picture file exists. Empty if no book has been scanned.
+    domains: only those book folders (the section's own — a steam-boiler
+    drawing captioned "clean… cut" came with first aid for a deep cut).
     """
     from core.ai.librarian import relevant, subject_words
     want = subject_words(question)
     if not want or not kb.is_dir():
         return []
     found = []
-    for folder in sorted(p for p in kb.iterdir() if p.is_dir()):
-        texts = _cached(_text_path(kb, folder.name))
-        for source, pages in texts.items():
-            for page, shows in pages.items():
-                low = shows.lower()
-                if not any(w[:4] in low for w in want):      # quick no (thousands of pages)
-                    continue
-                if not relevant(question, shows):
-                    continue
-                caption = shows.split("||")[0]
-                head = caption.lower()
-                in_caption = sum(1 for w in want if w[:5] in head)
-                in_text = sum(1 for w in want if w[:5] in shows.lower())
-                img = kb / folder.name / "_images" / f"{source}_p{int(page):03d}.jpg"
-                if img.exists():
-                    found.append(((in_caption, in_text), {
-                        "image": str(img), "domain": folder.name, "source": source,
-                        "page": int(page),
-                        # a caption with no real words ("84.") says nothing
-                        "shows": (lambda c: c if re.search(r"[A-Za-z]{3,}", c) else "")(
-                            caption.split("|")[0].strip().rstrip(".")[:120]),
-                        # how sure: subject words in its caption/labels, out of how many
-                        "in_caption": in_caption, "wanted": len(want)}))
+    # Quick no (18,000 pages): as many of the words' first four letters as
+    # relevant() will need — all of one or two words, half of more. "Any of
+    # them" let every page with "water" through to the slow check for
+    # "water hemlock" (~0.3 s a question).
+    need = len(want) if len(want) <= 2 else (len(want) + 1) // 2
+    heads = [w[:4] for w in want]
+    for folder in sorted(p for p in kb.iterdir() if p.is_dir() and (not domains or p.name in domains)):
+        for source, page, shows, low in _lowered(_text_path(kb, folder.name)):
+            if sum(1 for h in heads if h in low) < need:
+                continue
+            if not relevant(question, shows):
+                continue
+            caption = shows.split("||")[0]
+            head = caption.lower()
+            in_caption = sum(1 for w in want if w[:5] in head)
+            in_text = sum(1 for w in want if w[:5] in low)
+            img = kb / folder.name / "_images" / f"{source}_p{int(page):03d}.jpg"
+            if img.exists():
+                found.append(((in_caption, in_text), {
+                    "image": str(img), "domain": folder.name, "source": source,
+                    "page": int(page),
+                    # a caption with no real words ("84.") says nothing
+                    "shows": (lambda c: c if re.search(r"[A-Za-z]{3,}", c) else "")(
+                        caption.split("|")[0].strip().rstrip(".")[:120]),
+                    # how sure: subject words in its caption/labels, out of how many
+                    "in_caption": in_caption, "wanted": len(want)}))
     found.sort(key=lambda f: f[0], reverse=True)
     return [f[1] for f in found[:limit]]
+
+
+def _lowered(p: Path) -> List:
+    """A folder's figure pages as (source, page, text, text lower-cased) — kept with the file's cache."""
+    texts = _cached(p)
+    key = ("lowered", str(p))
+    hit = _cache.get(key)
+    if hit is None or hit[0] is not texts:
+        rows = [(source, page, shows, shows.lower())
+                for source, pages in texts.items() for page, shows in pages.items()]
+        _cache[key] = hit = (texts, rows)
+    return hit[1]
 
 
 def _cached(p: Path) -> Dict:

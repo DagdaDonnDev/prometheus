@@ -4,6 +4,7 @@ Make the prometheus folder self-contained — copy it to another computer
 
     python tools/make_portable.py            gather everything into the folder
     python tools/make_portable.py --check    only list what's still outside (changes nothing)
+    python tools/make_portable.py --card 32  the size check is for a 32 GB card (default 16)
 
 Step 1  AI models      both models (speaker + librarian) → prometheus/models
                        (moved from Ollama's usual folder; nothing re-downloaded)
@@ -61,6 +62,12 @@ def _size(path: Path) -> int:
 
 
 LIMIT_GIB = 14      # a 16 GB card holds ~14.5 GB as Windows counts it
+CARD_GB = 16        # --card 32 / 64 / 128: the size printed on the card or stick
+
+
+def card_limit_gib(card_gb: int) -> int:
+    """What a card of that size holds, as Windows counts it (16 GB → 14, 32 → 28, 64 → 56)."""
+    return int(card_gb * 1e9 / 2**30 * 0.94)
 
 
 def _gib(n: int) -> str:
@@ -400,7 +407,7 @@ def step_launchers(check: bool):
 
 # ── Step 6 ──────────────────────────────────────────────────────────────────
 
-def step_report():
+def step_report(card_gb: int = CARD_GB):
     from core.app.config import Config
     from core.app.paths import setup_dir
     cfg = Config.load()
@@ -410,19 +417,22 @@ def step_report():
              "again in Settings → Obsidian on the new machine")
     if setup_dir().is_dir() and not _inside(setup_dir()):
         info(f"{setup_dir()} (downloads, sources) isn't needed to run — leave it or copy it, either way")
-    # Step 6b: does it fit a 16 GB SD card / USB stick? Those hold about
-    # 14.5 GB as Windows counts it, so 14 GB is the line.
+    # Step 6b: does it fit the card / USB stick? A 16 GB one holds about
+    # 14.5 GB as Windows counts it, so 14 GB is the line (--card for bigger)
+    limit = card_limit_gib(card_gb)
     total = _size(ROOT)
     print(f"\nThe prometheus folder is {_gib(total)}.")
-    if total > LIMIT_GIB * 2**30:
-        warn(f"That's over {LIMIT_GIB} GB — it won't fit a 16 GB SD card or USB stick. Biggest parts:")
+    if total > limit * 2**30:
+        warn(f"That's over {limit} GB — it won't fit a {card_gb} GB SD card or USB stick. Biggest parts:")
         parts = sorted(((_size(d), d.name) for d in ROOT.iterdir() if d.is_dir()), reverse=True)[:5]
         for size, name in parts:
             print(f"     {_gib(size):>8}  {name}")
+        bigger = next((c for c in (32, 64, 128, 256) if total <= card_limit_gib(c) * 2**30), None)
         print("     Ways to shrink it: --gpu nvidia (or amd) keeps one graphics card's libraries;\n"
-              "     fewer voices in voices\\; delete knowledge_base\\wikipedia_full.sqlite if present.")
+              "     fewer voices in voices\\; delete knowledge_base\\wikipedia_full.sqlite if present."
+              + (f"\n     Or use a {bigger} GB card: run again with --card {bigger}" if bigger else ""))
     else:
-        ok(f"Fits a 16 GB SD card or USB stick ({_gib(LIMIT_GIB * 2**30 - total)} to spare under {LIMIT_GIB} GB)")
+        ok(f"Fits a {card_gb} GB SD card or USB stick ({_gib(limit * 2**30 - total)} to spare under {limit} GB)")
 
 
 def main() -> int:
@@ -431,10 +441,18 @@ def main() -> int:
     if "--gpu" in sys.argv:              # --gpu nvidia|amd|intel|none|auto|all
         i = sys.argv.index("--gpu")
         gpu = sys.argv[i + 1].lower() if i + 1 < len(sys.argv) else "all"
+    card = CARD_GB                       # --card 32: a bigger SD card / USB stick
+    if "--card" in sys.argv:
+        i = sys.argv.index("--card")
+        try:
+            card = int(sys.argv[i + 1])
+        except (IndexError, ValueError):
+            print("--card needs the card's size in GB, e.g. --card 32")
+            return 2
     print(f"{'Checking' if check else 'Gathering everything into'} {ROOT}\n")
     results = [step_models(check), step_ollama(check, gpu), step_voice(check), step_python(check)]
     step_launchers(check)
-    step_report()
+    step_report(card)
     if all(results):
         print("\nReady to move: copy the whole prometheus folder (Prometheus.exe + app) and "
               "double-click Prometheus.exe" if os.name == "nt" else

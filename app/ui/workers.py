@@ -157,6 +157,8 @@ class InitWorker(QThread):
         # library changes)
         try:
             self.knowledge.ensure_index(status_callback=self.status_update.emit)
+            # (personal documents' search, so the first question doesn't wait for it)
+            self.knowledge.warm_personal()
         except Exception:
             pass
 

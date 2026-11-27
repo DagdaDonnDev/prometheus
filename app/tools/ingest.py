@@ -965,7 +965,7 @@ def ingest_wikipedia_full(dump_path: Optional[str] = None, top: int = 1_000_000,
         python tools/ingest.py --download-wikipedia-full [--top 1000000]
         python tools/ingest.py --wikipedia-full <enwiki-…-multistream.xml.bz2> [--top N]
 
-    Step 1: download the multistream dump and its index (about 24 GB; resumes)
+    Step 1: download the multistream dump and its index (about 27 GB; resumes)
     Step 2: build (core/library/wiki_full.py) — two passes over the dump on every core,
             then the search index. Hours, once; running again carries on.
     """
@@ -977,7 +977,7 @@ def ingest_wikipedia_full(dump_path: Optional[str] = None, top: int = 1_000_000,
             print(f"Need both {dump.name} and {index.name} side by side.")
             return False
     else:
-        print("\n🌐 Downloading English Wikipedia (about 24 GB — resumes if cut off)")
+        print("\n🌐 Downloading English Wikipedia (about 27 GB — resumes if cut off)")
         index = download_wikipedia(base_url=wiki_full.BASE_URL, dump_name=wiki_full.INDEX_NAME,
                                    sums_name=wiki_full.SUMS_NAME)
         dump = index and download_wikipedia(base_url=wiki_full.BASE_URL, dump_name=wiki_full.DUMP_NAME,
@@ -993,7 +993,7 @@ def ingest_wikipedia_full(dump_path: Optional[str] = None, top: int = 1_000_000,
     count = wiki_full.build(dump, index, KNOWLEDGE_PATH / wiki_full.DB_NAME, top=top, workers=workers)
     if count:
         print(f"\n✅ Done. Chat and the Wikipedia section use it from now on.\n"
-              f"   The download in {dump.parent} can be deleted to free about 24 GB.")
+              f"   The download in {dump.parent} can be deleted to free about 27 GB.")
     return count > 0
 
 

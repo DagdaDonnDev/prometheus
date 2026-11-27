@@ -182,5 +182,89 @@ class TestRightPicture(unittest.TestCase):
         self.assertIn("no picture of this", out.full_prompt)
 
 
+    def test_what_the_page_says_goes_with_the_picture(self):
+        # Bench: "can you show me a picture of water hemlock" was answered as a
+        # how-to with nothing about the plant — "white flowers", then steps for
+        # drying it. Now it isn't a how-to, and the picture page's own text is read.
+        import json
+        from core.ai.llm import LLMEngine
+        from core.app.config import Config
+        from core.answers.pipeline import QueryPipeline
+        from core.library.rag import KnowledgeBase
+        from core.you.memory import Memory
+        from core.you.tabs import TabManager
+        Path("memory").mkdir(exist_ok=True)
+        Path("memory/chunks_fallback.json").write_text(json.dumps([
+            {"content": "Water hemlock grows in wet places. It has a purple-blotched hollow stem and "
+                        "small flowers in umbrella-shaped clusters. Every part is deadly.",
+             "source": "fieldguide", "domain": "plants_temperate", "page_num": 4}]))
+
+        class Fake(LLMEngine):
+            def complete(self, *a, **k):
+                return "NOT FOUND"
+        kb = KnowledgeBase()
+        # The search itself finds nothing about it (a picture page is often mostly picture)
+        kb.search = lambda query, routing_plan=None: ("", "")
+        pipe = QueryPipeline(Memory(), kb, Fake(Config()))
+        q = "can you show me a picture of water hemlock"
+        plan = pipe.route(q, "survival")
+        self.assertEqual(plan.intent.value, "explain")
+        out = pipe.prepare_knowledge(TabManager().get_tab("survival"), q, plan)
+        self.assertIn("umbrella-shaped clusters", out.full_prompt)
+        self.assertNotIn("steps as the books give them", out.full_prompt.lower())
+
+class TestPicturesWithoutAsking(unittest.TestCase):
+    """Bench: a steam-boiler drawing captioned with "clean… cut" came with first aid for a deep cut."""
+
+    def setUp(self):
+        import fitz
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old = os.getcwd()
+        os.chdir(self.tmp.name)
+        kb = Path("knowledge_base")
+        for folder, name, captions in (
+                ("steam_engines", "boilers", ["Fig. 239. Clean the deep cut in the boiler plate."]),
+                ("plants_temperate", "guide", ["Fig. 8. A clean cut.", "Figure 7. Bow drill set."])):
+            (kb / folder / "_images").mkdir(parents=True)
+            doc = fitz.open()
+            for i in range(2):
+                doc.new_page().insert_textbox(fitz.Rect(50, 50, 550, 800), "Plain text page. " * 200,
+                                              fontsize=9)
+            for caption in captions:
+                pg = doc.new_page()
+                for i in range(50):
+                    pg.draw_line((60 + i * 8, 100), (60 + i * 8, 400))
+                pg.insert_text((60, 430), caption)
+            doc.save(str(kb / folder / f"{name}.pdf"))
+            for i in range(1, 3 + len(captions)):
+                (kb / folder / "_images" / f"{name}_p{i:03d}.jpg").write_bytes(b"jpg")
+            doc.close()
+        figures.build(kb, progress=lambda *_: None)
+
+    def tearDown(self):
+        os.chdir(self.old)
+        self.tmp.cleanup()
+
+    def test_only_this_sections_books_and_the_whole_subject(self):
+        from core.ai.llm import LLMEngine
+        from core.app.config import Config
+        from core.answers.pipeline import QueryPipeline
+        from core.library.rag import KnowledgeBase
+        from core.you.memory import Memory
+        from core.you.tabs import TabManager
+
+        class Fake(LLMEngine):
+            def complete(self, *a, **k):
+                return "NOT FOUND"
+        pipe = QueryPipeline(Memory(), KnowledgeBase(), Fake(Config()))
+        tabs = TabManager()
+        q = "how do I clean a deep cut"
+        for tab in ("medical", "survival"):
+            out = pipe.prepare_knowledge(tabs.get_tab(tab), q, pipe.route(q, tab))
+            self.assertEqual(out.images, [], tab)   # boilers: not a medical book; "A clean cut": 2 of 3 words
+        q = "how do I make a bow drill"
+        out = pipe.prepare_knowledge(tabs.get_tab("survival"), q, pipe.route(q, "survival"))
+        self.assertTrue(any(i.endswith("guide_p004.jpg") for i in out.images))
+
 if __name__ == "__main__":
     unittest.main()

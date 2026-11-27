@@ -143,6 +143,15 @@ class _DbTitles:
                 self._count = int(r[0]) if r else self._db.execute("SELECT COUNT(*) FROM pages").fetchone()[0]
         return self._count
 
+    def keys_near(self, prefix: str, length: int, spread: int = 3, limit: int = 50000):
+        """Title keys starting with prefix and within `spread` letters of `length` (for misspellings)."""
+        with self._lock:
+            rows = self._db.execute("SELECT key FROM aliases WHERE key >= ? AND key < ? "
+                                    "AND length(key) BETWEEN ? AND ? LIMIT ?",
+                                    (prefix, prefix + "\uffff", length - spread, length + spread,
+                                     limit)).fetchall()
+        return [r[0] for r in rows]
+
     def keys_starting(self, prefix: str, limit: int = 30):
         """Title keys that start with prefix (shortest first) — for the Wikipedia tab."""
         with self._lock:
@@ -180,7 +189,9 @@ def closest_article(name: str) -> Optional[Tuple[str, Path]]:
         else:
             import difflib
             if isinstance(titles, _DbTitles):
-                near = [k for k, _ in titles.keys_starting(key[:2], 20000)]
+                # (the 20,000 shortest "co…" titles could all be shorter than
+                # "confucius" once there are a million of them)
+                near = titles.keys_near(key[:2], len(key))
             else:
                 near = [k for k in titles if k[:2] == key[:2]]
             near = [k for k in near if abs(len(k) - len(key)) <= 3]
@@ -385,9 +396,11 @@ def search(query: str, limit: int = 30, knowledge=None) -> List[Dict]:
     # Step 1 (the full database: exact and starts-with titles by query, not a scan)
     scored = []
     if isinstance(titles, _DbTitles):
-        for k, target in titles.keys_starting(key, limit):
+        best: Dict[str, float] = {}          # several redirects can lead to one article
+        for k, target in titles.keys_starting(key, limit * 3):
             s = 100 if k == key else 80 - min(20, len(k) - len(key)) / 2
-            scored.append((s, target, titles[target]))
+            best[target] = max(best.get(target, 0), s)
+        scored = [(s, target, titles[target]) for target, s in best.items()]
     for stem, path in ([] if isinstance(titles, _DbTitles) else titles.items()):
         if stem == key:
             s = 100

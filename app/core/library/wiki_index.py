@@ -82,14 +82,28 @@ def build_index(wiki_dir: Path = WIKI_DIR, index_path: Path = INDEX_PATH,
     return count
 
 
+# Words in nearly every article: searching inside articles for them reads the
+# whole index (measured on 250k real articles: "the" 2.2 s, ~9 s at a million).
+# The title search still finds "The Onion".
+_COMMON = {"the", "a", "an", "of", "and", "or", "in", "on", "at", "to", "for", "is", "it", "its",
+           "was", "be", "by", "as", "with", "from", "that", "this", "who", "what", "which",
+           "how", "why", "when", "where", "are", "were", "has", "have", "had", "do", "does",
+           "did", "me", "my", "you", "your", "i", "about", "tell", "can", "could", "would"}
+
+
 def _fts_query(query: str, any_word: bool = False) -> Optional[str]:
-    """Typed words → a safe FTS5 query (every word, or any word)."""
-    words = re.findall(r"\w+", query.lower())
+    """
+    Typed words → a safe FTS5 query (every word, or any word).
+    Common words are left out (none left → no inside-the-articles search);
+    the last word also matches as a start ("aristot" → Aristotle) when it has
+    4+ letters — "wa*" would match thousands of words.
+    """
+    words = [w for w in re.findall(r"\w+", query.lower()) if w not in _COMMON][:6]
     if not words:
         return None
     parts = [f'"{w}"' for w in words[:-1]]
     last = words[-1]
-    parts.append(f'"{last}"*' if len(last) >= 3 else f'"{last}"')
+    parts.append(f'"{last}"*' if len(last) >= 4 else f'"{last}"')
     return (" OR " if any_word else " ").join(parts)
 
 

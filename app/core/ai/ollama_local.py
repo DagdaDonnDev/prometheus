@@ -372,11 +372,25 @@ def _pick_port() -> int:
     return free or PORTS[-1]
 
 
+# The conversation's memory (the K/V cache) at 8 bits instead of 16: half the
+# video memory per token, so the speaker can hold twice the conversation
+# (8,192 tokens) in what 4,096 took. Ollama turns flash attention on by itself
+# where the card supports it, which this needs (docs.ollama.com/faq). It's a
+# server-wide setting, so only on our own server — never the user's Ollama.
+KV_CACHE_TYPE = "q8_0"
+
+
 def _env() -> Dict[str, str]:
     env = dict(os.environ)
     env["OLLAMA_MODELS"] = str(MODELS_DIR)
     env["OLLAMA_HOST"] = HOST
+    env.setdefault("OLLAMA_KV_CACHE_TYPE", KV_CACHE_TYPE)    # a user's own choice wins
     return env
+
+
+def compact_cache(url: str) -> bool:
+    """Is this address our own server (started with the 8-bit conversation cache)?"""
+    return bool(url) and url.rstrip("/") == URL and has_local_models()
 
 
 def start(wait: float = 0) -> bool:

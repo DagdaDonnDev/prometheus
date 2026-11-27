@@ -40,6 +40,11 @@ class Tab:
     system_prompt: str
     history: List[Dict] = field(default_factory=list)     # the CURRENT chat
     summary: str = ""
+    # How many of history's first messages the summary stands for. The
+    # messages themselves stay: the summary only fills in for what no longer
+    # fits the model's window (it used to replace them — deleted from the chat
+    # for good, so the model "couldn't remember things it previously said").
+    summary_upto: int = 0
     custom: bool = False
     # Separate chats: the current one lives in history/summary above (so the
     # rest of the app is unchanged); earlier ones are kept here, untouched —
@@ -73,7 +78,13 @@ class Tab:
             "updated": updated,
             "history": self.history,
             "summary": self.summary,
+            "summary_upto": self.summary_upto,
         }
+
+    def forget_summary_from(self, index: int):
+        """A message at `index` was removed or replaced: a summary covering it is out of date."""
+        if index < self.summary_upto:
+            self.summary, self.summary_upto = "", 0
 
     def _archive_current(self):
         """Step 1 of switching: keep the current chat (if it has anything) in the list."""
@@ -85,6 +96,7 @@ class Tab:
     def _load_record(self, record: Dict):
         self.history = record.get("history", [])
         self.summary = record.get("summary", "")
+        self.summary_upto = int(record.get("summary_upto", 0) or 0)
         self.chat_id = record.get("id", "")
         self.chat_title = record.get("title", "")
         self.chat_created = record.get("created", "")
@@ -161,6 +173,7 @@ class Tab:
             "system_prompt": self.system_prompt,
             "history": self.history,
             "summary": self.summary,
+            "summary_upto": self.summary_upto,
             "custom": self.custom,
             "chat_id": self.chat_id,
             "chat_title": self.chat_title,
@@ -178,6 +191,7 @@ class Tab:
             system_prompt=data["system_prompt"],
             history=data.get("history", []),
             summary=data.get("summary", ""),
+            summary_upto=int(data.get("summary_upto", 0) or 0),
             custom=data.get("custom", False),
             chat_id=data.get("chat_id", ""),
             chat_title=data.get("chat_title", ""),
@@ -430,7 +444,8 @@ DEFAULT_TABS = [
             "Explain from first principles. Always include safety information. "
             "Assume basic improvised equipment unless told otherwise. "
             "Cover metallurgy, basic chemistry, medicine synthesis and materials. "
-            "Include the dependency chain — what you need before you can make this."
+            "Say in a sentence what they'd need first (materials, tools, earlier steps) — "
+            "not as a separate section."
         )
     ),
     Tab(
@@ -451,6 +466,30 @@ DEFAULT_TABS = [
 ]
 
 
+def _read_saved_tabs():
+    """
+    The saved chats, or None on a first run.
+    Step 1: memory/tabs.json (read as UTF-8 — it now holds letters like é as
+            they are; the old files are plain ASCII, so they read the same)
+    Step 2: unreadable (cut off by a crash)? It's moved aside to
+            tabs.json.broken, so the next save can't overwrite it, and the
+            last good copy (tabs.json.bak) is used instead
+    """
+    for path in (TABS_PATH, TABS_PATH + ".bak"):
+        if not os.path.exists(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            if path == TABS_PATH:
+                try:
+                    os.replace(path, path + ".broken")
+                except OSError:
+                    pass
+    return None
+
+
 class TabManager:
     def __init__(self):
         self.tabs: List[Tab] = []
@@ -460,11 +499,9 @@ class TabManager:
 
     def load(self):
         """Load tabs from disk, falling back to defaults."""
-        if os.path.exists(TABS_PATH):
+        data = _read_saved_tabs()
+        if data is not None:
             try:
-                with open(TABS_PATH, "r") as f:
-                    data = json.load(f)
-
                 self.active_tab_id = data.get("active_tab_id", "prometheus")
                 saved_tabs = {t["id"]: t for t in data.get("tabs", [])}
 
@@ -476,6 +513,7 @@ class TabManager:
                         saved = saved_tabs[default_tab.id]
                         default_tab.history = saved.get("history", [])
                         default_tab.summary = saved.get("summary", "")
+                        default_tab.summary_upto = int(saved.get("summary_upto", 0) or 0)
                         default_tab.chat_id = saved.get("chat_id", "")
                         default_tab.chat_title = saved.get("chat_title", "")
                         default_tab.chat_created = saved.get("chat_created", "")
@@ -503,13 +541,29 @@ class TabManager:
             self.active_tab_id = "prometheus"
 
     def save(self):
+        """
+        Every chat, to memory/tabs.json — safely.
+        Step 1: write a new file next to it (compact: no indenting — a heavy
+                user's 11.5 MB took 113 ms on the window's thread, and it runs
+                at every message)
+        Step 2: keep the last good one as tabs.json.bak, then swap the new one
+                in. It used to write straight over the file: a crash or power
+                cut mid-save left it half-written, and every chat was lost.
+        """
         os.makedirs(os.path.dirname(TABS_PATH), exist_ok=True)
         data = {
             "active_tab_id": self.active_tab_id,
             "tabs": [t.to_dict() for t in self.tabs]
         }
-        with open(TABS_PATH, "w") as f:
-            json.dump(data, f, indent=2)
+        tmp = TABS_PATH + ".saving"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+        if os.path.exists(TABS_PATH):
+            try:
+                os.replace(TABS_PATH, TABS_PATH + ".bak")
+            except OSError:
+                pass
+        os.replace(tmp, TABS_PATH)
 
     def get_tab(self, tab_id: str) -> Optional[Tab]:
         for tab in self.tabs:

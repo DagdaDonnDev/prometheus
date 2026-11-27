@@ -195,6 +195,20 @@ QScrollArea#tabScroll { border: none; background: transparent; }
     border-left: 3px solid #f0a500;
 }
 
+/* "Show earlier messages" at the top of a long chat */
+#earlierBtn {
+    background-color: transparent;
+    color: #a7adba;
+    border: 1px solid #2b3040;
+    border-radius: 8px;
+    padding: 6px 14px;
+    font-size: 12px;
+}
+#earlierBtn:hover {
+    color: #eceef3;
+    border-color: #f0a500;
+}
+
 #bubble_user, #bubble_assistant { background-color: transparent; }
 /* Yours: a soft bubble on the right. Replies: plain text, like a page */
 #bubble_user {

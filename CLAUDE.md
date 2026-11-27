@@ -169,6 +169,110 @@ Piper TTS, Faster-Whisper STT. No network after setup.
   → companion shares it. Trace `search_ms` (breakdown + bench). Bench warms the librarian too, records
   speaker stats, checks repeats; soap must say "lye".
 
+## Second bench (owner, 2026-11-12 10:50, 19/21, median speak-start 555 ms)
+- Loop guard: `_repeat_point(text, seen: list, checked, final=False)`; `_same_point` = difflib ≥0.85 on
+  word lists, both ≥12 words (near-copies "…true meridian"/"…magnetic meridian"); `final=True` at done
+  checks the last line (no newline). Bench `check` uses the same function.
+- Bench: "source:" → `SOURCE_LINE` (a line starting "Source:"); NEVER += source 1/2/3, dependency
+  chain, "i don't have a library". `format_for_prompt` headers are "[Title — trust]" (no "Source N:").
+- `subject_words`: `_EXCLUDING` (without/except…) skips the next word (+ "or X"); `_AMOUNT`
+  (every/detail/whole/all…) ignored. Intent: PROCEDURE += every step/the steps/step to/steps for/show me
+  how; "can you show" removed (a picture ask is EXPLAIN).
+- Picture asked: `find_pictures(about)` first; the figure page's passage (`KnowledgeBase.on_page` /
+  `LibraryIndex.on_page`) inserted at the front of `used` with its image; `_pictures_for(…, found)`.
+  No caption → "say only what the library's words here say". Auto pictures: `find_pictures(…,
+  domains=tier1+tier2)`, caption needs ALL subject words (≤3) or 3/4. Passage pictures:
+  `relevant(about, page_shows, weights)`.
+- Step 7c: title-found wiki articles (label in `wiki_sources`) are always on-subject (Halo story);
+  multi-word article names → book passages must contain `_name_phrase(title)` (MTG/woodcraft).
+- `steps_block`: `from_heading(text, message, words)` (a ## heading naming the subject — all of 1–2
+  words / half of 3+, heading's own `subject_words`, skips a guide's "# Title" — to the next heading of
+  the same level), else `trim_passage`; first passage 1.5× words; "Only the steps for what they asked".
+  2nd book only if `weighted_share` ≥ 0.8× the first's. `rag._hand_written` (.md guide) +0.08 match.
+- Chemistry tab prompt: no "Include the dependency chain" (it made "Dependency Chain:" sections).
+  Something-interesting note: "from the Wikipedia in your library … using only what's written here".
+
+## "Go on" loses the thread (owner, 2026-11-27)
+- Not the history (it was sent): "go on" was routed as a NEW question — EXPLAIN by default → Training
+  Path in chemistry/electronics/build/navigation (no history there), then "Explain it simply" over
+  different passages; elsewhere CONTINUE_NOTE + FOLLOW_UP_NOTE ("explain the reasoning") fought.
+- `previous_question` skips "go on"/no-subject messages and takes a leaning question's predecessor
+  along (≤2). `pipeline.route(…, tab=)` (window + bench pass it): continue → route(prev) intent, no
+  Training Path; follow-up/leans-back/no-subject → no Training Path. prepare_knowledge: `continuing` →
+  about = prev, same intent, no brief, no FOLLOW_UP_NOTE, `continue_note(last_reply)` LAST (quotes the
+  reply's end, ≤220 chars). Companion uses continue_note too.
+- `messages_for(tab, reserve, reply_tokens)`: budget uses `llm.reply_room(intent, model)` (reply_tokens
+  + THINK_TOKENS when thinking; was config.max_tokens 300); the last reply always goes in (its tail if
+  too long); CUT_SHORT_NOTE stripped from assistant messages sent. Bench: two "go on"s + a survival one.
+
+## "Can't remember what it said" (owner, 2026-11-27)
+- Measured (stand-in replies the bench's length, turn context ~4,500 chars): at 4,096 the first reply
+  left the view by turn 5; nothing summarised until >10 messages; `apply_summary` DELETED the summarised
+  messages (`tab.history = history[n:]`) and fed 10 long ones (~20k chars) to the 4,096 librarian.
+- `ollama_local._env` sets `OLLAMA_KV_CACHE_TYPE=q8_0` (setdefault; FA is auto — docs.ollama.com/faq);
+  `compact_cache(url)` = our server. `LLMEngine.context_for(model)`: speaker on our server at full
+  power → `SPEAKER_CONTEXT` 8192, else config.context_window; used by stream/complete/warm_up/summarize
+  and `ContextManager._window`. One number per model (no reloads).
+- `Tab.summary_upto` (saved, in chat records): the summary stands for history[:upto]; messages are never
+  removed. `messages_for` sets runtime `tab._first_sent`; summary head dropped only if start == 0 and
+  upto > 0 (upto 0 + summary = legacy, stands for deleted messages). `should_summarize` = gap ≥ 2;
+  `summarise_job` → ((start, end, first msg), text) for the gap, ≤ SUMMARY_CHARS 9000 (replies ≤1200,
+  questions ≤400, YOU/THEM); `apply_summary(tab, job, text)`. `forget_summary_from(i)` on delete/
+  retry/edit. Old blocking `prepare_messages` removed. Summary prompt: "what YOU told them", 5-8 lines.
+- `ContextManager.recall(tab, topic)`: messages before `_first_sent` passing `relevant(topic)`, top 2 by
+  coverage (replies first), `trim_passage` 110 words → "From earlier in this chat…". Window + bench:
+  messages_for → recall → messages_for again with its size reserved; `trace.recall`.
+  `PreparedAnswer.topic` (= about; companion: question, or prev + message when it names nothing).
+- `wants_recall` (what did you say/tell, you said, remind me, do you remember…) → `RECALL_NOTE` last.
+  `_GENERIC` += remind/said/told/tell/earlier/before/again/mentioned/remember.
+
+## Performance pass with the real models (2026-11-27, owner: "as many improvements as possible")
+- Sandbox can run them now: Ollama 0.32.15 CPU build from conda-forge (scratchpad/ollama_pkg), models
+  pulled from registry.ollama.ai / hf.co (env "prometheus" allows registry.ollama.ai, huggingface.co,
+  hf.co, us.aws.cdn.hf.co). 4 cores: qwen3:1.7b ~15 tok/s, ~100 tok/s prompt; LFM ~22 tok/s. Confirmed
+  with the real server: 8192 × q8_0 K/V = 476 MiB, flash attention auto-enabled.
+- Test library: scratchpad/make_biglib.py (25k passages of WikiText + the .md guides, 18k figure pages)
+  + Simple English extracted (110,470). run_bench.py / ab_sampling.py drive tools/bench.py from there.
+- First question 2.1 s → 0.33 s: `KnowledgeBase._init_personal_searcher` opened ChromaDB + embedder on
+  the first search even with no personal docs; now only if `PersonalDocIndex.all_docs()`, and
+  `warm_personal()` in InitWorker. Prep per question 25–60 ms.
+- `librarian._seen`: difflib only over words with the same first 2 letters and ±3 length;
+  `subject_words` lru-cached (`_subject_words`). `figures.find_pictures`: quick-no needs the heads of
+  as many words as relevant() will (all of ≤2, half of more); `_lowered()` caches lower-cased page text.
+- `ChatView`: `SHOW_AT_ONCE` 40 + "Show earlier messages" (`#earlierBtn`, `_show_earlier` keeps the
+  scroll); 200 messages 906 → 175 ms. `append_token` buffers, `_draw_tokens` every `TOKEN_DRAW_MS` 70
+  (546 tokens: 546 draws/6 s → 55 draws/0.4 s); finish/replace_reply flush first.
+- `TabManager.save`: tabs.json.saving → os.replace, previous → tabs.json.bak, compact UTF-8
+  (`ensure_ascii=False`); `_read_saved_tabs` falls back to .bak and moves a bad file to .broken. 113 → 66 ms.
+- `LLMEngine.keep_alive()`: -1 on our own server (stopped at close), else config (30m).
+  `sampling_for(model, intent, temperature)` = the Ollama sampling options in one place.
+- Ingest stores passages as ONE line (`_clean` collapses whitespace) — `from_heading` (line-based)
+  never matched a real passage. Now `_HEADING_MARK` finds "#" marks anywhere; `_heading_words` (≤8
+  words, ends at two lowercase non-`_JOINING` words); tie → soonest + in question order. `best_part`
+  (from_heading or trim_passage) used by steps_block, loose_block, `_numbered`, format_for_prompt.
+  `_search_domains`: wide max(n×4, 12); a candidate whose heading names the subject +0.3 relevance
+  before the cut ("## Finding North" was 9th under "North-South" ×12); rerank match +0.15 too.
+- steps_block: "Use only what is written below … never fill gaps from memory" (bench: invented bow
+  drill steps, "coconut oil"); continue_note: say so instead of re-numbering. Bench `repeats_last`.
+
+## Top-1M Wikipedia, checked on the real dump (2026-11-13)
+- Session environment "prometheus" allows dumps.wikimedia.org (and online.fliphtml5.com). Dump 2026-11-07:
+  27.0 GB, index 286 MB, 259,950 streams, 25.99M index lines. A 300 MB slice (268 streams) built with
+  the real `wiki_full.build`: 7,995 articles in 79 s on 4 cores; 9.6 B/word (text 6.35 + FTS ~40%).
+- Size: 500 random streams → 6.68M articles, 3.21B cleaned words; top 1M ≈ 1,400 (by outlinks) –1,850
+  (by length) words each → 13–18 GB (~15). Everything ≈ 31 GB.
+- `clean_wikitext`: galleries/imagemaps dropped; dash/space/convert/lang/nowrap templates kept as words;
+  links innermost-first (`_INNER_LINK`, File/Image/Category/other-language → ""); double html.unescape +
+  nbsp; empty "( ; )"; ":" indents. Leftovers ~40/article → ~0.7.
+- 250k-article test DB from real bodies (5.66 GB, FTS 148 s): lookups 0.1–31 ms, FTS 30–175 ms.
+  `wiki_index._fts_query` drops `_COMMON` words ("the" took 2.2 s), prefix only for 4+ letters, ≤6 words.
+  `_DbTitles.keys_near(prefix, length)` for `closest_article` (the 20k shortest keys missed long names).
+  Search tab de-duplicates redirects to one article.
+- `make_portable --card N` → `card_limit_gib(N)` (16→14, 32→28, 64→56); report suggests a card size.
+- THE BOOK (owner's link): "The Book: The Ultimate Guide to Rebuilding Civilization" (ISBN
+  9780578377452); the fliphtml5 upload has a shadow-library file name → not downloaded. Owner's own
+  copy → knowledge_base/the_knowledge/ (read by survival, build, farming, chemistry, electronics, chat).
+
 ## Layout (reorganised 2026-11-09)
 - Root: main.py, launchers, setup/debug .bat/.sh, docs. `tools/` = runnable scripts (each chdirs to
   the project root and puts it on sys.path; `ROOT_DIR`/`ROOT` = parent.parent). `tools` is a package

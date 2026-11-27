@@ -233,8 +233,16 @@ class ConfidenceScorer:
             elif tier == "personal":
                 tier_note = " (from your personal documents — unverified)"
 
-            header = f"[Source {i+1}: {source_label}{tier_note} — {trust}]"
-            text = trim_passage(r["content"], query, max_words) if max_words else r["content"]
+            # No "Source 1:" numbering — the model repeated it ("the technique
+            # described in Source 2"); the book's name is what a person can use
+            header = f"[{source_label}{tier_note} — {trust}]"
+            # The section whose heading names it ("## Airway and Breathing" for
+            # "he's not breathing"), else the stretch around the best match —
+            # which in a guide could start in the triage list above the steps
+            # and, at 90 words on low power, end before them
+            from core.ai.librarian import from_heading
+            text = ((from_heading(r["content"], query, max_words) or trim_passage(r["content"], query, max_words))
+                    if max_words else r["content"])
             output.append(f"{header}\n{text}")
 
         return "\n\n---\n\n".join(output)

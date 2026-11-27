@@ -153,5 +153,11 @@ class TestPortable(unittest.TestCase):
         self.assertFalse((self.root / "Prometheus.bat").exists())
 
 
+    def test_card_sizes(self):
+        # The owner's top-1M Wikipedia (~15 GB) needs a bigger card than 16 GB
+        self.assertEqual(mp.card_limit_gib(16), 14)          # as before
+        self.assertEqual(mp.card_limit_gib(32), 28)
+        self.assertEqual(mp.card_limit_gib(64), 56)
+
 if __name__ == "__main__":
     unittest.main()

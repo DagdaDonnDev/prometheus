@@ -39,24 +39,59 @@ THINK_TOKENS = 1200          # room for the reasoning before the answer
 CUT_SHORT_NOTE = "\n\n*(That's where I had to stop — say \"go on\" for the rest.)*"
 
 
-def _repeat_point(text: str, seen: set, checked: list) -> Optional[int]:
-    """
-    Where a repeated line starts in `text` (None if no line repeats). Lines
-    are compared without their numbering ("4. Use the sun…" = "5. Use the
-    sun…"); only lines of 30+ characters count, so "- Wear gloves." twice
-    is fine.
-    """
+def _line_key(line: str) -> str:
+    """A line without its numbering, case or end punctuation ("4. Use the sun…" = "5. use the sun")."""
     import re
+    key = re.sub(r"^[\W\d]*(?:step\s*\d+\W*)?", "", line.lower())
+    return " ".join(key.split()).rstrip(" .:;,")
+
+
+def _same_point(a: str, b: str) -> bool:
+    """
+    Two long lines saying the same thing with a word or two swapped — the
+    bench's loop: "…determine the direction of the meridian", "…of the true
+    meridian", "…of the magnetic meridian". Needs 12+ words each, so short
+    parallel steps ("Wash it in cold water" / "…warm water") are left alone.
+    """
+    import difflib
+    wa, wb = a.split(), b.split()
+    if min(len(wa), len(wb)) < 12 or abs(len(wa) - len(wb)) > max(len(wa), len(wb)) * 0.2:
+        return False
+    return difflib.SequenceMatcher(None, wa, wb, autojunk=False).ratio() >= 0.85
+
+
+def sampling_for(model: str, intent: str, temperature: float) -> dict:
+    """How the model picks its words (Ollama options), in one place."""
+    if "lfm" in (model or "").lower():
+        # The librarian: Liquid's own settings for LFM2.5 (its model card) —
+        # it extracts facts, so it should stay literal
+        return {"temperature": min(temperature, 0.1), "top_k": 50, "repeat_penalty": 1.05}
+    return {
+        "temperature":    temperature,
+        "top_p":          0.9,
+        "repeat_penalty": 1.1,   # Reduce repetitive phrasing
+        "repeat_last_n":  256,   # …over whole steps, not just the last 64 tokens
+    }
+
+
+def _repeat_point(text: str, seen: list, checked: list, final: bool = False) -> Optional[int]:
+    """
+    Where a repeated line starts in `text` (None if no line repeats).
+    Step 1: take the lines finished since the last check (with final=True,
+            the last line too — it has no newline after it)
+    Step 2: a line of 30+ characters said before, numbering aside → there
+    Step 3: a long line that's the same as an earlier one bar a word or two → there
+    "- Wear gloves." twice is fine (too short to count).
+    """
     start = checked[0]
-    end = text.rfind("\n")
+    end = len(text) if final else text.rfind("\n")
     pos = start
     for line in text[start:end].split("\n"):
-        key = re.sub(r"^[\W\d]*(?:step\s*\d+\W*)?", "", line.lower())
-        key = " ".join(key.split()).rstrip(" .:;,")
+        key = _line_key(line)
         if len(key) >= 30:
-            if key in seen:
+            if key in seen or any(_same_point(key, old) for old in seen):
                 return pos
-            seen.add(key)
+            seen.append(key)
         pos += len(line) + 1
     return None
 
@@ -195,7 +230,7 @@ class LLMEngine:
         in_think = False      # inside a <think> block a model wrote anyway
         think = self.thinks(model, intent)
         told_thinking = False
-        seen_lines: set = set()      # finished lines so far (loop guard)
+        seen_lines: list = []        # finished lines so far (loop guard)
         checked = [0]                # how far full_response has been checked
 
         try:
@@ -205,16 +240,13 @@ class LLMEngine:
                     {"role": "system", "content": system_prompt}
                 ] + messages,
                 "stream": True,
-                "keep_alive": self.config.keep_alive,
+                "keep_alive": self.keep_alive(),
                 **({"think": True} if think else _thinking_off(model)),
                 "options": {
-                    "num_ctx":     self.config.context_window,
+                    "num_ctx":     self.context_for(model),
                     # thinking uses up reply tokens too — give it room
                     "num_predict": self.reply_tokens(intent) + (THINK_TOKENS if think else 0),
-                    "temperature": temperature,
-                    "top_p":       0.9,
-                    "repeat_penalty": 1.1,  # Reduce repetitive phrasing
-                    "repeat_last_n": 256,   # …over whole steps, not just the last 64 tokens
+                    **sampling_for(model, intent, temperature),
                 }
             }
 
@@ -259,9 +291,13 @@ class LLMEngine:
                                         return
 
                             if data.get("done"):
+                                # The last line has no newline after it: check it too
+                                cut = _repeat_point(full_response, seen_lines, checked, final=True)
+                                if cut is not None:
+                                    full_response = full_response[:cut].rstrip()
                                 # Hit the length limit mid-reply: say so, so it
                                 # doesn't just stop mid-step ("go on" continues)
-                                if data.get("done_reason") == "length" and full_response.strip():
+                                elif data.get("done_reason") == "length" and full_response.strip():
                                     note = CUT_SHORT_NOTE
                                     full_response += note
                                     on_token(note)
@@ -304,8 +340,8 @@ class LLMEngine:
                 "messages": ([{"role": "system", "content": system_prompt}] if system_prompt else [])
                             + [{"role": "user", "content": "hi"}],
                 "stream": False,
-                "keep_alive": self.config.keep_alive,
-                "options": {"num_ctx": self.config.context_window, "num_predict": 1},
+                "keep_alive": self.keep_alive(),
+                "options": {"num_ctx": self.context_for(model), "num_predict": 1},
             }, timeout=120)
             return True
         except Exception:
@@ -335,14 +371,12 @@ class LLMEngine:
                 {"role": "user",   "content": prompt},
             ],
             "stream": False,
-            "keep_alive": self.config.keep_alive,
+            "keep_alive": self.keep_alive(),
             **_thinking_off(model),
             "options": {
-                "num_ctx":        self.config.context_window,
+                "num_ctx":        self.context_for(model),
                 "num_predict":    max_tokens,
-                "temperature":    temperature,
-                "top_p":          0.9,
-                "repeat_penalty": 1.1,
+                **sampling_for(model, "", temperature),
             },
         }
         r = requests.post(f"{self.base_url}/api/chat", json=payload, timeout=timeout)
@@ -374,6 +408,48 @@ class LLMEngine:
                 and intent != "emergency" and bool(_thinking_off(model))
                 and not getattr(self.config, "low_power_active", False)
                 and not getattr(self, "thrashing", False))
+
+    # The speaker's window when our own Ollama runs with the 8-bit conversation
+    # cache (core/ai/ollama_local.KV_CACHE_TYPE): twice the chat in the same
+    # video memory. Owner: "it has a very hard time remembering things it
+    # previously said" — at 4,096 tokens, three long answers and one
+    # question's library passages filled it.
+    SPEAKER_CONTEXT = 8192
+
+    def keep_alive(self):
+        """
+        How long Ollama keeps the models loaded after a message. Our own
+        server: for as long as the app is open (it's stopped when the app
+        closes) — after 30 idle minutes the next message used to wait 1.5–3 s
+        for both models to load again. Someone else's Ollama: the setting
+        (30 minutes), so the models don't stay in memory after we close.
+        """
+        from core.ai import ollama_local
+        if ollama_local.compact_cache(getattr(self, "_base_url", "") or ""):
+            return -1
+        return self.config.keep_alive
+
+    def context_for(self, model: str = "") -> int:
+        """
+        num_ctx for this model. Always the same number for the same model —
+        a different one makes Ollama reload it.
+        Step 1: the librarian, low power, or someone else's Ollama → the
+                usual window (config.context_window, 4,096)
+        Step 2: the speaker on our own server at full power → 8,192
+        """
+        from core.ai import ollama_local
+        base = int(getattr(self.config, "context_window", 4096) or 4096)
+        speaker = getattr(self.config, "speaker_model", "")
+        if (model or speaker) != speaker or getattr(self.config, "low_power_active", False):
+            return base
+        if not ollama_local.compact_cache(getattr(self, "_base_url", "") or ""):
+            return base
+        return max(base, self.SPEAKER_CONTEXT)
+
+    def reply_room(self, intent: str = "", model: str = "") -> int:
+        """Tokens this reply may use, thinking included — kept free in the model's window."""
+        model = model or getattr(self.config, "speaker_model", "")
+        return self.reply_tokens(intent) + (THINK_TOKENS if self.thinks(model, intent) else 0)
 
     def reply_tokens(self, intent: str = "") -> int:
         """How long a reply may be: longer for steps and explanations,
@@ -412,16 +488,17 @@ class LLMEngine:
                     "content": (
                         "Summarise this conversation as notes for yourself, so you can carry on "
                         "with it later. Keep every name, number and place; what they said about "
-                        "themselves and their situation; what was answered or decided; and what "
-                        "they were asking about last. 4-6 short lines of plain facts, no comments:"
+                        "themselves and their situation; what YOU told them — the advice, steps, "
+                        "amounts and names you gave, a few words each; what was decided; and what "
+                        "they were asking about last. 5-8 short lines of plain facts, no comments:"
                         "\n\n" + conversation_text
                     )
                 }],
                 "stream": False,
-                "keep_alive": self.config.keep_alive,
+                "keep_alive": self.keep_alive(),
                 "options": {
-                    "num_ctx":     self.config.context_window,
-                    "num_predict": 200,
+                    "num_ctx":     self.context_for(model),
+                    "num_predict": 260,
                     "temperature": 0.2,   # Very low — factual summary
                     "repeat_penalty": 1.1,
                 }

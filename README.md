@@ -36,7 +36,7 @@ A self-contained AI assistant that works when everything else fails. Built for o
 | **Memory (RAM)** | 8 GB | 16 GB |
 | **Processor** | 4 cores, 64-bit, AVX2 (most CPUs from ~2015) | 6–8 cores, recent |
 | **Graphics** | none — the models run on the processor, slower | NVIDIA with 6 GB+ video memory (RTX 2060 / 3050 or newer) |
-| **Storage** | 16 GB free (the portable folder is ~13 GB) | an SSD, or a USB 3 stick / card |
+| **Storage** | 16 GB free (the portable folder is ~13 GB; ~28 GB with the 1-million-article Wikipedia) | an SSD, or a USB 3 stick / card |
 | **System** | Windows 10/11 64-bit or Linux | same |
 
 In use it takes about 4.5–5.5 GB of memory: the speaker (~2 GB) and the
@@ -185,7 +185,10 @@ and don't depend on where the folder is. On the new computer just double-click
 
 **Size.** It's meant to fit a 16 GB SD card or USB stick (about 14.5 GB as
 Windows counts it), so `make_portable` ends by checking the folder is under
-14 GB and, if not, lists the biggest parts. The largest is usually `ollama\`:
+14 GB and, if not, lists the biggest parts. With the 1-million-article
+Wikipedia (~15 GB) it needs a bigger card: `python tools/make_portable.py
+--card 32` checks against a 32 GB one (28 GB as Windows counts it; `--card 64`
+→ 56 GB), and the check suggests the card size that would fit. The largest is usually `ollama\`:
 Ollama brings graphics-card libraries for both NVIDIA and AMD so the folder
 works on any PC; the sizes are listed. If you know which card it'll run on,
 `python tools/make_portable.py --gpu nvidia` (or `amd`, `intel`) keeps only that
@@ -340,21 +343,31 @@ Voice (Piper, Faster-Whisper) is desktop-only for now.
 ```bash
 python tools/ingest.py --download-wikipedia-full
 ```
-- Downloads the full English Wikipedia once (about 24 GB, into
+- Downloads the full English Wikipedia once (about 27 GB, into
   `prometheus_setup/`; resumes if cut off, checked against Wikimedia's checksum).
+  Have about 45 GB free while it builds (the download + the result).
 - Keeps the **1,000,000 most linked-to articles** — the things people actually
   know about, from Titanfall 2 and BT-7274 to every country, film and band you'd
   ask about. Disambiguation pages, talk pages and "References/See also"
   sections are left out; very long articles are kept to 5,000 words.
 - Redirects become other names for the article: "BT-7274" finds *Titanfall 2*.
 - Everything goes into one file, `knowledge_base/wikipedia_full.sqlite`
-  (roughly 10 GB), with full-text search built in.
-- Takes a few hours, once, using every CPU core but one. **You can stop it
-  and run the same command again — it carries on where it stopped.**
-- Afterwards the 24 GB download can be deleted.
+  (**about 15 GB** — measured on 500 random pieces of the real dump: the top
+  million average ~1,400–1,850 words each, 13–18 GB in all), with full-text
+  search built in. All 6.7 million articles would be ~31 GB.
+- Takes an hour or more, once, using every CPU core but one (a 300 MB slice
+  of the real dump: 8,000 articles in 79 s on 4 cores). **You can stop it and
+  run the same command again — it carries on where it stopped.**
+- Afterwards the 27 GB download can be deleted.
+- The text is cleaned of wiki markup: picture captions, galleries, `&nbsp;`,
+  empty "( ; )" left where pronunciations were are gone; dashes and units stay
+  ("1809 – 1865", "100 C"). Checked on real articles (Anarchism, Albedo,
+  Abraham Lincoln…): leftovers went from ~40 per article to almost none.
+- Searches stay quick: on a 250,000-article test copy built from real
+  articles, title lookups took 0.1–12 ms and searches inside articles 30–150 ms.
 
 ```bash
-python tools/ingest.py --download-wikipedia-full --top 500000      # a smaller one (~5 GB)
+python tools/ingest.py --download-wikipedia-full --top 500000      # a smaller one (~10 GB)
 python tools/ingest.py --wikipedia-full path/to/enwiki-…-multistream.xml.bz2   # a dump you already have
 ```
 When it's there, chat, the librarian and the Wikipedia section use it instead
@@ -639,7 +652,13 @@ picture of water hemlock", "a diagram of a bow drill") looks for the figure
 page whose **caption or labels name it** ("Fig. 9-5. Water hemlock"), in any
 book — not the page some text about it came from. The reply is told which
 picture is shown (or that there's none), so it doesn't say it can't show
-pictures above one. Which pages have figures, and what's printed on them, is
+pictures above one. Asking for a picture isn't a how-to ("can you show me a
+picture of water hemlock" got "steps" for drying the plant); the text printed
+on the picture's page goes with it, so the reply describes it from the book,
+not from imagination. Pictures that come **without asking** are only from the
+section's own books and only when the caption names the whole subject
+("Figure 7. Bow drill") — a steam-boiler drawing captioned "clean … cut" came
+with first aid for a deep cut. Which pages have figures, and what's printed on them, is
 kept in `knowledge_base\<folder>\_images\figures.json` and
 `figure_text.json`, done by every library update; for books already in your
 library, run once (seconds per book, no re-indexing — run it again if you ran
@@ -656,7 +675,8 @@ never overwritten. Filled in after every library update, or on its own with
 
 ### Follow-up questions
 "why?", "yes but why", "are you sure?" and other short follow-ups keep the
-sources of the answer they're about, and the model is told to explain its
+sources of the answer they're about (and never go to the Training Path, which
+only sees the one message), and the model is told to explain its
 reasoning from them — or say plainly if the sources don't back it up.
 
 ### Speed
@@ -668,11 +688,36 @@ falling back. Prometheus now always talks to `127.0.0.1` for a local Ollama
 A reply also waits for the model to read its instructions before the first word.
 These are now small: about 250 tokens for the chat tab (was ~2,600) and about
 1,500 for knowledge tabs (was ~3,300; library passages are trimmed to the part
-that matches your question). The model is kept loaded for 30 minutes, warmed up
-at startup, and always run with the same context size, so Ollama never reloads
-it between messages. Hover a reply's timing stamp, or open the Developer panel's
+that matches your question). The models are warmed up at startup, kept loaded
+for as long as the app is open (on Prometheus's own Ollama, which stops when
+you close it — elsewhere for 30 minutes, so after a break the next message used
+to wait 1.5–3 s for both to load again), and always run with the same context
+size, so Ollama never reloads them between messages. Hover a reply's timing stamp, or open the Developer panel's
 Patterns tab, to see where the time went: preparation, model load, reading the
 prompt (with its size), and writing.
+
+**Measured on a library the size of yours (25,000 passages, 18,000 picture
+pages, 110,000 Wikipedia articles) — the app's own work, before the model:**
+
+- **The first question after starting** took 2.1 s to prepare: the search over
+  your own documents opened its database then (ChromaDB plus the meaning
+  model), even with no documents. It now only opens if you've added some, in
+  the background at startup — **0.33 s**.
+- **Every question**: the picture search spell-checked every word of thousands
+  of picture pages. It now only compares likely spellings and checks each
+  page's words cheaply first — preparing an answer takes **25–60 ms** (was up
+  to ~300 ms with a picture request).
+- **A reply as it streams** redrew the whole formatted text for every word —
+  6 seconds of drawing over a long answer (25 ms a word by the end, while a
+  graphics card writes one every ~7 ms), so the window fell behind the model
+  and stuttered. Words are now drawn together every 70 ms: **0.4 s** for the
+  same answer.
+- **Opening a long chat** drew every message: 0.9 s for 200. It draws the
+  newest 40 (**0.18 s**); *Show earlier messages* at the top adds 40 more.
+- **Saving** (at every message) writes a new file and swaps it in, keeping the
+  last good copy as `memory/tabs.json.bak` — it used to write straight over
+  the file, so a crash mid-save lost every chat. A damaged file is set aside as
+  `tabs.json.broken` and the last good copy is used. Compact and 40% quicker.
 
 ### Speak-start timing
 Replies stream straight into the voice, so you hear an answer as soon as the
@@ -792,9 +837,18 @@ A question that needs the library goes:
    itself. It's told not to write links, file names or "Source:" lines — the
    sources are shown under the answer
 
-**How-to questions** ("how do I make lye", "how do I build…") skip the
-librarian: the speaker gets the books' own steps, complete and in order, from
-the line that matches. The librarian's summaries of steps lost or mixed them
+**How-to questions** ("how do I make lye", "how do I build…", "give me every
+step…") skip the librarian: the speaker gets the books' own steps, complete
+and in order — from the **heading that names it** to the end of that section
+("## Step 1 — Making Lye from Wood Ash" up to "Step 2 — Preparing Fat"), else
+from the line that matches. It's told to give only the steps asked for (the
+bench's lye answer ran on into making the soap, after the text it read had
+been cut at step 2). A second book's steps go in only if that book is as much
+about it as the first. (The library stores each page as one line of words, and
+the heading search first only looked at line starts — it never matched a real
+passage. It now finds the "#" headings anywhere in the text.) If the books
+don't actually give the steps, it says so instead of making them up — with
+one sentence on a bow drill in a test library it had invented seven steps. The librarian's summaries of steps lost or mixed them
 (the bench: soap "with lemon juice" and no lye). It's about a second quicker
 too. Other questions (what, why, tell me about) still go through the librarian.
 
@@ -806,19 +860,41 @@ numbered scripts around two facts — a 1.7B model lost the facts and repeated
 the scripts ("Source status: …", "My sources disagree…") in its replies.
 
 **Emergencies** get the passage from the heading that matches onward
-("If person is unconscious and not breathing: 1. Tilt head back…"); it used
-to be cut off right before the steps.
+("## Airway and Breathing — If person is unconscious and not breathing: 1. Tilt
+head back…"); it used to start in the triage list above and, at 90 words on
+low power, end before the steps. Every library passage starts at the section
+whose heading names the question when there is one.
 
 **Wikipedia** answers use the part of the article your question is about:
-"what's the story of it?" gets the plot, not just the opening paragraph.
+"what's the story of it?" gets the plot, not just the opening paragraph. An
+article found by its name always counts as on the subject, whatever words the
+question uses. A book counts for a named thing only if it names it ("Magic:
+The Gathering", not a woodcraft book's "gathering" and "magic").
+
+**What it's about.** "Find north **without a compass**": a compass isn't the
+subject, so the navigation guide's Polaris and shadow-stick methods count
+(a nautical-astronomy textbook full of compasses won before). "Every", "in
+detail", "whole" say how much you want, not what about. The hand-written
+guides get a small lead over old textbooks — they were written for exactly
+these questions.
 
 **Long answers.** Step-by-step and explaining answers may run to about 650
 tokens (chat stays at 300, so it stays quick). If a reply still hits the
 limit it says so — *"say 'go on' for the rest"* — and **go on** / **continue**
-picks up where it stopped instead of starting again. Replies show as
+picks up where it stopped instead of starting again. "Go on" is answered as
+the same kind of answer as the question it continues (a how-to stays a
+how-to, from the same books), and the model is shown the end of its last
+reply so it knows where to carry on; a second "go on" still knows the
+subject. (It used to be treated as a new question: in Chemistry, Electronics,
+Build and Navigation it went to the Training Path, which can't see the chat,
+then got "explain it simply" over different passages.) The room kept free for
+the reply now matches how long it may be — long answers used to push the
+start of the chat out of the model's window while they were written. Replies show as
 formatted text: numbered steps, **bold**, headings (they used to show the raw
 `**` and `###`). If a reply starts repeating a step, it's stopped there (the
-bench caught the same step three times over).
+bench caught the same step three times over) — near-copies too ("…the
+direction of the meridian", "…of the true meridian", "…of the magnetic
+meridian"), and the last line as well.
 
 **Think it through** (Settings → Model, off by default): on hard questions —
 steps, explanations, diagnosis — the speaker reasons before answering
@@ -930,11 +1006,32 @@ On every close: silent backup to `memory/backups/`. Keeps last 30 backups.
 On startup: validates all JSON files — auto-restores from latest clean backup
 if any file is corrupted. ~5MB total backup footprint.
 
-### Rolling Conversation Summaries
-History never fills the context window. When any tab exceeds 20 messages (or
-its messages fill half the window), the oldest 10 are summarised into short
-notes — every name, number and place, what you said about yourself, what was
-decided, and what you were asking about last.
+### Remembering the conversation
+Owner: *"it has a very hard time remembering things it previously said"*.
+Four things changed:
+
+- **Twice the room.** Prometheus's own Ollama server keeps the conversation's
+  memory at 8 bits instead of 16 (`OLLAMA_KV_CACHE_TYPE=q8_0` — half the video
+  memory per word), so the speaker holds **8,192 tokens** of chat in what 4,096
+  took. Low-power mode and someone else's Ollama stay at 4,096. Before, three
+  long answers plus one question's library passages filled it.
+- **Nothing is deleted.** The summary used to *replace* the oldest messages —
+  they vanished from the chat and the model for good. Now every message stays
+  (and stays on screen); the summary only stands in for what no longer fits,
+  and is written in the background as soon as anything leaves the model's
+  view (it used to wait for 10+ messages, so for a while answers just
+  disappeared). It keeps what **it told you** — the advice, steps, amounts
+  and names — as well as what you said; each summary reads no more than the
+  small model can hold at once (ten long answers went in together before, and
+  it only saw the end).
+- **Earlier lines come back.** When a question touches something said earlier
+  that's no longer in the model's view, the matching lines go with the
+  question ("From earlier in this chat… You said: '5 drops of iodine per
+  canteen…'"). "What did you tell me about…", "remind me what you said…", "do
+  you remember…" are answered from the conversation, not the books.
+- **The reply's room is real.** The space kept free in the window matches how
+  long the reply may be (650 tokens for steps, more when thinking it through),
+  not 300.
 
 ---
 
@@ -980,6 +1077,7 @@ For a go-bag device, add a small e-ink or sunlight-readable screen.
 | Sentence-transformers embedding model | ~90MB |
 | ChromaDB vector index | ~1.9GB+ |
 | Knowledge base (after bootstrap + ingest) | ~1.9GB–2GB |
+| English Wikipedia, top 1M articles (optional) | ~15GB (27GB download, deletable) |
 | App code + UI | ~2MB |
 | **Total typical | ~5GB** |
 

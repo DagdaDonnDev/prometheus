@@ -142,9 +142,9 @@ INTENT_PATTERNS = {
         "bleeding and", "bleed and",
     ],
     Intent.PROCEDURE: [
-        "how do i", "how to", "steps to", "step by step",
-        "instructions for", "process for", "what do i do",
-        "how should i", "can you show", "walk me through",
+        "how do i", "how to", "steps to", "step by step", "step to", "steps for",
+        "every step", "the steps", "instructions for", "process for", "what do i do",
+        "how should i", "show me how", "walk me through",
         "how can i", "what is the procedure", "how do you",
     ],
     Intent.IDENTIFY: [

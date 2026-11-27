@@ -229,6 +229,8 @@ class ChatView(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._shown_from = 0              # first message drawn (long chats: the newest only)
+        self._earlier_btn = None
         self._current_bubble: MessageBubble = None
         self._welcome = None
         # Set by the window: returns True while the situation check hasn't been done
@@ -294,12 +296,17 @@ class ChatView(QWidget):
 
         self._clear_messages()
 
-        for msg in tab.history:
+        # Only the newest messages are drawn; "Show earlier messages" adds
+        # more. Chats are never cut now, and drawing 200 messages froze the
+        # window for ~0.9 s every time the chat was opened.
+        self._shown_from = max(0, len(tab.history) - self.SHOW_AT_ONCE)
+        for msg in tab.history[self._shown_from:]:
             bubble = self._new_bubble(msg["role"], msg["content"])
             bubble.msg = msg
             self._messages_layout.insertWidget(
                 self._messages_layout.count() - 1, bubble
             )
+        self._update_earlier_button()
 
         # Empty tab → welcome panel. The situation check is only offered in
         # Survival, so someone who just wants to chat isn't pushed into it.
@@ -314,6 +321,44 @@ class ChatView(QWidget):
 
         QTimer.singleShot(50, self._scroll_to_bottom)
 
+    SHOW_AT_ONCE = 40
+
+    def _update_earlier_button(self):
+        """The "Show earlier messages" button at the top, while there are any."""
+        btn = getattr(self, "_earlier_btn", None)
+        if self._shown_from <= 0:
+            if btn is not None:
+                btn.hide()
+                btn.setParent(None)
+                btn.deleteLater()
+                self._earlier_btn = None
+            return
+        if btn is None:
+            btn = QPushButton()
+            btn.setObjectName("earlierBtn")
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(self._show_earlier)
+            self._messages_layout.insertWidget(0, btn, 0, Qt.AlignHCenter)
+            self._earlier_btn = btn
+        btn.setText(f"Show earlier messages ({self._shown_from} more)")
+
+    def _show_earlier(self):
+        """Step 1: draw the next older messages above the ones shown.
+        Step 2: keep the view where it was (the new ones are above it)."""
+        tab = self._current_tab
+        if tab is None or self._shown_from <= 0:
+            return
+        bar = self._scroll.verticalScrollBar()
+        before = bar.maximum() - bar.value()
+        start = max(0, self._shown_from - self.SHOW_AT_ONCE)
+        for i, msg in enumerate(tab.history[start:self._shown_from]):
+            bubble = self._new_bubble(msg["role"], msg["content"])
+            bubble.msg = msg
+            self._messages_layout.insertWidget(1 + i, bubble)      # under the button
+        self._shown_from = start
+        self._update_earlier_button()
+        QTimer.singleShot(0, lambda: bar.setValue(max(0, bar.maximum() - before)))
+
     def _hide_welcome(self):
         """The first message replaces the welcome panel."""
         if self._welcome is not None:
@@ -322,7 +367,9 @@ class ChatView(QWidget):
             self._welcome = None
 
     def _clear_messages(self):
+        self._pending_tokens = ""                 # (words of a reply that was stopped)
         self._welcome = None
+        self._earlier_btn = None          # (deleted with the rest below)
         self.hide_researching()
         layout = self._messages_layout
         while layout.count() > 1:
@@ -371,13 +418,31 @@ class ChatView(QWidget):
         )
         QTimer.singleShot(50, self._scroll_to_bottom)
 
+    # Words as they arrive are drawn together, at most every 70 ms: each draw
+    # lays out the whole formatted reply again, and drawing every word cost 6 s
+    # over a 546-token answer (25 ms a word by the end, while a graphics card
+    # writes one every ~7 ms) — the window fell behind the model and stuttered.
+    TOKEN_DRAW_MS = 70
+
     def append_token(self, token: str):
-        if self._current_bubble:
-            self._current_bubble.append_text(token)
+        if not self._current_bubble:
+            return
+        self._pending_tokens = getattr(self, "_pending_tokens", "") + token
+        if not getattr(self, "_draw_queued", False):
+            self._draw_queued = True
+            QTimer.singleShot(self.TOKEN_DRAW_MS, self._draw_tokens)
+
+    def _draw_tokens(self):
+        """The words that came in since the last draw, in one go."""
+        self._draw_queued = False
+        pending, self._pending_tokens = getattr(self, "_pending_tokens", ""), ""
+        if pending and self._current_bubble is not None:
+            self._current_bubble.append_text(pending)
             self._scroll_to_bottom()
 
     def replace_reply(self, text: str):
         """The reply as it finally is (a repeated step at the end was cut off)."""
+        self._draw_tokens()
         if self._current_bubble is not None and self._current_bubble.get_text() != text:
             self._current_bubble.set_text(text)
 
@@ -389,6 +454,7 @@ class ChatView(QWidget):
         If image_paths provided, attach an image panel below the bubble.
         If timing is given, add a small stamp: speak-start first, full time second.
         """
+        self._draw_tokens()                       # the last words, before it's closed
         self._current_bubble = None
 
         if first_token_ms:

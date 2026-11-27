@@ -40,8 +40,11 @@ if str(ROOT_DIR) not in sys.path:
 # Phrases a reply should never contain: copied instructions, file names, links
 NEVER = ["source status", "library facts", "from the library (answer", "behavioural",
          "retrieved knowledge", "http://", "https://", "example.com", "[1]", "[2]",
-         "fm_3-05", "_survival_", ".pdf", "source:", "what the library says",
-         "clarification needed", "the steps as the books give them"]
+         "fm_3-05", "_survival_", ".pdf", "what the library says", "source 1", "source 2",
+         "source 3", "clarification needed", "the steps as the books give them",
+         "dependency chain", "i don't have a library"]
+# A line that starts "Source: …" (a "rainwater source:" step is fine)
+SOURCE_LINE = re.compile(r"(?m)^\W*sources?\s*:")
 
 # name, section, quick?, turns: (question, any-of words expected, words to avoid, wants a picture)
 CASES = [
@@ -83,7 +86,13 @@ CASES = [
                                                "favourite kind of thing"], False)]),
     ("Go on", "chemistry", False, [
         ("give me every step to make soap from wood ash and fat, in detail", ["ash", "lye", "fat"], [], False),
-        ("go on", [], ["continue from where it left off"], False)]),
+        ("go on", ["soap", "lye", "fat", "mold", "cure"], ["continue from where it left off",
+                                                             "continue your reply", "they said"], False),
+        # owner: "I ask it to go on and it doesn't know what I'm asking about"
+        ("go on", ["soap", "lye", "fat", "mold", "cure", "bar"], ["continue your reply", "they said"], False)]),
+    ("Go on (survival)", "survival", False, [
+        ("how do I build a fire with a bow drill", ["drill", "bow", "spindle", "board", "ember"], [], False),
+        ("go on", ["drill", "bow", "spindle", "board", "ember", "tinder", "blow"], ["continue your reply"], False)]),
 ]
 
 
@@ -158,14 +167,21 @@ def ask(pipeline, context_mgr, llm, tab, question: str) -> dict:
     tab.add_message("user", question)
     trace = QueryTrace(query_preview=question[:80], tab_id=tab.id, timestamp=time.time())
     started = time.time()
-    plan = pipeline.route(question, tab.id, trace)
+    plan = pipeline.route(question, tab.id, trace, tab=tab)
     prepared = pipeline.prepare_knowledge(tab, question, plan, trace)
     prep_ms = int((time.time() - started) * 1000)
     if prepared.clarify_text:
         reply, first_ms = prepared.clarify_text, prep_ms
     else:
         reserve = len(prepared.system_prompt or "") + len(prepared.turn_context or "")
-        messages = with_turn_context(context_mgr.messages_for(tab, reserve), prepared.turn_context)
+        room = llm.reply_room(prepared.intent, llm.config.model_for_tab(tab.id))
+        history = context_mgr.messages_for(tab, reserve, room)
+        recall = context_mgr.recall(tab, prepared.topic or question)
+        turn_context = prepared.turn_context
+        if recall:                                   # as the window does
+            turn_context = (turn_context + "\n\n" + recall).strip()
+            history = context_mgr.messages_for(tab, reserve + len(recall), room)
+        messages = with_turn_context(history, turn_context)
         out, first = [], []
 
         def token(t):
@@ -207,19 +223,31 @@ def check(result: dict, expect, avoid, wants_picture, name: str, origin: str) ->
     for bad in list(avoid) + NEVER:
         if bad.lower() in text:
             problems.append(f'contains "{bad}"')
+    if SOURCE_LINE.search(text):
+        problems.append('has a "Source:" line')
     if wants_picture and not result["pictures"]:
         problems.append("no picture (fine if your library has none of this — "
                         "or run python tools/ingest.py --figures)")
     if result["reply"].startswith("(error"):
         problems.append("the model didn't answer")
-    seen = set()
-    for line in result["reply"].lower().splitlines():
-        key = " ".join(re.sub(r"^[\W\d]*", "", line).split())
-        if len(key) >= 30 and key in seen:
-            problems.append("repeats itself")
-            break
-        seen.add(key)
+    # Same check as the stream's loop guard (exact or near-copy lines)
+    from core.ai.llm import _repeat_point
+    if _repeat_point(result["reply"], [], [0], final=True) is not None:
+        problems.append("repeats itself")
     return problems
+
+
+def repeats_last(reply: str, previous: str) -> bool:
+    """Two or more long lines of this reply are (near-)copies of lines of the previous one."""
+    from core.ai.llm import _line_key, _same_point
+    before = [_line_key(l) for l in previous.splitlines()]
+    before = [k for k in before if len(k) >= 30]
+    hits = 0
+    for line in reply.splitlines():
+        key = _line_key(line)
+        if len(key) >= 30 and any(key == b or _same_point(key, b) for b in before):
+            hits += 1
+    return hits >= 2
 
 
 # ── Step 5 ──────────────────────────────────────────────────────────────────
@@ -303,6 +331,10 @@ def main(argv) -> int:
                           "sources": [], "pictures": [], "training": False}
             result.update(case=case, tab=tab_id,
                           problems=check(result, expect, avoid, picture, name, origin))
+            # "go on" that goes over the last answer again under new numbers
+            last = next((r for r in reversed(rows) if r.get("case") == case), None)
+            if last and repeats_last(result["reply"], last["reply"]):
+                result["problems"].append("repeats the last answer")
             rows.append(result)
             say(f"  {'✓' if not result['problems'] else '✗'} {tab_id:<13} {result['first_ms']:>6} ms  "
                 f"{question[:60]}" + (f"   — {result['problems'][0]}" if result["problems"] else ""))

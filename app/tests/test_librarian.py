@@ -234,7 +234,10 @@ class TestFromTheLog1110(unittest.TestCase):
                 ("Halo", "Halo", "A halo is a ring of light around the Sun or Moon."),
                 ("Halo_series", "Halo (series)",
                  "Halo is a military science fiction video game series made by Bungie. "
-                 "The story follows Master Chief fighting the Covenant.")]:
+                 "The story follows Master Chief fighting the Covenant."),
+                ("Titanfall_2", "Titanfall 2",
+                 "Titanfall 2 is a 2016 first-person shooter by Respawn Entertainment. "
+                 "The rifleman Jack Cooper bonds with the Titan BT-7274.")]:
             (wiki / f"{stem}.txt").write_text(f"# {title}\n\n" + (body + " ") * 5)
         self.old = (w.WIKI_DIR, w.FULL_DB)
         w.WIKI_DIR, w.FULL_DB = wiki, wiki / "none.sqlite"
@@ -331,7 +334,7 @@ class TestFromTheLog1110(unittest.TestCase):
     def test_something_interesting_comes_from_the_library(self):
         # Bench: "tell me something interesting" → "What's something interesting to you?"
         out = self.prepare("tell me something interesting", "prometheus")
-        self.assertIn("They want you to tell them something interesting", out.full_prompt)
+        self.assertIn("Something interesting to tell them, from the Wikipedia in your library", out.full_prompt)
         self.assertTrue(any(src.startswith("Wikipedia — ") for src in out.sources))
 
     def test_halo_the_game(self):
@@ -352,6 +355,19 @@ class TestFromTheLog1110(unittest.TestCase):
         self.assertIn("Master Chief", self.llm.calls[-1][2])            # the Halo article went in
         self.assertIn("Wikipedia — Halo (series)", out.sources)
 
+    def test_article_found_by_title_counts_without_the_question_words(self):
+        # Bench: "what's the story of it?" after Halo → "nothing on the subject"
+        # (no "story" in the article's opening), and the speaker made one up
+        from core.you.tabs import Tab
+        tab = Tab(id="custom_entertainment_9", name="Entertainment", icon="", domains=["general"],
+                  system_prompt="You are Prometheus, focused on: games.", custom=True)
+        tab.history = [{"role": "user", "content": "tell me about titanfall 2"},
+                       {"role": "assistant", "content": "It's a 2016 shooter."}]
+        self.llm.facts = "- Jack Cooper bonds with BT-7274 [1]"
+        out = self.prepare("what's the story of it?", tab)
+        self.assertTrue(self.llm.calls and "BT-7274" in self.llm.calls[-1][2])
+        self.assertIn("Wikipedia — Titanfall 2", out.sources)
+
     def test_chat_tab_follow_up_keeps_the_article(self):
         tab = self.tabs.get_tab("prometheus")
         saved = list(tab.history)
@@ -368,6 +384,156 @@ class TestFromTheLog1110(unittest.TestCase):
         self.assertEqual(self.llm.calls, [])           # names its subject: no brief, no librarian
         self.assertIn("Nothing new in the library for this", out.full_prompt)
 
+
+class TestFromTheSecondBench(unittest.TestCase):
+    """The owner's second bench run (2026-11-12 10:50)."""
+
+    def test_what_they_do_without_is_not_the_subject(self):
+        from core.ai.librarian import relevant, subject_words
+        self.assertEqual(subject_words("how do I find north without a compass"), ["north"])
+        self.assertEqual(subject_words("how to start a fire without matches or a lighter"), ["start", "fire"])
+        # The hand-written guide's Polaris passage never says "compass" — it counts
+        self.assertTrue(relevant("how do I find north without a compass",
+                                 "Method 1: Polaris (North Star). Pointing at Polaris means True North."))
+
+    def test_how_much_they_want_is_not_the_subject(self):
+        from core.ai.librarian import subject_words
+        self.assertEqual(subject_words("give me every step to make soap from wood ash and fat, in detail"),
+                         ["soap", "wood", "ash", "fat"])
+
+    def test_every_step_is_a_how_to(self):
+        from core.answers.intent_router import IntentRouter
+        r = IntentRouter()
+        self.assertEqual(r._classify("give me every step to make soap from wood ash and fat, in detail",
+                                     "chemistry").value, "procedure")
+        self.assertEqual(r._classify("can you show me a picture of water hemlock", "survival").value,
+                         "explain")                               # a picture, not steps
+
+    def test_a_named_thing_must_be_named(self):
+        from core.answers.pipeline import _name_phrase
+        name = _name_phrase("Magic: The Gathering")
+        self.assertIn(name, _name_phrase("Magic: The Gathering is a card game."))
+        self.assertNotIn(name, _name_phrase("Gathering firewood was thought to have some magic in it."))
+
+class TestGoOnKeepsTheThread(unittest.TestCase):
+    """Owner (2026-11-27): "it keeps losing the context … I ask it to go on, and it
+    doesn't know what I'm asking about"."""
+
+    STEPS = "\n".join(f"{i}. Pour the rainwater slowly over the hardwood ash, step {i}." for i in range(1, 9))
+
+    def setUp(self):
+        from core.answers.pipeline import QueryPipeline
+        from core.library.rag import KnowledgeBase
+        from core.you.memory import Memory
+        from core.you.tabs import Tab
+        self.pipe = QueryPipeline(Memory(), KnowledgeBase(), FakeLLM(facts="NOT FOUND"))
+        self.tab = Tab(id="chemistry", name="Chemistry", icon="", domains=["soap_making", "chemistry"],
+                       system_prompt="You are Prometheus.")
+        from core.ai.llm import CUT_SHORT_NOTE
+        self.tab.history = [{"role": "user", "content": "How do I make lye from wood ash?"},
+                            {"role": "assistant", "content": self.STEPS + CUT_SHORT_NOTE}]
+
+    def say(self, text):
+        self.tab.add_message("user", text)
+        plan = self.pipe.route(text, self.tab.id, tab=self.tab)
+        out = self.pipe.prepare_knowledge(self.tab, text, plan)
+        self.tab.add_message("assistant", self.STEPS)
+        return plan, out
+
+    def test_go_on_is_the_same_kind_of_answer(self):
+        plan, out = self.say("go on")
+        self.assertEqual(plan.intent.value, "procedure")        # was "explain" → "Explain it simply"
+        self.assertFalse(plan.use_training_path)                # the Training Path can't see the chat
+        self.assertNotIn("Explain the reasoning", out.full_prompt)   # the follow-up note fought it
+        # Last thing before their "go on": where the reply stopped, in its own words
+        self.assertTrue(out.turn_context.rstrip().endswith(
+            'It ended with: "8. Pour the rainwater slowly over the hardwood ash, step 8.". Carry on '
+            "from the next step or point — don't start again and don't repeat what you've said. If "
+            "you've already given everything the library has on it, say so in a sentence instead of "
+            "going over it again under new numbers."))
+
+    def test_a_second_go_on_still_knows_the_subject(self):
+        from core.answers.pipeline import previous_question
+        self.say("go on")
+        self.tab.add_message("user", "go on")
+        self.assertEqual(previous_question(self.tab, "go on"), "How do I make lye from wood ash?")
+
+    def test_a_follow_up_takes_its_question_along(self):
+        from core.answers.pipeline import previous_question
+        self.tab.history += [{"role": "user", "content": "what's the story of it?"},
+                             {"role": "assistant", "content": "…"},
+                             {"role": "user", "content": "go on"}]
+        self.assertEqual(previous_question(self.tab, "go on"),
+                         "How do I make lye from wood ash? what's the story of it?")
+
+    def test_follow_ups_skip_the_training_path(self):
+        self.tab.history = [{"role": "user", "content": "how do I build a voltage divider"},
+                            {"role": "assistant", "content": "Two resistors in a row…"}]
+        for q, training in (("why?", False), ("what about step 3", False),
+                            ("how long does that take", False), ("go on", False)):
+            self.tab.add_message("user", q)
+            self.assertEqual(self.pipe.route(q, "electronics", tab=self.tab).use_training_path, training, q)
+
+
+class TestHistoryRoom(unittest.TestCase):
+    def setUp(self):
+        from core.ai.context_manager import ContextManager
+        from core.ai.llm import LLMEngine
+        from core.app.config import Config
+        from core.you.tabs import Tab
+        self.cm = ContextManager(LLMEngine(Config()))
+        self.tab = Tab(id="survival", name="Survival", icon="", domains=[], system_prompt="")
+
+    def test_room_for_a_long_reply_is_kept_free(self):
+        # 650-token steps (or thinking first) used to be budgeted as 300: long
+        # chats then overflowed the window while the reply was written
+        for i in range(10):
+            self.tab.history += [{"role": "user", "content": f"question {i} " + "x" * 600},
+                                 {"role": "assistant", "content": f"answer {i} " + "y" * 1400}]
+        short = sum(len(m["content"]) for m in self.cm.messages_for(self.tab, 3000))
+        long = sum(len(m["content"]) for m in self.cm.messages_for(self.tab, 3000, reply_tokens=1850))
+        self.assertLess(long, short)
+        self.assertLessEqual(long, (4096 - 1850 - 200) * 3.5 - 3000)
+
+    def test_the_last_reply_always_goes_in_and_without_the_go_on_line(self):
+        from core.ai.llm import CUT_SHORT_NOTE
+        self.tab.history = [{"role": "user", "content": "how do I make soap"},
+                            {"role": "assistant", "content": "z" * 20000 + " the end." + CUT_SHORT_NOTE},
+                            {"role": "user", "content": "go on"}]
+        msgs = self.cm.messages_for(self.tab, 3000, reply_tokens=650)
+        self.assertEqual(msgs[-1]["content"], "go on")
+        self.assertEqual(msgs[-2]["role"], "assistant")
+        self.assertTrue(msgs[-2]["content"].endswith("the end."))     # its end: where to carry on
+        self.assertNotIn("say \"go on\"", msgs[-2]["content"])
+
+class TestHeadingsInTheLibrarysPassages(unittest.TestCase):
+    """ingest joins each page into one line of words: the heading search only
+    looked at line starts, so it never matched a real passage."""
+
+    def flat(self, folder):
+        import glob, re
+        return re.sub(r"\s+", " ", open(glob.glob(f"knowledge_base/{folder}/*.md")[0], encoding="utf-8").read())
+
+    def test_sections_are_found_in_one_line_passages(self):
+        from core.ai.librarian import from_heading
+        soap, emergency = self.flat("soap_making"), self.flat("emergency_medicine")
+        self.assertTrue(from_heading(soap, "How do I make lye from wood ash?", 40)
+                        .startswith("## Step 1 — Making Lye from Wood Ash"))
+        self.assertTrue(from_heading(soap, "how do I render fat", 40).startswith("### Rendering Fat"))
+        self.assertTrue(from_heading(emergency, "he's not breathing what do i do", 40)
+                        .startswith("## Airway and Breathing"))
+        # …and stops at the next heading as big
+        lye = from_heading(soap, "How do I make lye from wood ash?", 2000)
+        self.assertNotIn("Step 2", lye)
+        self.assertIn("Testing Lye Strength", lye)
+
+    def test_emergency_passages_start_at_the_steps(self):
+        from core.answers.confidence import ConfidenceScorer
+        text = self.flat("emergency_medicine")
+        out = ConfidenceScorer().format_for_prompt(
+            [{"content": text, "source": "emergency_procedures", "domain": "emergency_medicine",
+              "confidence": {"level": "HIGH"}}], "he's not breathing what do i do", 90)
+        self.assertIn("2 rescue breaths", out)            # within 90 words (low power)
 
 if __name__ == "__main__":
     unittest.main()
@@ -502,4 +668,41 @@ class TestLoopGuard(unittest.TestCase):
     def test_short_lines_may_repeat(self):
         from core.ai.llm import _repeat_point
         text = "- Wear gloves.\n- Wear gloves.\n"
-        self.assertIsNone(_repeat_point(text, set(), [0]))
+        self.assertIsNone(_repeat_point(text, [], [0]))
+
+    # The bench's second run: each step the same as the last bar a word or two,
+    # and the last one with no newline after it
+    NORTH = ("1. Observe the position of the sun. In the Northern Hemisphere, the sun reaches its "
+             "highest point in the sky at noon.\n"
+             "2. Look for natural features that indicate direction. For example, the north star "
+             "(Polaris) is a reliable indicator of north in the Northern Hemisphere.\n"
+             "3. Use the position of the sun at noon to determine the direction of the equator. The sun "
+             "is directly above the equator at noon, and the direction of the equator can be "
+             "determined by measuring the angle between the sun and the horizon.\n"
+             "4. Use the position of the sun at noon to determine the direction of the meridian. The sun "
+             "is directly above the equator at noon, and the direction of the meridian can be "
+             "determined by measuring the angle between the sun and the horizon.\n"
+             "5. Use the position of the sun at noon to determine the direction of the true meridian. "
+             "The sun is directly above the equator at noon, and the direction of the true meridian "
+             "can be determined by measuring the angle between the sun and the horizon.")
+
+    def test_near_copies_count_as_repeats(self):
+        from core.ai.llm import _repeat_point
+        cut = _repeat_point(self.NORTH, [], [0], final=True)
+        self.assertEqual(self.NORTH[cut:cut + 2], "4.")
+
+    def test_the_last_line_is_checked_when_done(self):
+        from core.ai.llm import _repeat_point
+        line = "Use the position of the sun at noon to find the direction of north from here."
+        text = f"1. {line}\n2. {line}"
+        self.assertIsNone(_repeat_point(text, [], [0]))                 # mid-reply: not finished yet
+        self.assertEqual(_repeat_point(text, [], [0], final=True), len(line) + 4)
+
+    def test_parallel_steps_are_not_repeats(self):
+        from core.ai.llm import _repeat_point
+        text = ("1. Place 5 drops of 2 percent tincture of iodine in a canteen full of clear water.\n"
+                "2. If the canteen is full of cloudy or cold water, use 10 drops of the iodine.\n"
+                "3. Let the canteen of water stand for 30 minutes before drinking any of it.\n"
+                "4. Radishes are ready to pull about twenty five days after you sow the seed.\n"
+                "5. Lettuce is ready to cut about thirty days after you sow the seed outside.\n")
+        self.assertIsNone(_repeat_point(text, [], [0], final=True))

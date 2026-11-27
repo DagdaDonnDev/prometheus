@@ -14,10 +14,23 @@ class TestBench(unittest.TestCase):
         bad = {"reply": "Source: fm_3-05.70 says [1] see https://example.com", "pictures": []}
         problems = bench.check(bad, ["boil"], [], True, "Prometheus", "")
         self.assertTrue(any("mentions none of" in p for p in problems))
-        self.assertTrue(any('"source:"' in p for p in problems))
+        self.assertTrue(any('"Source:" line' in p for p in problems))
+        # A step that happens to end in "source:" is fine
+        step = {"reply": "3. Collect a clean rainwater source: soft water is best.", "pictures": []}
+        self.assertEqual(bench.check(step, ["water"], [], False, "Prometheus", ""), [])
         self.assertTrue(any("no picture" in p for p in problems))
         name = {"reply": "I'm Confuscious, an offline companion.", "pictures": []}
         self.assertEqual(bench.check(name, ["{name}"], [], False, "Confuscious", ""), [])
+
+    def test_go_on_that_goes_over_it_again(self):
+        # Real-model bench: the second "go on" gave steps 3–5 again as 9–11
+        from tools import bench
+        before = ("3. Pour the soap into a mold lined with a damp cloth and cover it to keep it warm.\n"
+                  "4. Test the soap with red cabbage juice: blue-green means it is mild and safe to use.\n")
+        again = ("9. Pour the soap into a mold lined with a damp cloth and cover it to keep it warm.\n"
+                 "10. Test the soap with red cabbage juice: blue-green means it is mild and safe to use.\n")
+        self.assertTrue(bench.repeats_last(again, before))
+        self.assertFalse(bench.repeats_last("11. Cut the soap into bars once it is firm and has cured.", before))
 
     def test_fresh_tabs_never_touch_your_chats(self):
         from tools import bench

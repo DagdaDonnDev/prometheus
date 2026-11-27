@@ -91,6 +91,7 @@ class QueryTrace:
     # What each model said (shortened), so a saved log shows the whole exchange
     brief_text:     str = ""        # speaker → librarian: "SEARCH … | QUESTION …"
     librarian_text: str = ""        # librarian's facts, or NOT FOUND
+    recall:         str = ""        # earlier lines of the chat sent with the question
     librarian_stats: str = ""       # its load / read / write times
     search_ms:      int = 0         # the library search (meaning + words)
     response_text:  str = ""        # the reply the person got
@@ -326,6 +327,8 @@ def print_recent(n: int = 10):
             print(f"            speaker asked the librarian: {t.brief_text}")
         if t.librarian_text:
             print(f"            librarian found: {t.librarian_text}")
+        if getattr(t, "recall", ""):
+            print(f"            from earlier in the chat: {t.recall}")
         if t.librarian_stats:
             print(f"            librarian time: {t.librarian_stats}")
         if t.response_text:

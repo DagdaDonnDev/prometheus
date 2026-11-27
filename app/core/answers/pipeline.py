@@ -66,6 +66,38 @@ CONTINUE_WORDS = ("go on", "continue", "keep going", "carry on", "and then", "wh
                   "next step", "more please", "finish it", "finish that")
 CONTINUE_NOTE = ("They want you to CONTINUE your last reply from exactly where it stopped. "
                  "Don't repeat what you already said — pick up at the next step.")
+
+
+# "What did you say about the iodine?", "remind me what I told you about my sister"
+_RECALL = re.compile(r"\b(what (did|was it) (you|i) (say|said|tell|told|mention)|you (said|told me|mentioned)|"
+                     r"i (said|told you|mentioned)|remind me|(do|did) you remember|said (earlier|before)|"
+                     r"earlier you|you were saying|what was (that|the) .{0,30}\bagain)\b", re.I)
+RECALL_NOTE = ("They're asking about something said earlier in THIS chat. Answer from the conversation "
+               "— what you or they said, as it was said — not from the library. If it isn't in the "
+               "conversation, say you don't see it in this chat.")
+
+
+def wants_recall(text: str) -> bool:
+    return bool(_RECALL.search(text or ""))
+
+
+def continue_note(reply: str) -> str:
+    """
+    "go on": where the last reply stopped, in its own words, so the speaker
+    picks up there — the bare instruction left a 1.7B model guessing what
+    "it" was, with a page of library text in between.
+    """
+    from core.ai.llm import CUT_SHORT_NOTE
+    text = (reply or "").replace(CUT_SHORT_NOTE.strip(), "").strip()
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    if not lines:
+        return CONTINUE_NOTE
+    end = lines[-1] if len(lines[-1]) >= 40 or len(lines) == 1 else " ".join(lines[-2:])
+    end = end if len(end) <= 220 else "…" + end[-220:]
+    return ("They said \"go on\": CONTINUE your last reply from where it stopped. It ended with: "
+            f"\"{end}\". Carry on from the next step or point — don't start again and don't repeat "
+            "what you've said. If you've already given everything the library has on it, say so in "
+            "a sentence instead of going over it again under new numbers.")
 FOLLOW_UP_NOTE = (
     "FOLLOW-UP: they're asking about your previous answer. Explain the reasoning "
     "behind it, using the sources above. If the sources don't support something "
@@ -74,10 +106,33 @@ FOLLOW_UP_NOTE = (
 
 
 def previous_question(tab, current: str) -> str:
-    """The user's message before this one in the tab, or ""."""
+    """
+    What they were last asking about, in their own words, or "".
+
+    Step 1: the user's messages before this one (the current one is already
+            in the history)
+    Step 2: skip back over "go on" and bare "why?" — they name nothing. The
+            second "go on" in a row used to be "about" the first "go on", and
+            the subject was gone (owner: "I ask it to go on and it doesn't
+            know what I'm asking about")
+    Step 3: a question that leans on the one before ("what's the story of
+            it?") takes that one with it: "tell me about halo the game what's
+            the story of it?"
+    """
     users = [m["content"] for m in getattr(tab, "history", []) if m.get("role") == "user"]
     if users and users[-1].strip() == current.strip():
-        users = users[:-1]          # the current message is already in history
+        users = users[:-1]
+    picked = []
+    for text in reversed(users[-6:]):
+        if wants_continue(text) or not subject_words(text):
+            if picked:
+                break
+            continue
+        picked.insert(0, text)
+        if not leans_on_last(text) or len(picked) >= 2:
+            break
+    if picked:
+        return " ".join(picked)
     return users[-1] if users else ""
 
 
@@ -144,6 +199,12 @@ def _facts_note(facts) -> str:
     return "NOT FOUND" + (f" (it wrote: {said})" if said and said.upper() != "NOT FOUND" else "")
 
 
+def _name_phrase(text: str) -> str:
+    """Lower-case words only, "(series)" dropped: "Magic: The Gathering" → "magic the gathering"."""
+    text = re.sub(r"\([^)]*\)", " ", text or "")
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
 def picture_note(lines: List[str], asked: bool) -> str:
     """What the speaker is told about pictures under its reply."""
     if lines:
@@ -151,7 +212,8 @@ def picture_note(lines: List[str], asked: bool) -> str:
         return ("PICTURE shown under your reply (you CAN show pictures — never say you can't): "
                 + "; ".join(lines) + ". Say in a few words that it's there"
                 + ("; describe it only by its caption above." if captioned else
-                   " — you can't see it, so don't describe what's in it.")
+                   " — you can't see it: say only what the library's words here say about the "
+                   "thing, no colours or shapes they don't mention.")
                 + " No \"Source:\" line — sources are listed under your reply.")
     if asked:
         return "PICTURE: your library has no picture of this — say so in a few words."
@@ -185,6 +247,10 @@ class PreparedAnswer:
     # model can reuse its memory of the chat so far: Ollama skips re-reading
     # whatever starts the same as last time (with_turn_context below).
     turn_context:  str = ""
+    # What the question is about, in their words (the last question carried
+    # along for "go on", "what's the story of it?") — the window uses it to
+    # find earlier lines of the chat that have left the model's view
+    topic:         str = ""
 
     @property
     def full_prompt(self) -> str:
@@ -224,8 +290,24 @@ class QueryPipeline:
 
     # ── Step 1 ─────────────────────────────────────────────────────────────
 
-    def route(self, user_input: str, tab_id: str, trace=None) -> RoutingPlan:
+    def route(self, user_input: str, tab_id: str, trace=None, tab=None) -> RoutingPlan:
+        """
+        Which kind of answer, and which path. With the tab (the window passes
+        it): "go on" is the same kind of answer as the question it continues
+        (a how-to stays a how-to — it was routed as a fresh "explain", got
+        different passages and "Explain it simply"), and a message that leans
+        on the last one never takes the Training Path, which can't see the
+        conversation ("go on", "why?", "what about step 3" all went there in
+        Chemistry, Electronics, Build and Navigation).
+        """
         plan = self.router.route(user_input, tab_id)
+        prev = previous_question(tab, user_input) if tab is not None else ""
+        if prev and not plan.is_crisis:
+            if wants_continue(user_input):
+                plan = self.router.route(prev, tab_id)
+                plan.use_training_path = False
+            elif is_follow_up(user_input) or leans_on_last(user_input) or not subject_words(user_input):
+                plan.use_training_path = False
         if trace:
             trace.intent           = plan.intent.value
             trace.is_strict        = plan.is_strict
@@ -271,14 +353,23 @@ class QueryPipeline:
         # to search for on its own — search with the previous question too, so
         # the model keeps the sources behind the answer it's being asked about.
         prev = previous_question(tab, user_input)
-        follow_up = is_follow_up(user_input) and bool(prev)
+        # "go on": the same question again, the same kind of answer (so the
+        # same passages), and a note quoting where the last reply stopped
+        continuing = wants_continue(user_input) and bool(prev)
+        if continuing:
+            again = self.router.route(prev, tab.id)
+            if again.intent != routing_plan.intent and not routing_plan.is_crisis:
+                again.use_training_path = False
+                routing_plan = again
+        follow_up = is_follow_up(user_input) and bool(prev) and not continuing
         # What the message is about, in their own words. One that names nothing
         # ("do you have pictures to demonstrate?") is about the last question.
         # Owner: "it doesn't remember the context of the last message at all" —
         # "what's the story of it?" was looked up on its own ("story"), found
         # nothing, and the speaker was told the library had nothing. A short
         # message that points back now carries the last question with it.
-        about = (f"{prev} {user_input}" if prev and (not subject_words(user_input) or follow_up
+        about = (prev if continuing else
+                 f"{prev} {user_input}" if prev and (not subject_words(user_input) or follow_up
                                                      or leans_on_last(user_input))
                  else user_input)
         search_q = (f"{prev} {user_input}" if follow_up else about)
@@ -298,7 +389,7 @@ class QueryPipeline:
         # names its subject it did harm: "hemlock" → "hemlock tree forest",
         # "log shelter" → "materials construction safety" (straw-bale pages) —
         # and cost ~0.5 s every time.
-        needs_brief = about != user_input
+        needs_brief = about != user_input and not continuing
         if use_librarian and not low_power and needs_brief:
             if progress:
                 progress("Checking the library")
@@ -404,6 +495,20 @@ class QueryPipeline:
         # confuscious" was being answered from the film "Your Name".)
         used = list(getattr(self.knowledge, "_last_used_chunks", None)
                     or raw_chunks[:max(1, getattr(self.knowledge, "prompt_passages", 3))])
+        # Asked for a picture: the pages that show it, and what's written on
+        # them, go first — with no text about it, the speaker described a
+        # picture it can't see ("white flowers") and made up steps
+        asked = wants_picture(user_input)
+        figure_pages = []
+        if asked:
+            from core.library.figures import find_pictures
+            figure_pages = find_pictures(about)
+            have = {(r.get("source"), int(r.get("page_num", 0) or 0)) for r in used}
+            on_page = getattr(self.knowledge, "on_page", None)
+            for f in reversed(figure_pages[:2]):
+                if on_page and (f["source"], f["page"]) not in have:
+                    for chunk in on_page(f["source"], f["page"])[:1]:
+                        used.insert(0, {**chunk, "image_path": f["image"]})
         candidates = [("book", i, self.knowledge.scorer._source_label(r.get("source", ""), r.get("domain", "")),
                        r.get("content", "")) for i, r in enumerate(used)]
         if wiki_sources:
@@ -412,7 +517,19 @@ class QueryPipeline:
         # Rare words count more (the library's word weights): "soap" must be in
         # a passage about soap-making, not just "wood" and "ash" (a paper mill)
         weights = getattr(self.knowledge, "word_weights", lambda t: {})(about)
-        on_subject = [c for c in candidates if relevant(about, f"{c[2]} {c[3]}", weights)]
+        # An article found by its title IS the subject, whatever words the
+        # question uses ("what's the story of it?" → Halo's article had no
+        # "story" in its opening, so nothing reached the speaker and it made one up)
+        on_subject = [c for c in candidates
+                      if c[2] in wiki_sources or relevant(about, f"{c[2]} {c[3]}", weights)]
+        # A named thing with its own article ("Magic: The Gathering"): a book
+        # passage must name it, not just have its words — a woodcraft book's
+        # "gathering" firewood and "magic" was a source for the card game
+        names = [_name_phrase(label.split("—", 1)[-1]) for label in wiki_sources]
+        names = [n for n in names if " " in n]          # one-word names: the words rule is all there is
+        if names:
+            on_subject = [c for c in on_subject
+                          if c[0] != "book" or any(n in _name_phrase(c[3]) for n in names)]
         # Step 7c+: no book on the subject, or a section you made yourself (the
         # Entertainment one has no books — it "never worked") → search inside
         # Wikipedia's articles, not just their titles
@@ -451,6 +568,13 @@ class QueryPipeline:
             # steps directly, gave the best answer. Also ~1 s quicker.
             low = getattr(self.config, "low_power_active", False)
             books = [c for c in on_subject if c[0] == "book"][:2]
+            # The second book only if it's as much about it as the first (the
+            # bench's soap answer took its 2nd passage from a tanning manual:
+            # "shave the flesh down to the hide")
+            from core.ai.librarian import weighted_share
+            if len(books) == 2 and weighted_share(about, books[1][3], weights) < \
+                    0.8 * weighted_share(about, books[0][3], weights):
+                books = books[:1]
             knowledge_context = steps_block([(c[2], c[3]) for c in books], user_input, 110 if low else 170)
             shown = [c[1] for c in books]
             wiki_shown = []
@@ -489,24 +613,30 @@ class QueryPipeline:
         from core.ai.librarian import coverage
 
         def fits(chunk) -> bool:
+            # what's printed on the page must be about the subject the same way
+            # a passage must (all of 1-2 subject words, the rarer half of more)
             shows = page_shows(chunk.get("domain", ""), chunk.get("source", ""), chunk.get("page_num", 0))
-            return shows is None or coverage(about, shows)[0] >= 1
+            return shows is None or relevant(about, shows, weights)
         images, picture_lines = [], []
         for i in shown:
             if used[i].get("image_path") and fits(used[i]) and used[i]["image_path"] not in images:
                 images.append(used[i]["image_path"])
                 picture_lines.append(self._source_line(used[i]))
-        asked = wants_picture(user_input)
         if asked:
-            images, picture_lines = self._pictures_for(about, images, picture_lines)
+            images, picture_lines = self._pictures_for(about, images, picture_lines, figure_pages)
         else:
             # Owner: instructions and plants should come with their pictures
             # without asking — a figure whose caption names the subject
             # ("Fig. 9-5 Water hemlock", "Figure 7. Bow drill") goes with the answer
             from core.library.figures import find_pictures
             label = self.knowledge.scorer._source_label
-            for f in find_pictures(about, limit=1):
-                if f["in_caption"] >= min(f["wanted"], 2) and f["image"] not in images:
+            # Only this section's books, and only a caption naming ALL of the
+            # subject (3 of 4+ words): "Figure 7. Bow drill" for a bow drill —
+            # not a plant guide's "North American…" for finding north
+            own = list(routing_plan.tier1_domains) + list(routing_plan.tier2_domains)
+            for f in find_pictures(about, limit=1, domains=own or None):
+                enough = f["wanted"] if f["wanted"] <= 3 else -(-3 * f["wanted"] // 4)
+                if f["in_caption"] >= enough and f["image"] not in images:
                     images.append(f["image"])
                     picture_lines.append(f"{label(f['source'], f['domain'])}, p. {f['page']}"
                                          + (f" — {f['shows']}" if f["shows"] else ""))
@@ -516,8 +646,12 @@ class QueryPipeline:
 
         # Step 7f: say what they're following on from, so the speaker keeps the
         # thread (owner: "memory is a huge issue … not remembering context")
-        if wants_continue(user_input) and prev:
-            knowledge_context = (CONTINUE_NOTE + "\n\n" + (knowledge_context or "")).strip()
+        if continuing:
+            # last, right before their "go on" — what a small model reads most
+            knowledge_context = ((knowledge_context or "") + "\n\n" + continue_note(last_reply(tab))).strip()
+        elif wants_recall(user_input):
+            # "what did you tell me about the iodine?" — the chat, not the books
+            knowledge_context = ((knowledge_context or "") + "\n\n" + RECALL_NOTE).strip()
         elif about != user_input and prev:
             knowledge_context = (f'They\'re following on from their last question: "{prev}". '
                                  "Keep to that subject.\n\n" + (knowledge_context or "")).strip()
@@ -566,16 +700,17 @@ class QueryPipeline:
             clarify_text=clarify_text,
             images=images,
             sources=sources,
+            topic=about,
         )
 
-    def _pictures_for(self, about: str, images: List[str], lines: List[str]):
+    def _pictures_for(self, about: str, images: List[str], lines: List[str], found=None):
         """
         A picture was asked for: the figure pages that show it, best first,
         then (if none of those) the pictures on the passages used.
         Returns (image paths, "Book, p. 12 — Fig. 3 Water hemlock" lines).
         """
         from core.library.figures import find_pictures
-        found = find_pictures(about)
+        found = find_pictures(about) if found is None else found
         if not found:
             return images, lines
         label = self.knowledge.scorer._source_label
@@ -774,9 +909,11 @@ class QueryPipeline:
             pick = random_article()
             if pick:
                 title, path = pick
-                parts.append(f"They want you to tell them something interesting. Share this, from their "
-                             f"library, in 2-3 sentences of your own, then you may ask what they think "
-                             f"— don't hand the question back:\n{title}: {lead(path, 90)}")
+                # Bench: it said "I don't have a library, but…", repeated the
+                # question, and added a career injury the article didn't mention
+                parts.append(f"Something interesting to tell them, from the Wikipedia in your library. "
+                             f"Start straight in with it, in 2-3 sentences of your own, using only what's "
+                             f"written here; then you may ask what they think:\n{title}: {lead(path, 90)}")
                 sources = sources + [f"Wikipedia — {title}"]
             else:
                 parts.append("They want you to tell them something interesting: share one surprising, "
@@ -791,9 +928,12 @@ class QueryPipeline:
             parts.append(picture_note(lines, True))
             sources = sources + [l.split(" — ")[0] for l in lines]
 
-        # Step 4e: "go on" — carry on from the last reply, don't start again
+        # Step 4e: "go on" — carry on from the last reply, don't start again;
+        # "what did I tell you about…" — from the chat
         if wants_continue(user_input) and tab is not None and previous_question(tab, user_input):
-            parts.append(CONTINUE_NOTE)
+            parts.append(continue_note(last_reply(tab)))
+        elif wants_recall(user_input):
+            parts.append(RECALL_NOTE)
 
         # Step 5: how to sound right now — read from their message in code,
         # last in the prompt (a small model can't pick tone up on its own)
@@ -816,6 +956,9 @@ class QueryPipeline:
             status_text="",
             images=images,
             sources=sources,
+            # "go on", "what's her name again?" — about the last thing they asked
+            topic=(question if subject_words(user_input) and not leans_on_last(user_input)
+                   else f"{previous_question(tab, user_input) if tab else ''} {user_input}".strip()),
         )
 
     @staticmethod

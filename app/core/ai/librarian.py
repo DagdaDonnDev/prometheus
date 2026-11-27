@@ -23,6 +23,7 @@ first word comes out.
 """
 
 import difflib
+import functools
 import re
 import time
 from dataclasses import dataclass, field
@@ -243,14 +244,43 @@ _GENERIC = {
 }
 
 
+# "Remind me what you SAID EARLIER about…": pointing back at the chat, not the subject
+_GENERIC |= {"remind", "said", "say", "says", "saying", "told", "tell", "telling", "earlier",
+             "before", "again", "previously", "mentioned", "mention", "recall", "remember"}
+
+# "Find north WITHOUT A COMPASS": the thing after these is what they don't
+# have — an answer needn't mention it (the bench's navigation guide was left
+# out for lacking "compass", and a nautical textbook full of compasses won)
+_EXCLUDING = {"without", "except", "besides", "excluding"}
+# "Every step … in detail" — how much they want, not what it's about
+_AMOUNT = {"every", "detail", "details", "detailed", "whole", "entire", "all", "everything",
+           "exactly", "full", "fully", "complete", "thorough", "properly"}
+
+
 def subject_words(text: str) -> List[str]:
     """The words of a message that say what it's about ("poisonous mushrooms ireland")."""
+    return list(_subject_words(text or ""))
+
+
+@functools.lru_cache(maxsize=1024)
+def _subject_words(text: str) -> Tuple[str, ...]:
+    # (cached: the same question is checked against thousands of passages and pages)
     out = []
+    skipping = just_skipped = False
     for w in re.findall(r"[a-z][a-z'-]+", (text or "").lower()):
         w = w.strip("'-")
-        if len(w) >= 3 and w not in _GENERIC and w not in out:
+        if w in _EXCLUDING or (just_skipped and w in ("or", "nor")):
+            skipping = True             # "without matches or a lighter": both
+            continue
+        if len(w) < 3 or w in _GENERIC or w in _AMOUNT:
+            continue
+        just_skipped = False
+        if skipping:                    # the one thing they're doing without
+            skipping, just_skipped = False, True
+            continue
+        if w not in out:
             out.append(w)
-    return out
+    return tuple(out)
 
 
 def _seen(message: str, passage: str) -> Tuple[List[str], List[bool]]:
@@ -266,9 +296,11 @@ def _seen(message: str, passage: str) -> Tuple[List[str], List[bool]]:
     def seen(w):
         if w in have or (len(w) >= 5 and w[:5] in stems) or w.rstrip("s") in have:
             return True
-        if w[:2] not in low:                     # quick no: not even close
-            return False
-        return bool(difflib.get_close_matches(w, have, n=1, cutoff=0.85))
+        # A near spelling: only words starting the same and about as long can
+        # be 85% alike — comparing against every word of every page was most
+        # of the time spent finding a picture (thousands of pages, ~1 s)
+        near = [h for h in have if h[:2] == w[:2] and abs(len(h) - len(w)) <= 3]
+        return bool(near) and bool(difflib.get_close_matches(w, near, n=1, cutoff=0.85))
     return want, [seen(w) for w in want]
 
 
@@ -312,18 +344,108 @@ def relevant(message: str, passage: str, weights: Optional[Dict[str, float]] = N
     return sum(seen) >= (len(want) + 1) // 2
 
 
+_HEADING_MARK = re.compile(r"(?<!\S)(#{1,6})\s+")
+
+
+_JOINING = {"and", "of", "from", "the", "for", "to", "in", "with", "on", "a", "an", "or", "without",
+            "by", "at", "vs", "into", "under", "over", "after", "before", "per"}
+
+
+def _heading_words(after: str) -> str:
+    """
+    A heading's own words, out of a one-line passage: at most 8, ending where
+    ordinary sentence words begin (two lowercase words in a row that aren't
+    "and", "of", "from"…). "Magnetic Declination A compass points to magnetic
+    north…" is a heading about declination, not north.
+    """
+    w = after.split()[:8]
+    for i in range(1, len(w) - 1):
+        a, b = w[i], w[i + 1]
+        if a[:1].islower() and b[:1].islower() and a.lower() not in _JOINING and b.lower() not in _JOINING:
+            return " ".join(w[:i])
+    return " ".join(w)
+
+
+def from_heading(text: str, message: str, words: int) -> str:
+    """
+    The section a how-to asks for, from its own heading: "How do I make lye
+    from wood ash?" → "## Step 1 — Making Lye from Wood Ash" and what follows,
+    up to the next heading as big ("## Step 2 — Preparing Fat"). "" if no
+    heading names the subject.
+
+    The library's passages have no line breaks (ingest joins every page into
+    one line of words), so headings are found by their "#" marks anywhere in
+    the text — the first version only looked at line starts and never matched
+    a real passage.
+    Step 1: every "#" mark; its heading = the words after it, up to the next
+            mark, at most 8 (on one line, the sentence after it runs on —
+            "Airway and Breathing If person is…" still names "breathing")
+    Step 2: the best heading naming the subject — all of 1–2 subject words,
+            half of more, by the heading's own subject words ("Soap Without
+            Fat" isn't about fat); a guide's "# Title" isn't a section when
+            it has smaller headings
+    Step 3: from there to the next mark of the same or a bigger heading,
+            at most `words` words
+    """
+    want = subject_words(message)
+    if not want or "#" not in (text or ""):
+        return ""
+    marks = [(m.start(), m.end(), len(m.group(1))) for m in _HEADING_MARK.finditer(text)]
+    if not marks:
+        return ""
+    deeper = any(level > 1 for _, _, level in marks)
+    best, best_key = None, None
+    for i, (at, body, level) in enumerate(marks):
+        if deeper and level == 1:
+            continue
+        stop = marks[i + 1][0] if i + 1 < len(marks) else len(text)
+        named = subject_words(_heading_words(text[body:stop]))
+        where = [next((n for n, h in enumerate(named) if w[:5] in h), None) for w in want]
+        hits = sum(1 for n in where if n is not None)
+        if not (hits == len(want) if len(want) <= 2 else hits * 2 >= len(want)):
+            continue
+        # more of the subject first; then the heading that names it soonest
+        # ("Rendering Fat" over "Types of Fat Best: Rendered…", a run-on line)
+        found = [n for n in where if n is not None]
+        key = (hits, -max(found), found == sorted(found))    # …in the question's order on a tie
+        if best_key is None or key > best_key:
+            best, best_key = i, key
+    if best is None:
+        return ""
+    at, _, level = marks[best]
+    stop = next((m[0] for m in marks[best + 1:] if m[2] <= level), len(text))
+    cut = text[at:stop].split()
+    return " ".join(cut[:words]) + (" …" if len(cut) > words else "")
+
+
+def best_part(text: str, message: str, words: int) -> str:
+    """The part of a passage to read: the section whose heading names the
+    question (from_heading), else the stretch around the best match."""
+    from core.answers.confidence import trim_passage
+    return from_heading(text, message, words) or trim_passage(text, message, words)
+
+
 def steps_block(passages: List[Tuple[str, str]], message: str, words: int = 170) -> str:
     """
-    A how-to question: the books' own text, from the line that matches
-    onward (core/answers/confidence.trim_passage) — the steps stay complete
-    and in order. The librarian's summary of them lost steps and mixed books
-    (the owner's bench: soap with lemon juice and no lye).
+    A how-to question: the books' own text — the section whose heading names
+    it (from_heading), else from the line that matches onward
+    (core/answers/confidence.trim_passage) — so the steps stay complete and
+    in order. The librarian's summary of them lost steps and mixed books
+    (the owner's bench: soap with lemon juice and no lye). The first passage
+    gets half as many words again: the bench's lye steps were cut after step 2.
     """
     from core.answers.confidence import trim_passage
-    body = "\n\n".join(f"[{label}] {trim_passage(text, message, words)}" for label, text in passages)
+    parts = []
+    for n, (label, text) in enumerate(passages):
+        room = words * 3 // 2 if n == 0 else words
+        parts.append(f"[{label}] {best_part(text, message, room)}")
+    # Real-model bench: with only a sentence on a bow drill it made up seven
+    # steps ("melt the wood"), and soap got "coconut oil" from its own memory
     return ("The steps as the books give them — give them in order in your own words, keep amounts, "
-            "times and temperatures exactly, and leave out anything that isn't about their question. "
-            + NO_LINKS + ":\n" + body)
+            "times and temperatures exactly. Only the steps for what they asked: stop where the book "
+            "moves on to the next job. Use only what is written below: if it doesn't give the steps, "
+            "say what it does say and that your library doesn't have the full steps — never fill "
+            "gaps from memory. " + NO_LINKS + ":\n" + "\n\n".join(parts))
 
 
 def loose_block(passages: List[Tuple[str, str]], message: str, words: int = 110) -> str:
@@ -332,7 +454,7 @@ def loose_block(passages: List[Tuple[str, str]], message: str, words: int = 110)
     subject — the speaker reads them itself (as it did before two models).
     """
     from core.answers.confidence import trim_passage
-    body = "\n\n".join(f"[{label}] {trim_passage(text, message, words)}" for label, text in passages)
+    body = "\n\n".join(f"[{label}] {best_part(text, message, words)}" for label, text in passages)
     return ("FROM THE LIBRARY — these may only partly cover it. State facts only from them and "
             "from what was already said in this conversation; for anything neither covers, say "
             "you don't have that. " + NO_LINKS + ":\n" + body)
@@ -358,7 +480,7 @@ def _numbered(passages: List[Tuple[str, str]], budget: int = MAX_PASSAGE_WORDS,
     """
     from core.answers.confidence import trim_passage
     each = max(50, budget // max(1, len(passages)))
-    return "\n\n".join(f"[{i}] ({label}) " + (trim_passage(text, question, each) if question
+    return "\n\n".join(f"[{i}] ({label}) " + (best_part(text, question, each) if question
                                                 else _cut(text, each))
                        for i, (label, text) in enumerate(passages, 1))
 

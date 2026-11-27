@@ -687,6 +687,7 @@ class MainWindow(QMainWindow):
 
         elif action == "delete":
             del tab.history[idx]
+            tab.forget_summary_from(idx)
             if getattr(self, "_editing_msg", None) is msg:
                 self._stop_editing()
             self.tab_manager.save()
@@ -699,6 +700,7 @@ class MainWindow(QMainWindow):
                 return
             question = tab.history[idx - 1]["content"]
             del tab.history[idx]
+            tab.forget_summary_from(idx)
             self.tab_manager.save()
             self.chat_view.load_tab(tab)
             self._generate_response(tab, question)
@@ -909,6 +911,7 @@ class MainWindow(QMainWindow):
             idx = next((i for i, m in enumerate(tab.history) if m is editing), None)
             if idx is not None:
                 del tab.history[idx:]
+                tab.forget_summary_from(idx)
                 self.chat_view.load_tab(tab)
             self._stop_editing()
 
@@ -980,7 +983,7 @@ class MainWindow(QMainWindow):
             trace = tracer.start(user_input, tab.id)
 
             # ── Intent routing ─────────────────────────────────────────────
-            routing_plan = self.pipeline.route(user_input, tab.id, trace)
+            routing_plan = self.pipeline.route(user_input, tab.id, trace, tab=tab)
 
             # ── Fork ───────────────────────────────────────────────────────
             if routing_plan.use_training_path:
@@ -1115,7 +1118,17 @@ class MainWindow(QMainWindow):
         # read what's new (see pipeline.with_turn_context)
         from core.answers.pipeline import with_turn_context
         reserve = len(prepared.system_prompt or "") + len(prepared.turn_context or "")
-        messages = with_turn_context(self.context_mgr.messages_for(tab, reserve), prepared.turn_context)
+        room = self.llm.reply_room(prepared.intent, self.config.model_for_tab(tab.id))
+        history = self.context_mgr.messages_for(tab, reserve, room)
+        # Earlier lines on the same subject that have left the model's view go
+        # with this question (then the history is fitted around them)
+        recall = self.context_mgr.recall(tab, prepared.topic or user_input_of(tab))
+        turn_context = prepared.turn_context
+        if recall:
+            turn_context = (turn_context + "\n\n" + recall).strip()
+            history = self.context_mgr.messages_for(tab, reserve + len(recall), room)
+            trace.recall = recall[:300]
+        messages = with_turn_context(history, turn_context)
         import time as _time
         trace.prep_ms = int((_time.time() - trace.timestamp) * 1000)
         self.llm.last_stats = {}
@@ -1651,6 +1664,11 @@ class _NoticedBridge(QObject):
 class _PowerBridge(QObject):
     """Carries the hardware check's choice (full / low power) to the window."""
     decided = Signal(str, str, str)        # choice, why, what was detected
+
+
+def user_input_of(tab) -> str:
+    """The newest thing they said in this tab."""
+    return next((m["content"] for m in reversed(tab.history) if m.get("role") == "user"), "")
 
 
 class _SummaryBridge(QObject):

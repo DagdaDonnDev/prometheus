@@ -161,5 +161,32 @@ class TestParallelAndResume(unittest.TestCase):
                 self.assertTrue(any("Carrying on" in m for m in log))
 
 
+class TestCleaningRealMarkup(unittest.TestCase):
+    """Cases taken from the real English dump (a 300 MB slice and 500 random pieces)."""
+
+    TEXT = ("'''Anarchism''' ({{IPAc-en|ˈ|æ|n|ər|k|ɪ|z|əm}}; {{respell|AN|ər|kiz|əm}}) is a "
+            "[[political philosophy]].\n"
+            "[[File:Greenland albedo.png|thumb|upright=1.2|A map of [[Greenland]] showing "
+            "[[albedo|reflectivity]] in 2011.]]\n"
+            "Lincoln (February 12, 1809{{snd}}April 15, 1865). Aristotle (384–322&amp;nbsp;BC).\n"
+            "Water boils at {{convert|100|C|F}}; walk {{convert|5|-|10|km|mi}}. "
+            "From {{lang|el|ἀναρχία}}, {{nowrap|two words}}.\n"
+            ":A hatnote line.\n"
+            "<gallery>\nFile:Ampthill Park House.jpg|Ampthill Park\n</gallery>\n"
+            "[[Category:Political ideologies]][[fr:Anarchisme]]")
+
+    def test_what_a_reader_would_see(self):
+        from core.library.wikitext import clean_wikitext
+        out = clean_wikitext(self.TEXT)
+        self.assertIn("Anarchism is a political philosophy.", out)          # no "( ; )"
+        self.assertIn("1809 – April 15, 1865", out)                         # the dash stays
+        self.assertIn("384–322 BC", out)                                    # &nbsp; → space
+        self.assertIn("100 C", out)
+        self.assertIn("5–10 km", out)
+        self.assertIn("ἀναρχία, two words", out)
+        self.assertIn("A hatnote line.", out)
+        for leftover in ("]]", "[[", "thumb", "Greenland", "&", "File:", "Ampthill", "fr:", "|", "( "):
+            self.assertNotIn(leftover, out)
+
 if __name__ == "__main__":
     unittest.main()

@@ -83,16 +83,39 @@ class TestSummaryOffTheWindowThread(unittest.TestCase):
         self.assertEqual(len(msgs), MAX_MESSAGES)
         self.assertEqual(msgs[-1]["content"], f"m{MAX_MESSAGES + 3}")
 
-    def test_summary_applied_only_if_the_chat_still_starts_the_same(self):
-        old, text = self.cm.summarise_job(self.tab)
-        self.assertIn("m0", text)
-        self.assertTrue(self.cm.apply_summary(self.tab, old, "earlier: m0…m9"))
-        self.assertEqual(self.tab.summary, "earlier: m0…m9")
-        self.assertEqual(self.tab.history[0]["content"], "m10")
-        # The chat was cleared meanwhile → nothing applied
-        old2, _ = self.cm.summarise_job(self.tab)
+    def test_summary_stands_in_for_what_left_the_window_and_the_chat_stays(self):
+        # Owner: "it has a very hard time remembering things it previously said"
+        # — the summary used to REPLACE the oldest messages (deleted for good)
+        self.cm.messages_for(self.tab)                       # sends the newest 20 of 24
+        self.assertTrue(self.cm.should_summarize(self.tab))
+        job, text = self.cm.summarise_job(self.tab)
+        self.assertIn("THEM: m0", text)
+        self.assertNotIn("m4", text)                         # only the 4 that left the window
+        self.assertTrue(self.cm.apply_summary(self.tab, job, "earlier: m0…m3"))
+        self.assertEqual(len(self.tab.history), MAX_MESSAGES + 4)          # nothing deleted
+        self.assertEqual(self.tab.history[0]["content"], "m0")
+        msgs = self.cm.messages_for(self.tab)
+        self.assertEqual(msgs[0]["content"], "[Conversation summary so far: earlier: m0…m3]")
+        self.assertEqual(msgs[1]["content"], "m4")
+        self.assertFalse(self.cm.should_summarize(self.tab))               # all covered now
+        # The chat changed meanwhile → nothing applied
+        self.tab.add_message("user", "m24"); self.tab.add_message("assistant", "m25")
+        self.tab.add_message("user", "m26"); self.tab.add_message("assistant", "m27")
+        self.cm.messages_for(self.tab)
+        job2, _ = self.cm.summarise_job(self.tab)
         self.tab.history = []
-        self.assertFalse(self.cm.apply_summary(self.tab, old2, "x"))
+        self.assertFalse(self.cm.apply_summary(self.tab, job2, "x"))
+
+    def test_one_call_reads_no_more_than_fits(self):
+        # Ten long answers went to the 4,096-token librarian at once
+        from core.ai.context_manager import ContextManager
+        self.tab.history = []
+        for i in range(40):
+            self.tab.add_message("user" if i % 2 == 0 else "assistant", f"m{i} " + "w" * 3000)
+        self.cm.messages_for(self.tab)
+        job, text = self.cm.summarise_job(self.tab)
+        self.assertLessEqual(len(text), ContextManager.SUMMARY_CHARS + 1300)
+        self.assertGreater(job[1], job[0])
 
 
 class TestHistoryFitsTheWindow(unittest.TestCase):

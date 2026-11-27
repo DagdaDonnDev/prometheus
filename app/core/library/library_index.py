@@ -197,6 +197,19 @@ class LibraryIndex:
         total = max(1, cache["__total__"])
         return {w: (math.log((total + 1) / (cache[w] + 1)) if cache[w] else 0.0) for w in words}
 
+    def on_page(self, source: str, page: int) -> List[Dict]:
+        """The passages printed on one page of one book (the text around a picture)."""
+        db = self._open()
+        if db is None:
+            return []
+        try:
+            with self._lock:
+                rows = db.execute("SELECT content, source, domain, page FROM passages "
+                                  "WHERE source = ? AND page = ?", (source, int(page))).fetchall()
+        except sqlite3.Error:
+            return []
+        return [{"content": c, "source": s, "domain": d, "page_num": int(p or 0)} for c, s, d, p in rows]
+
     def in_domain(self, domain: str, limit: int = 5000) -> List[Dict]:
         """Every passage of one folder (the Training Path's anchors read these)."""
         db = self._open()

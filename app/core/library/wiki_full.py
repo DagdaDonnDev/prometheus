@@ -6,7 +6,7 @@ SQLite file with full-text search. Built once, offline afterwards.
     python tools/ingest.py --download-wikipedia-full --top 500000    # a smaller one
     python tools/ingest.py --wikipedia-full <dump.xml.bz2>           # a dump you already have
 
-Uses the "multistream" dump (about 24 GB): it's split into thousands of small
+Uses the "multistream" dump (about 27 GB in 2026): it's split into thousands of small
 bz2 pieces, and its index says where each starts, so every CPU core can read a
 different part at once. The dump can be deleted afterwards.
 
