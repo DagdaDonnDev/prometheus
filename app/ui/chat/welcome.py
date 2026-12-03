@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, Signal
 
 from core.app.platform_info import PHONE_LAYOUT
+from ui import icons, theme
 
 
 # What each tab is for, and questions to start with
@@ -104,9 +105,7 @@ class WelcomePanel(QWidget):
         col.setSpacing(10)
 
         # Step 1: what this tab is for
-        title = QLabel(f"{tab.icon}  {tab.name}")
-        title.setObjectName("welcomeTitle")
-        col.addWidget(title)
+        col.addWidget(icons.heading(tab.name, icons.section_icon(tab.id, tab.icon), step="heading"))
 
         text = QLabel(intro)
         text.setObjectName("welcomeIntro")
@@ -116,7 +115,7 @@ class WelcomePanel(QWidget):
         # Step 2: questions to tap
         if suggestions:
             col.addSpacing(10)
-            hint = QLabel("TRY ASKING")
+            hint = QLabel("Try asking")
             hint.setObjectName("welcomeHint")
             col.addWidget(hint)
             grid = QGridLayout()
@@ -127,6 +126,7 @@ class WelcomePanel(QWidget):
                 btn.setObjectName("suggestionBtn")
                 btn.setCursor(Qt.PointingHandCursor)
                 btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+                theme.fix_height(btn, "action")
                 btn.clicked.connect(lambda _=False, t=q: self.suggestion_clicked.emit(t))
                 grid.addWidget(btn, i // cols, i % cols)
             col.addLayout(grid)
@@ -147,6 +147,8 @@ class WelcomePanel(QWidget):
             start = QPushButton("Situation check")
             start.setObjectName("primaryBtn")
             start.setCursor(Qt.PointingHandCursor)
+            icons.put(start, "clipboard-check", "on_accent")
+            theme.fix_height(start, "action")
             start.clicked.connect(self.assessment_requested.emit)
             row.addWidget(note, 1)
             row.addWidget(start)

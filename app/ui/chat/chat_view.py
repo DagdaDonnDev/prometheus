@@ -17,6 +17,24 @@ from PySide6.QtGui import QFont, QPixmap
 from core.you.tabs import Tab
 from PySide6.QtCore import Signal
 from core.app.platform_info import PHONE_LAYOUT
+from ui import icons, theme
+
+
+def icon_line(name: str, text: str, object_name: str, tone: str = "text_muted",
+              left: int = 0) -> QWidget:
+    """A small line in the chat: an icon, then the words (both from the theme)."""
+    row = QWidget()
+    lay = QHBoxLayout(row)
+    lay.setContentsMargins(left, 0, 0, 0)
+    lay.setSpacing(6)
+    ic = icons.label(QLabel(), name, tone, "chip")
+    lay.addWidget(ic, 0, Qt.AlignTop)
+    words = QLabel(text)
+    words.setObjectName(object_name)
+    words.setWordWrap(True)
+    lay.addWidget(words, 1)
+    row.words = words
+    return row
 
 
 class ImagePanel(QFrame):
@@ -43,10 +61,7 @@ class ImagePanel(QFrame):
 
         # Step 1
         if sources:
-            src = QLabel("From: " + " · ".join(sources))
-            src.setObjectName("timingStamp")
-            src.setWordWrap(True)
-            layout.addWidget(src)
+            layout.addWidget(icon_line("book-open", "From: " + " · ".join(sources), "sourceLine"))
 
         if not image_paths:
             return
@@ -108,9 +123,10 @@ class ImagePanel(QFrame):
 
 class MessageBubble(QFrame):
     """
-    One message. Right-click it, or use its ⋯ button, for:
+    One message. Right-click it (press and hold on a phone), or use its
+    menu button on a computer, for:
       Copy · Edit (your messages) · Retry (the last reply) · Delete
-    The ⋯ button shows on hover on a computer and always on a phone.
+    The menu button shows on hover on a computer; a phone has none.
     """
     action = Signal(str, object)          # ("copy"|"edit"|"retry"|"delete", message dict)
 
@@ -131,19 +147,18 @@ class MessageBubble(QFrame):
         )
         self._label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         self._label.setContextMenuPolicy(Qt.NoContextMenu)   # right-click → our menu
-        font = self._label.font()
-        font.setPointSize(11 if PHONE_LAYOUT else 12)
-        self._label.setFont(font)
-
-        self._menu_btn = QPushButton("⋯")
+        self._menu_btn = QPushButton()
         self._menu_btn.setObjectName("bubbleMenuBtn")
-        self._menu_btn.setFixedSize(26, 26)
+        theme.fix_square(self._menu_btn, "row")
         self._menu_btn.setCursor(Qt.PointingHandCursor)
-        self._menu_btn.setToolTip("Copy, edit, retry or delete")
+        icons.put(self._menu_btn, "ellipsis", tip="Copy, edit, retry or delete")
         self._menu_btn.clicked.connect(
             lambda: self._show_menu(self._menu_btn.mapToGlobal(self._menu_btn.rect().bottomLeft())))
-        if not PHONE_LAYOUT:
-            self._menu_btn.setVisible(False)          # appears on hover
+        self._menu_btn.setVisible(False)              # computer: appears on hover
+
+        # Phone: press and hold the message for the menu
+        from ui.layout_helpers import press_and_hold
+        press_and_hold(self._label, self._show_menu)
 
         # Replies are shown as formatted text — bold, lists, headings — the way
         # the model writes them (they showed as raw **stars** and ### marks).
@@ -191,12 +206,14 @@ class MessageBubble(QFrame):
     def _show_menu(self, where):
         from PySide6.QtWidgets import QMenu
         labels = {"copy": "Copy", "edit": "Edit", "retry": "Retry", "delete": "Delete"}
+        marks = {"copy": "copy", "edit": "pencil", "retry": "rotate-ccw", "delete": "trash-2"}
         menu = QMenu(self)
         for name in self.menu_actions():
             if name == "delete":
                 menu.addSeparator()
-            menu.addAction(labels[name],
-                           lambda n=name: self.action.emit(n, self.msg or {"content": self.get_text()}))
+            act = menu.addAction(icons.icon(marks[name], "danger" if name == "delete" else "text_muted"),
+                                 labels[name])
+            act.triggered.connect(lambda _=False, n=name: self.action.emit(n, self.msg or {"content": self.get_text()}))
         menu.exec(where)
 
     def fit_width(self, max_width: int):
@@ -207,9 +224,10 @@ class MessageBubble(QFrame):
         fm = self._label.fontMetrics()
         longest = max((fm.horizontalAdvance(line) for line in (self._label.text() or " ").split("\n")),
                       default=0)
-        inner = max_width - 28 - (self._menu_btn.width() if PHONE_LAYOUT else 0)
-        self._label.setMinimumWidth(min(longest + 6, inner))
-        self.setMaximumWidth(max_width)
+        inner = max_width - 28
+        # A fixed width (text + padding, at most max_width): the words wrap
+        # inside it. A minimum width alone cut long messages off at the edge.
+        self.setFixedWidth(min(longest + 6, inner) + 28)
 
     def append_text(self, text: str):
         current = self._label.text()
@@ -249,9 +267,10 @@ class ChatView(QWidget):
         self._tab_info.hide()   # the tab bar already shows which tab is open
         layout.addWidget(self._tab_info)
 
-        self._summary_bar = QPushButton("📋 View conversation summary")
+        self._summary_bar = QPushButton("View conversation summary")
         self._summary_bar.setObjectName("summaryBar")
-        self._summary_bar.setFixedHeight(28)
+        icons.put(self._summary_bar, "file-text", kind="chip")
+        theme.fix_height(self._summary_bar, "row")
         self._summary_bar.hide()
         self._summary_bar.clicked.connect(self._show_summary)
         layout.addWidget(self._summary_bar)
@@ -287,7 +306,7 @@ class ChatView(QWidget):
     def load_tab(self, tab: Tab):
         """Load all messages from a tab."""
         self._current_tab = tab
-        self._tab_info.setText(f"{tab.icon}  {tab.name}")
+        self._tab_info.setText(tab.name)
 
         if tab.summary:
             self._summary_bar.show()
@@ -303,9 +322,7 @@ class ChatView(QWidget):
         for msg in tab.history[self._shown_from:]:
             bubble = self._new_bubble(msg["role"], msg["content"])
             bubble.msg = msg
-            self._messages_layout.insertWidget(
-                self._messages_layout.count() - 1, bubble
-            )
+            self._place(bubble, self._messages_layout.count() - 1)
         self._update_earlier_button()
 
         # Empty tab → welcome panel. The situation check is only offered in
@@ -336,6 +353,7 @@ class ChatView(QWidget):
         if btn is None:
             btn = QPushButton()
             btn.setObjectName("earlierBtn")
+            theme.fix_height(btn, "row")
             btn.setCursor(Qt.PointingHandCursor)
             btn.clicked.connect(self._show_earlier)
             self._messages_layout.insertWidget(0, btn, 0, Qt.AlignHCenter)
@@ -354,7 +372,7 @@ class ChatView(QWidget):
         for i, msg in enumerate(tab.history[start:self._shown_from]):
             bubble = self._new_bubble(msg["role"], msg["content"])
             bubble.msg = msg
-            self._messages_layout.insertWidget(1 + i, bubble)      # under the button
+            self._place(bubble, 1 + i)                             # under the button
         self._shown_from = start
         self._update_earlier_button()
         QTimer.singleShot(0, lambda: bar.setValue(max(0, bar.maximum() - before)))
@@ -400,15 +418,24 @@ class ChatView(QWidget):
 
     def add_message(self, role: str, content: str):
         self._hide_welcome()
-        bubble = self._new_bubble(role, content)
-        if role == "user":
-            # yours hugs the right edge and is only as wide as it needs to be
-            bubble.fit_width(320 if PHONE_LAYOUT else 580)
-            self._messages_layout.insertWidget(self._messages_layout.count() - 1, bubble,
-                                               0, Qt.AlignRight)
-        else:
-            self._messages_layout.insertWidget(self._messages_layout.count() - 1, bubble)
+        self._place(self._new_bubble(role, content), self._messages_layout.count() - 1)
         QTimer.singleShot(50, self._scroll_to_bottom)
+
+    def _place(self, bubble, index: int):
+        """Yours hugs the right edge and is only as wide as it needs to be
+        (an opened chat showed them full width); replies run across the column."""
+        if bubble.role == "user":
+            bubble.fit_width(320 if PHONE_LAYOUT else 580)
+            # In a row pushed right (an aligned item keeps a one-line height,
+            # so a wrapped message was cut off)
+            row = QWidget()
+            lay = QHBoxLayout(row)
+            lay.setContentsMargins(0, 0, 0, 0)
+            lay.addStretch()
+            lay.addWidget(bubble)
+            self._messages_layout.insertWidget(index, row)
+        else:
+            self._messages_layout.insertWidget(index, bubble)
 
     def start_assistant_message(self):
         self._hide_welcome()
@@ -458,14 +485,23 @@ class ChatView(QWidget):
         self._current_bubble = None
 
         if first_token_ms:
-            stamp_text = f"↳ 🔊 {first_token_ms}ms"
+            stamp = QWidget()
+            row = QHBoxLayout(stamp)
+            row.setContentsMargins(2, 0, 0, 0)
+            row.setSpacing(4)
+            parts = [("volume-2", f"{first_token_ms}ms")]
             if response_ms and response_ms != first_token_ms:
-                stamp_text += f"   ✓ {response_ms}ms"
-            stamp = QLabel(stamp_text)
-            stamp.setObjectName("timingStamp")
-            stamp.setContentsMargins(2, 0, 0, 0)
+                parts.append(("check", f"{response_ms}ms"))
+            for i, (name, words) in enumerate(parts):
+                if i:
+                    row.addSpacing(10)
+                row.addWidget(icons.label(QLabel(), name, "text_faint", "chip"))
+                t = QLabel(words)
+                t.setObjectName("timingStamp")
+                row.addWidget(t)
+            row.addStretch()
             stamp.setToolTip(
-                "🔊 when you started hearing the reply · ✓ when it finished"
+                "Speaker: when you started hearing the reply · Tick: when it finished"
                 + (f"\n{breakdown}" if breakdown else "")
             )
             self._messages_layout.insertWidget(
@@ -484,14 +520,12 @@ class ChatView(QWidget):
 
     def show_researching(self, text: str):
         """
-        Small working line in the chat ("🔍 Researching voltage divider…"),
+        Small working line in the chat ("Researching voltage divider…"),
         replaced by the answer. Dots animate so it's clearly busy.
         """
         self._hide_welcome()
         if getattr(self, "_research_label", None) is None:
-            self._research_label = QLabel()
-            self._research_label.setObjectName("researchLine")
-            self._research_label.setContentsMargins(2, 4, 8, 4)
+            self._research_label = icon_line("search", "", "researchLine")
             self._messages_layout.insertWidget(self._messages_layout.count() - 1, self._research_label)
             self._research_dots = 0
             self._research_timer = QTimer(self)
@@ -503,7 +537,7 @@ class ChatView(QWidget):
 
     def _tick_researching(self):
         self._research_dots = (self._research_dots + 1) % 4
-        self._research_label.setText(f"🔍  {self._research_text}" + "." * self._research_dots)
+        self._research_label.words.setText(self._research_text + "." * self._research_dots)
 
     def hide_researching(self):
         if getattr(self, "_research_label", None) is not None:
@@ -550,7 +584,7 @@ class ChatView(QWidget):
         for i, (key, label) in enumerate(options.items()):
             btn = QPushButton(label)
             btn.setObjectName("navBtn")
-            btn.setFixedHeight(26)
+            theme.fix_height(btn, "row")
             btn.clicked.connect(lambda _=False, k=key: choose(k))
             buttons.append(btn)
             if PHONE_LAYOUT:
@@ -565,18 +599,15 @@ class ChatView(QWidget):
 
     def add_note(self, text: str):
         """Small neutral note between messages (e.g. why a derivation fell back)."""
-        note = QLabel(text)
-        note.setObjectName("timingStamp")
+        note = QLabel(_without_emoji(text))
+        note.setObjectName("chatNote")
         note.setWordWrap(True)
-        note.setContentsMargins(40, 2, 8, 2)
         self._messages_layout.insertWidget(self._messages_layout.count() - 1, note)
         QTimer.singleShot(50, self._scroll_to_bottom)
 
     def add_error(self, error: str):
-        bubble = MessageBubble("assistant", f"⚠ {error}")
-        self._messages_layout.insertWidget(
-            self._messages_layout.count() - 1, bubble
-        )
+        line = icon_line("triangle-alert", _without_emoji(error), "chatError", "danger")
+        self._messages_layout.insertWidget(self._messages_layout.count() - 1, line)
         self._scroll_to_bottom()
 
     def _scroll_to_bottom(self):
@@ -590,3 +621,9 @@ class ChatView(QWidget):
             msg.setWindowTitle(f"{self._current_tab.name} — Conversation Summary")
             msg.setText(self._current_tab.summary)
             msg.exec()
+
+
+def _without_emoji(text: str) -> str:
+    """Notes are words only: a leading emoji or symbol from older callers is dropped."""
+    import re
+    return re.sub(r"^[\W_]+(?=\w)", "", text.strip(), flags=re.UNICODE) if text else text

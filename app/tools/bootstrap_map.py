@@ -1,735 +1,986 @@
 """
-tools/bootstrap_map.py
-================
-Downloads all map data for Prometheus offline world map.
-Run once before launching Prometheus.
+tools/bootstrap_map.py — downloads everything the offline map uses, once.
 
-Skips any file that already exists and is valid.
-Safe to re-run — will only download what is missing.
+Run it on a computer with internet; afterwards the map needs none. Safe to
+re-run: finished parts are skipped and an interrupted download carries on.
 
-Downloads:
-  - Natural Earth vector data (coastlines, rivers, lakes, borders)
-  - GeoNames geographic database (cities, towns, features)
-  - Elevation data summary (SRTM-derived zone data)
-  - Biome/land cover data
-  - Resource overlay (compiled, no download needed)
+What it fetches (each part can be run on its own with --only):
+  world    Natural Earth outlines (public domain): land, lakes, rivers,
+           borders, ice — medium detail (1:50m) and fine detail (1:10m)
+  places   GeoNames (CC BY 4.0): towns of 15,000+ worldwide, plus every named
+           place in your area's country — springs, wells, streams, peaks,
+           passes… → map/locations.db
+  heights  how high the ground is (AWS Terrain Tiles, from SRTM, GMTED,
+           ETOPO1 …): the whole world to a middle zoom, packed →
+           map/heights.sqlite
+  local    your area close up: finer heights, and from OpenStreetMap (ODbL)
+           water points, springs, wells, shelters, medical places, streams,
+           rivers, roads, tracks, paths, woods → map/local.sqlite
+  climate  the Köppen-Geiger climate map (Beck et al. 2018, CC BY 4.0) →
+           map/climate/
 
-Total size: ~800MB
-Time: 5-20 minutes depending on connection
+Settings (saved in map/map_settings.json, so a re-run remembers them):
+  --card 16|32|64|128    the SD card / USB stick it must fit on (default 16).
+                         Chooses the world heights detail: 16 GB → level 6
+                         (2.4 km), bigger → level 7 (1.2 km). Before anything
+                         is downloaded the whole folder is checked against it.
+  --area PLACE|LAT,LON   your area for the close-up (e.g. --area "Macroom" or
+                         --area 51.9,-9.0)
+  --radius KM            how far around it (default 40)
+  --world-heights N      override the world heights level (5–8)
+  --local-heights N      close-up heights level (default 12, about 30 m)
+  --countries IE,GB      GeoNames country files (default: your area's country)
+  --no-local / --no-climate / --all-places   leave out, or add the 1.5 GB world list
 
-Usage:
-    python tools/bootstrap_map.py
-    python tools/bootstrap_map.py --list         # show what will be downloaded
-    python tools/bootstrap_map.py --check        # verify existing files
+  --list    what it would fetch and how big, with these settings
+  --check   what's already here
+  --only world,places,heights,local,climate
+  --pack-builtin   (for developers) rebuild assets/map/world_50m.json.gz —
+                   the medium-detail world the app draws before anything loads
 """
 
-import os
-import sys
+import concurrent.futures
+import gzip
 import json
-import struct
-import hashlib
+import math
+import os
+import shutil
 import sqlite3
-import zipfile
-import urllib.request
+import sys
+import time
 import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Dict, List, Optional
 
-# Run from anywhere: work in the prometheus folder (one up from tools/) so
-# relative paths and `import core…` resolve the same as for main.py
+# Run from anywhere: work in the app folder (one up from tools/) so relative
+# paths and `import core…` resolve the same as for main.py
 ROOT_DIR = Path(__file__).resolve().parent.parent
 os.chdir(ROOT_DIR)
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
-from typing import Optional
 
+from core.app import map_heights   # noqa: E402
 
 MAP_DIR = Path("map")
-CHUNK_SIZE = 65536
-
-GREEN  = "\033[92m"
-YELLOW = "\033[93m"
-RED    = "\033[91m"
-BOLD   = "\033[1m"
-RESET  = "\033[0m"
-
-
-# ── Source manifest ────────────────────────────────────────────────────────
-
-SOURCES = [
-
-    # ── Natural Earth (public domain, naturalearthdata.com) ───────────────
-
-    {
-        "name": "Natural Earth — Coastlines (1:10m)",
-        "url": "https://naciscdn.org/naturalearth/10m/physical/ne_10m_coastline.zip",
-        "dest": "map/ne_coastline.zip",
-        "extract_to": "map/ne_coastline/",
-        "min_size_kb": 500,
-        "license": "Public Domain",
-    },
-    {
-        "name": "Natural Earth — Land (1:10m)",
-        "url": "https://naciscdn.org/naturalearth/10m/physical/ne_10m_land.zip",
-        "dest": "map/ne_land.zip",
-        "extract_to": "map/ne_land/",
-        "min_size_kb": 500,
-        "license": "Public Domain",
-    },
-    {
-        "name": "Natural Earth — Rivers (1:10m)",
-        "url": "https://naciscdn.org/naturalearth/10m/physical/ne_10m_rivers_lake_centerlines.zip",
-        "dest": "map/ne_rivers.zip",
-        "extract_to": "map/ne_rivers/",
-        "min_size_kb": 200,
-        "license": "Public Domain",
-    },
-    {
-        "name": "Natural Earth — Lakes (1:10m)",
-        "url": "https://naciscdn.org/naturalearth/10m/physical/ne_10m_lakes.zip",
-        "dest": "map/ne_lakes.zip",
-        "extract_to": "map/ne_lakes/",
-        "min_size_kb": 100,
-        "license": "Public Domain",
-    },
-    {
-        "name": "Natural Earth — Countries (1:10m)",
-        "url": "https://naciscdn.org/naturalearth/10m/cultural/ne_10m_admin_0_countries.zip",
-        "dest": "map/ne_countries.zip",
-        "extract_to": "map/ne_countries/",
-        "min_size_kb": 500,
-        "license": "Public Domain",
-    },
-    {
-        "name": "Natural Earth — Populated Places (1:10m)",
-        "url": "https://naciscdn.org/naturalearth/10m/cultural/ne_10m_populated_places.zip",
-        "dest": "map/ne_places.zip",
-        "extract_to": "map/ne_places/",
-        "min_size_kb": 200,
-        "license": "Public Domain",
-    },
-    {
-        "name": "Natural Earth — Mountain Peaks",
-        "url": "https://naciscdn.org/naturalearth/10m/physical/ne_10m_geography_regions_elevation_points.zip",
-        "dest": "map/ne_peaks.zip",
-        "extract_to": "map/ne_peaks/",
-        "min_size_kb": 10,
-        "license": "Public Domain",
-    },
-    {
-        "name": "Natural Earth — Glaciers/Ice",
-        "url": "https://naciscdn.org/naturalearth/10m/physical/ne_10m_glaciated_areas.zip",
-        "dest": "map/ne_glaciers.zip",
-        "extract_to": "map/ne_glaciers/",
-        "min_size_kb": 100,
-        "license": "Public Domain",
-    },
-    {
-        "name": "Natural Earth — Deserts",
-        "url": "https://naciscdn.org/naturalearth/10m/physical/ne_10m_geography_regions_polys.zip",
-        "dest": "map/ne_regions.zip",
-        "extract_to": "map/ne_regions/",
-        "min_size_kb": 50,
-        "license": "Public Domain",
-    },
-    {
-        "name": "Natural Earth — Bathymetry (ocean depth)",
-        "url": "https://naciscdn.org/naturalearth/10m/physical/ne_10m_bathymetry_all.zip",
-        "dest": "map/ne_bathymetry.zip",
-        "extract_to": "map/ne_bathymetry/",
-        "min_size_kb": 500,
-        "license": "Public Domain",
-    },
-    {
-        "name": "Natural Earth — Graticules 10 degree",
-        "url": "https://naciscdn.org/naturalearth/10m/physical/ne_10m_graticules_10.zip",
-        "dest": "map/ne_graticules.zip",
-        "extract_to": "map/ne_graticules/",
-        "min_size_kb": 10,
-        "license": "Public Domain",
-    },
-
-    # ── GeoNames (creative commons) ───────────────────────────────────────
-
-    {
-        "name": "GeoNames — All Countries Database",
-        "url": "https://download.geonames.org/export/dump/allCountries.zip",
-        "dest": "map/geonames_all.zip",
-        "extract_to": "map/geonames/",
-        "min_size_kb": 300000,  # ~300MB
-        "license": "Creative Commons Attribution 4.0",
-        "notes": "All geographic place names globally",
-    },
-    {
-        "name": "GeoNames — Country Info",
-        "url": "https://download.geonames.org/export/dump/countryInfo.txt",
-        "dest": "map/geonames_countries.txt",
-        "extract_to": None,
-        "min_size_kb": 10,
-        "license": "Creative Commons Attribution 4.0",
-    },
-    {
-        "name": "GeoNames — Feature Codes",
-        "url": "https://download.geonames.org/export/dump/featureCodes_en.txt",
-        "dest": "map/geonames_features.txt",
-        "extract_to": None,
-        "min_size_kb": 5,
-        "license": "Creative Commons Attribution 4.0",
-    },
-    {
-        "name": "GeoNames — Timezone Data",
-        "url": "https://download.geonames.org/export/dump/timeZones.txt",
-        "dest": "map/geonames_timezones.txt",
-        "extract_to": None,
-        "min_size_kb": 5,
-        "license": "Creative Commons Attribution 4.0",
-    },
-
-    # ── Alternate lighter GeoNames (cities only, much smaller) ────────────
-
-    {
-        "name": "GeoNames — Cities 15000+ population",
-        "url": "https://download.geonames.org/export/dump/cities15000.zip",
-        "dest": "map/geonames_cities15000.zip",
-        "extract_to": "map/geonames_cities/",
-        "min_size_kb": 3000,
-        "license": "Creative Commons Attribution 4.0",
-        "notes": "Fallback if full database fails",
-    },
-]
+SETTINGS_FILE = MAP_DIR / "map_settings.json"
+VECTOR_DIR = MAP_DIR / "vector"
+DOWNLOADS = MAP_DIR / "_downloads"          # zips kept only until they're unpacked
+BUILTIN = Path("assets") / "map" / "world_50m.json.gz"
+USER_AGENT = "PrometheusMapBootstrap/2.0"
+CHUNK = 1 << 16
 
 
-# ── Downloader ─────────────────────────────────────────────────────────────
+# ── Settings ───────────────────────────────────────────────────────────────
 
-class MapBootstrap:
+@dataclass
+class MapSettings:
+    card_gb: int = 16
+    world_heights_level: Optional[int] = None      # None = chosen from the card
+    local_heights_level: int = 12
+    area: Optional[Dict] = None                    # {"name", "lat", "lon", "radius_km"}
+    countries: List[str] = field(default_factory=list)
+    local_osm: bool = True
+    climate: bool = True
+    all_places: bool = False
 
-    def __init__(self):
-        MAP_DIR.mkdir(parents=True, exist_ok=True)
-        self.success = []
-        self.skipped = []
-        self.failed  = []
+    def world_level(self) -> int:
+        """World heights detail: 16 GB card → 6 (2.4 km at the equator), bigger → 7 (1.2 km)."""
+        if self.world_heights_level is not None:
+            return self.world_heights_level
+        return 6 if self.card_gb <= 16 else 7
 
-    def run(self, list_only: bool = False, check_only: bool = False):
-        self._header()
-
-        if list_only:
-            self._list_sources()
-            return
-
-        if check_only:
-            self._check_existing()
-            return
-
-        total = len(SOURCES)
-        for i, source in enumerate(SOURCES, 1):
-            name = source["name"]
-            dest = Path(source["dest"])
-            min_kb = source.get("min_size_kb", 1)
-
-            print(f"\n[{i}/{total}] {BOLD}{name}{RESET}")
-
-            # Skip if already exists and valid
-            if self._is_valid(dest, min_kb):
-                print(f"  {YELLOW}↷ Already exists — skipping{RESET}")
-                self.skipped.append(name)
-                continue
-
-            # Download
-            ok = self._download(source["url"], dest)
-            if not ok:
-                self.failed.append(name)
-                continue
-
-            # Extract if needed
-            if source.get("extract_to") and dest.suffix == ".zip":
-                self._extract(dest, Path(source["extract_to"]))
-
-            self.success.append(name)
-
-        # Build derived databases
-        print(f"\n{BOLD}Building derived databases...{RESET}")
-        self._build_locations_db()
-        self._build_resource_overlay()
-
-        self._summary()
-
-    def _is_valid(self, path: Path, min_size_kb: int) -> bool:
-        """Check if file exists and is large enough to be valid."""
-        if not path.exists():
-            return False
-        size_kb = path.stat().st_size / 1024
-        if size_kb < min_size_kb * 0.5:  # allow 50% tolerance
-            return False
-        # Extra check for zip files
-        if path.suffix == ".zip":
-            try:
-                with zipfile.ZipFile(path) as z:
-                    return len(z.namelist()) > 0
-            except Exception:
-                return False
-        return True
-
-    def _download(self, url: str, dest: Path) -> bool:
-        """Download a file with progress bar. Resumes if partially downloaded."""
-        dest.parent.mkdir(parents=True, exist_ok=True)
-
-        # Resume support — check existing partial download
-        existing_size = dest.stat().st_size if dest.exists() else 0
-        headers = {"User-Agent": "PrometheusMapBootstrap/1.0"}
-
-        if existing_size > 0:
-            headers["Range"] = f"bytes={existing_size}-"
-            print(f"  Resuming from {existing_size // 1024}KB...")
-
+    @classmethod
+    def load(cls) -> "MapSettings":
         try:
-            req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=60) as response:
-                total = int(response.headers.get("Content-Length", 0))
-                if existing_size > 0:
-                    total += existing_size
+            data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+            return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
+        except (OSError, ValueError, TypeError):
+            return cls()
 
-                mode = "ab" if existing_size > 0 else "wb"
-                downloaded = existing_size
+    def save(self):
+        MAP_DIR.mkdir(parents=True, exist_ok=True)
+        SETTINGS_FILE.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
 
-                with open(dest, mode) as f:
+
+# ── Sources ────────────────────────────────────────────────────────────────
+
+# Natural Earth, pinned to a release so the files never change under us.
+NE_RELEASE = "v5.1.2"
+NE_URLS = [
+    "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/{rel}/geojson/{name}.geojson",
+    "https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@{rel}/geojson/{name}.geojson",
+]
+NE_LAYERS = [
+    # (file, what it is, size in bytes — measured 2026-12-02)
+    ("ne_50m_land", "land (medium)", 1_636_166),
+    ("ne_50m_lakes", "lakes (medium)", 876_018),
+    ("ne_50m_rivers_lake_centerlines", "rivers (medium)", 827_318),
+    ("ne_50m_admin_0_boundary_lines_land", "borders (medium)", 760_189),
+    ("ne_50m_populated_places_simple", "towns (medium)", 850_767),
+    ("ne_10m_land", "land (fine)", 10_157_965),
+    ("ne_10m_lakes", "lakes (fine)", 5_043_554),
+    ("ne_10m_rivers_lake_centerlines", "rivers (fine)", 7_307_743),
+    ("ne_10m_admin_0_boundary_lines_land", "borders (fine)", 2_284_669),
+    ("ne_10m_glaciated_areas", "ice and glaciers (fine)", 5_876_193),
+]
+BUILTIN_LAYERS = ["ne_50m_land", "ne_50m_lakes", "ne_50m_rivers_lake_centerlines",
+                  "ne_50m_admin_0_boundary_lines_land"]
+
+GEONAMES = "https://download.geonames.org/export/dump/"
+GEONAMES_FILES = [
+    # (file, what, estimated size in bytes)
+    ("cities15000.zip", "towns of 15,000+ people, worldwide", 3_500_000),
+    ("countryInfo.txt", "countries", 32_000),
+    ("featureCodes_en.txt", "what each kind of place is called", 60_000),
+]
+COUNTRY_FILE_ESTIMATE = 15_000_000                 # a country's own list, zipped (varies a lot)
+ALL_PLACES = ("allCountries.zip", 400_000_000)     # ~1.5 GB unpacked; only with --all-places
+
+TERRAIN_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+# Packed size per stored tile (bytes), measured on 80 random tiles per level, 2026-12-02
+# (ocean tiles are tiny, so a level's average falls as land gets a smaller share)
+# Whole world: level 6 ≈ 0.12 GB, level 7 ≈ 0.25 GB; level 8 is a rough guess (~2 GB).
+PACKED_TILE = {4: 28_000, 5: 28_000, 6: 28_000, 7: 15_000, 8: 30_000}
+LOCAL_TILE = 60_000                                 # land tiles close up (no ocean to squash)
+
+OVERPASS_URLS = ["https://overpass-api.de/api/interpreter",
+                 "https://overpass.kumi.systems/api/interpreter"]
+
+# Köppen-Geiger, Beck et al. 2018 (Scientific Data), figshare article 6396959
+CLIMATE_ARTICLE = "https://api.figshare.com/v2/articles/6396959"
+CLIMATE_ZIP = "Beck_KG_V1.zip"
+CLIMATE_KEEP = ("Beck_KG_V1_present_0p083.tif", "legend.txt")   # 10 km map + its key
+CLIMATE_ESTIMATE = 5_000_000                       # what's kept; the zip itself is deleted
+
+CREDITS = """Map data in this folder
+=======================
+Natural Earth (naturalearthdata.com) — public domain.
+GeoNames (geonames.org) — CC BY 4.0.
+Terrain heights: AWS Terrain Tiles (registry.opendata.aws/terrain-tiles), made from SRTM (NASA),
+  GMTED2010 (USGS), ETOPO1 (NOAA), and others — see the Terrain Tiles attribution page.
+OpenStreetMap data (local.sqlite) — © OpenStreetMap contributors, ODbL 1.0 (openstreetmap.org/copyright).
+Köppen-Geiger climate map — Beck, H.E. et al. (2018), Present and future Köppen-Geiger climate
+  classification maps at 1-km resolution, Scientific Data 5:180214 — CC BY 4.0.
+"""
+
+
+# ── Downloading ────────────────────────────────────────────────────────────
+
+def fetch(url: str, dest: Optional[Path] = None, tries: int = 3, data: bytes = None,
+          timeout: int = 120, quiet: bool = False):
+    """
+    Get a URL. With dest: saved there (an interrupted download carries on
+    from where it stopped), returns the path. Without: returns the bytes.
+    Tries again after a pause on a network error.
+    """
+    last = None
+    for attempt in range(tries):
+        try:
+            headers = {"User-Agent": USER_AGENT}
+            have = 0
+            if dest is not None:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                part = dest.with_name(dest.name + ".partial")
+                have = part.stat().st_size if part.exists() else 0
+                if have:
+                    headers["Range"] = f"bytes={have}-"
+            req = urllib.request.Request(url, data=data, headers=headers)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if dest is None:
+                    return resp.read()
+                total = int(resp.headers.get("Content-Length", 0)) + have
+                resumed = resp.status == 206
+                with open(part, "ab" if resumed else "wb") as f:
+                    got = have if resumed else 0
                     while True:
-                        chunk = response.read(CHUNK_SIZE)
+                        chunk = resp.read(CHUNK)
                         if not chunk:
                             break
                         f.write(chunk)
-                        downloaded += len(chunk)
-                        self._progress(downloaded, total)
-
-            print()  # newline after progress
-
-            # Validate
-            if dest.stat().st_size < 1024:
-                print(f"  {RED}✗ File too small — likely failed{RESET}")
-                dest.unlink(missing_ok=True)
-                return False
-
-            size_mb = dest.stat().st_size / 1024 / 1024
-            print(f"  {GREEN}✓ {size_mb:.1f} MB{RESET}")
-            return True
-
+                        got += len(chunk)
+                        if not quiet:
+                            _progress(got, total)
+                if not quiet:
+                    print()
+                os.replace(part, dest)
+                return dest
         except urllib.error.HTTPError as e:
-            if e.code == 416:  # Range not satisfiable — already complete
-                print(f"  {GREEN}✓ Already complete{RESET}")
-                return True
-            print(f"\n  {RED}✗ HTTP {e.code}: {e.reason}{RESET}")
-            return False
-        except urllib.error.URLError as e:
-            print(f"\n  {RED}✗ Connection failed: {e.reason}{RESET}")
-            return False
-        except Exception as e:
-            print(f"\n  {RED}✗ Error: {e}{RESET}")
-            return False
+            if e.code == 416 and dest is not None:          # already complete
+                os.replace(dest.with_name(dest.name + ".partial"), dest)
+                return dest
+            last = f"HTTP {e.code}"
+            if e.code in (403, 404):
+                break
+        except (urllib.error.URLError, OSError, TimeoutError) as e:
+            last = str(getattr(e, "reason", e))
+        time.sleep(2 * (attempt + 1))
+    raise ConnectionError(f"{url} — {last}")
 
-    def _extract(self, zip_path: Path, extract_to: Path):
-        """Extract zip file, skipping already-extracted files."""
-        extract_to.mkdir(parents=True, exist_ok=True)
 
-        try:
-            with zipfile.ZipFile(zip_path) as z:
-                members = z.namelist()
-                new_files = 0
+_last_shown = [None]
 
-                for member in members:
-                    dest_file = extract_to / member
-                    if dest_file.exists():
-                        continue
-                    z.extract(member, extract_to)
-                    new_files += 1
 
-                if new_files > 0:
-                    print(f"  Extracted {new_files} files to {extract_to}")
-                else:
-                    print(f"  Already extracted")
-        except Exception as e:
-            print(f"  {RED}Extract failed: {e}{RESET}")
+def _progress(got: int, total: int):
+    """One line that updates in place — only when the whole percent (or MB) changes."""
+    now = min(100, got * 100 // total) if total else got // 1_000_000
+    if now == _last_shown[0]:
+        return
+    _last_shown[0] = now
+    if total:
+        print(f"\r    {now:3d}%  {got / 1e6:7.1f} of {total / 1e6:.1f} MB", end="", flush=True)
+    else:
+        print(f"\r    {got / 1e6:7.1f} MB", end="", flush=True)
 
-    def _progress(self, downloaded: int, total: int):
-        if total > 0:
-            pct = min(100, int(downloaded / total * 100))
-            bar = "█" * (pct // 3) + "░" * (33 - pct // 3)
-            mb = downloaded / 1024 / 1024
-            print(f"\r  [{bar}] {pct}% ({mb:.1f}MB)", end="", flush=True)
-        else:
-            mb = downloaded / 1024 / 1024
-            print(f"\r  Downloading... {mb:.1f}MB", end="", flush=True)
 
-    # ── Derived database builders ──────────────────────────────────────────
+# ── Part 1: world outlines ─────────────────────────────────────────────────
 
-    def _build_locations_db(self):
-        """
-        Build a compact SQLite database from GeoNames data.
-        Filters to useful feature types and adds spatial index.
-        Skips if already built and newer than source.
-        """
-        db_path = MAP_DIR / "locations.db"
-        geonames_file = MAP_DIR / "geonames" / "allCountries.txt"
-        cities_file   = MAP_DIR / "geonames_cities" / "cities15000.txt"
-
-        # Choose best available source
-        source_file = None
-        if geonames_file.exists():
-            source_file = geonames_file
-            print("  Building locations DB from full GeoNames dataset...")
-        elif cities_file.exists():
-            source_file = cities_file
-            print("  Building locations DB from cities dataset...")
-        else:
-            print(f"  {YELLOW}No GeoNames data found — skipping locations DB{RESET}")
-            return
-
-        # Skip if DB already built and newer than source
-        if db_path.exists():
-            if db_path.stat().st_mtime > source_file.stat().st_mtime:
-                print(f"  {YELLOW}Locations DB already up to date{RESET}")
-                return
-
-        # Feature codes we care about
-        KEEP_FEATURES = {
-            "PPL", "PPLA", "PPLA2", "PPLA3", "PPLC",  # populated places
-            "MT", "MTS", "PK", "PKS",                   # mountains/peaks
-            "RV", "STM", "STMI",                        # rivers/streams
-            "LK", "LKS", "OCN", "SEA",                  # lakes/ocean
-            "ISL", "ISLS",                               # islands
-            "ADM1", "ADM2",                              # admin regions
-            "FRST", "DSRT",                              # forests/deserts
-            "VAL", "VALX",                               # valleys
-            "CAPE", "BAY", "GULF",                       # coastal
-            "PASS",                                      # mountain passes
-            "WATR",                                      # water body
-        }
-
-        conn = sqlite3.connect(str(db_path))
-        c = conn.cursor()
-
-        # Create table
-        c.execute("DROP TABLE IF EXISTS locations")
-        c.execute("""
-            CREATE TABLE locations (
-                id          INTEGER PRIMARY KEY,
-                name        TEXT NOT NULL,
-                lat         REAL NOT NULL,
-                lon         REAL NOT NULL,
-                feature     TEXT,
-                country     TEXT,
-                population  INTEGER DEFAULT 0,
-                elevation   INTEGER DEFAULT 0,
-                timezone    TEXT
-            )
-        """)
-
-        inserted = 0
-        skipped  = 0
-
-        try:
-            with open(source_file, encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    parts = line.strip().split("\t")
-                    if len(parts) < 9:
-                        continue
-
-                    try:
-                        gid        = int(parts[0])
-                        name       = parts[1]
-                        lat        = float(parts[4])
-                        lon        = float(parts[5])
-                        feature    = parts[7]
-                        country    = parts[8]
-                        population = int(parts[14]) if parts[14] else 0
-                        elevation  = int(parts[15]) if parts[15] else 0
-                        timezone   = parts[17] if len(parts) > 17 else ""
-
-                        if feature not in KEEP_FEATURES and population < 1000:
-                            skipped += 1
-                            continue
-
-                        c.execute(
-                            "INSERT INTO locations VALUES (?,?,?,?,?,?,?,?,?)",
-                            (gid, name, lat, lon, feature, country,
-                             population, elevation, timezone)
-                        )
-                        inserted += 1
-
-                        if inserted % 100000 == 0:
-                            conn.commit()
-                            print(f"\r  Processed {inserted:,} locations...",
-                                  end="", flush=True)
-
-                    except (ValueError, IndexError):
-                        continue
-
-        finally:
-            conn.commit()
-
-        # Spatial index for fast bbox queries
-        c.execute("CREATE INDEX IF NOT EXISTS idx_lat ON locations(lat)")
-        c.execute("CREATE INDEX IF NOT EXISTS idx_lon ON locations(lon)")
-        c.execute("CREATE INDEX IF NOT EXISTS idx_name ON locations(name)")
-        c.execute("CREATE INDEX IF NOT EXISTS idx_feature ON locations(feature)")
-        c.execute("CREATE INDEX IF NOT EXISTS idx_pop ON locations(population)")
-
-        conn.commit()
-        conn.close()
-
-        size_mb = db_path.stat().st_size / 1024 / 1024
-        print(f"\n  {GREEN}✓ Built locations.db — {inserted:,} locations, {size_mb:.0f}MB{RESET}")
-
-    def _build_resource_overlay(self):
-        """
-        Build the resource overlay GeoJSON.
-        Hardcoded from known geological/agricultural data.
-        No download needed — our own compiled data.
-        Skips if already exists.
-        """
-        dest = MAP_DIR / "resources.geojson"
-
+def get_world(quiet=False) -> List[str]:
+    """Natural Earth GeoJSON → map/vector/. Returns what failed."""
+    failed = []
+    for name, what, _ in NE_LAYERS:
+        dest = VECTOR_DIR / f"{name}.geojson"
         if dest.exists() and dest.stat().st_size > 1000:
-            print(f"  {YELLOW}Resource overlay already exists{RESET}")
-            return
+            continue
+        print(f"  {what}")
+        for template in NE_URLS:
+            try:
+                fetch(template.format(rel=NE_RELEASE, name=name), dest, quiet=quiet)
+                break
+            except ConnectionError as e:
+                last = e
+        else:
+            print(f"    couldn't get it: {last}")
+            failed.append(name)
+    return failed
 
-        print("  Building resource overlay...")
 
-        resources = {
-            "type": "FeatureCollection",
-            "features": [
-
-                # ── Metal deposits ─────────────────────────────────────────
-                _res("Iron Ore — Pilbara, Australia", -23.0, 117.0,
-                     "metal", "iron", "World's largest iron ore deposits"),
-                _res("Iron Ore — Carajás, Brazil", -6.0, -50.0,
-                     "metal", "iron", "Largest iron ore mine on Earth"),
-                _res("Iron Ore — Lake Superior, USA/Canada", 47.0, -87.0,
-                     "metal", "iron", "Historically major iron ore region"),
-                _res("Copper — Atacama, Chile", -22.0, -68.0,
-                     "metal", "copper", "World's largest copper reserves"),
-                _res("Copper — Zambia/DRC Copperbelt", -13.0, 27.0,
-                     "metal", "copper", "Major African copper belt"),
-                _res("Copper — Arizona, USA", 33.0, -110.0,
-                     "metal", "copper", "Significant copper deposits"),
-                _res("Tin — Southeast Asia", 4.0, 101.0,
-                     "metal", "tin", "Malaysia/Indonesia/Thailand tin belt"),
-                _res("Gold — Witwatersrand, South Africa", -26.5, 27.0,
-                     "metal", "gold", "Historically richest gold field"),
-                _res("Gold — Nevada, USA", 40.0, -116.0,
-                     "metal", "gold", "Carlin Trend gold deposits"),
-                _res("Gold — Siberia, Russia", 62.0, 130.0,
-                     "metal", "gold", "Major Siberian gold fields"),
-                _res("Aluminium/Bauxite — Queensland, Australia", -23.0, 142.0,
-                     "metal", "aluminium", "Major bauxite deposits"),
-                _res("Lead/Zinc — Broken Hill, Australia", -31.9, 141.4,
-                     "metal", "lead_zinc", "World-class lead-zinc deposit"),
-
-                # ── Energy resources ───────────────────────────────────────
-                _res("Coal — Appalachia, USA", 37.0, -82.0,
-                     "energy", "coal", "Major Appalachian coalfields"),
-                _res("Coal — Yorkshire, UK", 53.5, -1.3,
-                     "energy", "coal", "Historic UK coalfields"),
-                _res("Coal — Ruhr, Germany", 51.5, 7.0,
-                     "energy", "coal", "Major European industrial coal"),
-                _res("Coal — Silesia, Poland", 50.0, 19.0,
-                     "energy", "coal", "Central European coalfields"),
-                _res("Coal — Shanxi, China", 37.0, 112.0,
-                     "energy", "coal", "World's largest coal province"),
-                _res("Coal — Queensalnd, Australia", -23.0, 148.0,
-                     "energy", "coal", "Major Queensland coalfields"),
-                _res("Oil — Persian Gulf", 26.0, 50.0,
-                     "energy", "oil", "World's largest conventional oil reserves"),
-                _res("Oil — West Siberia, Russia", 61.0, 72.0,
-                     "energy", "oil", "Major Russian oil fields"),
-                _res("Oil — Texas/Gulf Coast, USA", 30.0, -95.0,
-                     "energy", "oil", "Major US oil production"),
-
-                # ── Agricultural zones ─────────────────────────────────────
-                _res("Fertile — Mississippi Valley, USA", 37.0, -90.0,
-                     "agriculture", "fertile_soil",
-                     "World's most productive agricultural land"),
-                _res("Fertile — North European Plain", 52.0, 15.0,
-                     "agriculture", "fertile_soil",
-                     "Highly productive temperate agricultural zone"),
-                _res("Fertile — Ganges Plain, India", 25.0, 83.0,
-                     "agriculture", "fertile_soil",
-                     "Major South Asian agricultural zone"),
-                _res("Fertile — Yangtze Delta, China", 31.0, 120.0,
-                     "agriculture", "fertile_soil",
-                     "World's most intensive rice cultivation"),
-                _res("Fertile — Pampas, Argentina", -34.0, -62.0,
-                     "agriculture", "fertile_soil",
-                     "South American breadbasket"),
-                _res("Fertile — Ukrainian Steppe", 49.0, 32.0,
-                     "agriculture", "fertile_soil",
-                     "Chernozem — world's richest agricultural soil"),
-                _res("Fertile — Murray-Darling, Australia", -34.0, 145.0,
-                     "agriculture", "fertile_soil",
-                     "Australia's primary food production zone"),
-
-                # ── Salt deposits ──────────────────────────────────────────
-                _res("Salt — Salar de Uyuni, Bolivia", -20.1, -67.6,
-                     "mineral", "salt",
-                     "World's largest salt flat — critical for preservation"),
-                _res("Salt — Bonneville, USA", 40.7, -113.0,
-                     "mineral", "salt", "Major North American salt flat"),
-                _res("Salt — Sahara salt flats", 27.0, 9.0,
-                     "mineral", "salt", "Numerous salt deposits across Sahara"),
-                _res("Salt — Dead Sea region", 31.5, 35.5,
-                     "mineral", "salt", "Extremely high salinity — mineral rich"),
-
-                # ── Freshwater ─────────────────────────────────────────────
-                _res("Freshwater — Great Lakes, North America", 45.0, -84.0,
-                     "water", "freshwater",
-                     "21% of world's surface fresh water"),
-                _res("Freshwater — Lake Baikal, Russia", 53.5, 108.0,
-                     "water", "freshwater",
-                     "World's largest freshwater lake by volume"),
-                _res("Freshwater — Amazon Basin, Brazil", -3.0, -60.0,
-                     "water", "freshwater",
-                     "20% of world's river discharge"),
-                _res("Freshwater — Congo Basin", -4.0, 24.0,
-                     "water", "freshwater",
-                     "Second largest river by discharge"),
-                _res("Freshwater — Ogallala Aquifer, USA", 38.0, -100.0,
-                     "water", "groundwater",
-                     "Major underground aquifer — Great Plains"),
-
-                # ── Timber ────────────────────────────────────────────────
-                _res("Timber — Pacific Northwest, USA/Canada", 48.0, -122.0,
-                     "resource", "timber", "Major temperate rainforest timber"),
-                _res("Timber — Boreal Forest, Canada", 55.0, -95.0,
-                     "resource", "timber", "World's largest boreal forest"),
-                _res("Timber — Boreal Forest, Russia (Taiga)", 60.0, 90.0,
-                     "resource", "timber", "World's largest forest — Siberian taiga"),
-                _res("Timber — Amazon Rainforest", -5.0, -60.0,
-                     "resource", "timber",
-                     "World's most biodiverse forest — use sustainably"),
-
-                # ── Flint/stone ────────────────────────────────────────────
-                _res("Flint — English/Danish Chalk Downs", 51.5, 0.5,
-                     "mineral", "flint",
-                     "High quality flint for tools — chalk downlands"),
-                _res("Flint — Normandy, France", 49.5, 0.5,
-                     "mineral", "flint", "Quality flint in chalk formations"),
-
-                # ── Geothermal ─────────────────────────────────────────────
-                _res("Geothermal — Iceland", 65.0, -19.0,
-                     "energy", "geothermal",
-                     "Abundant geothermal energy — volcanic island"),
-                _res("Geothermal — Yellowstone, USA", 44.5, -110.5,
-                     "energy", "geothermal",
-                     "Major geothermal zone — volcanic hotspot"),
-                _res("Geothermal — New Zealand", -38.0, 176.0,
-                     "energy", "geothermal",
-                     "Taupo Volcanic Zone — significant geothermal"),
-            ]
-        }
-
-        dest.write_text(json.dumps(resources, indent=2))
-        count = len(resources["features"])
-        print(f"  {GREEN}✓ Built resources.geojson — {count} resource locations{RESET}")
-
-    # ── Utility ────────────────────────────────────────────────────────────
-
-    def _header(self):
-        print(f"""
-{BOLD}{'='*60}
-⚡ PROMETHEUS MAP BOOTSTRAP
-{'='*60}{RESET}
-
-Downloads offline world map data.
-Skips files that already exist and are valid.
-Safe to re-run at any time.
-
-{'='*60}
-""")
-
-    def _list_sources(self):
-        print(f"\n{BOLD}Map data sources:{RESET}\n")
-        total_mb = 0
-        for s in SOURCES:
-            kb = s.get("min_size_kb", 0)
-            mb = kb / 1024
-            total_mb += mb
-            status = f"  {YELLOW}exists{RESET}" if Path(s["dest"]).exists() else ""
-            print(f"  {s['name']}{status}")
-            print(f"    → {s['dest']}  (~{mb:.0f}MB)  [{s['license']}]")
-        print(f"\n  Estimated total: ~{total_mb:.0f}MB")
-
-    def _check_existing(self):
-        print(f"\n{BOLD}Checking existing files:{RESET}\n")
-        for s in SOURCES:
-            dest = Path(s["dest"])
-            min_kb = s.get("min_size_kb", 1)
-            if self._is_valid(dest, min_kb):
-                size_mb = dest.stat().st_size / 1024 / 1024
-                print(f"  {GREEN}✓{RESET} {s['name']} ({size_mb:.1f}MB)")
-            elif dest.exists():
-                size_kb = dest.stat().st_size / 1024
-                print(f"  {RED}✗{RESET} {s['name']} — too small ({size_kb:.0f}KB, needs {min_kb}KB)")
+def pack_builtin(vector_dir: Path = VECTOR_DIR, out: Path = BUILTIN, step: float = 0.01) -> Path:
+    """
+    The medium-detail world the app draws the moment the map opens, before
+    any of the downloads load: land, lakes, rivers and borders, coordinates
+    rounded to 0.01° (about 1 km — finer than 1:50m data holds), gzipped.
+    Format: {"step": 0.01, "layers": {name: [[x0, y0, dx1, dy1, …] per ring/line]}}
+    with x/y in steps and each point after the first stored as the change.
+    """
+    layers = {}
+    for name in BUILTIN_LAYERS:
+        src = vector_dir / f"{name}.geojson"
+        data = json.loads(src.read_text(encoding="utf-8"))
+        rings = []
+        for feature in data["features"]:
+            geom = feature.get("geometry") or {}
+            kind, coords = geom.get("type"), geom.get("coordinates") or []
+            if kind == "Polygon":
+                parts = coords
+            elif kind == "MultiPolygon":
+                parts = [ring for poly in coords for ring in poly]
+            elif kind == "LineString":
+                parts = [coords]
+            elif kind == "MultiLineString":
+                parts = coords
             else:
-                print(f"  {YELLOW}—{RESET} {s['name']} — not downloaded")
+                continue
+            for part in parts:
+                flat, px, py = [], None, None
+                for lon, lat, *_ in part:
+                    x, y = round(lon / step), round(lat / step)
+                    if (x, y) == (px, py):
+                        continue                  # same spot after rounding
+                    flat += [x, y] if px is None else [x - px, y - py]
+                    px, py = x, y
+                if len(flat) >= 4:
+                    rings.append(flat)
+        layers[name.replace("ne_50m_", "").replace("_lake_centerlines", "")
+                    .replace("admin_0_boundary_lines_land", "borders")] = rings
+    out.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps({"step": step, "source": f"Natural Earth {NE_RELEASE} 1:50m (public domain)",
+                          "layers": layers}, separators=(",", ":"))
+    with gzip.open(out, "wt", encoding="utf-8", compresslevel=9) as f:
+        f.write(payload)
+    return out
 
-        db = MAP_DIR / "locations.db"
-        if db.exists():
-            size_mb = db.stat().st_size / 1024 / 1024
-            print(f"  {GREEN}✓{RESET} locations.db ({size_mb:.0f}MB)")
+
+# ── Part 2: places ─────────────────────────────────────────────────────────
+
+# Kinds of named place kept from the country files (GeoNames feature codes):
+# anywhere people live, and what matters when you're on foot
+KEEP_FEATURES = {
+    "PPL", "PPLA", "PPLA2", "PPLA3", "PPLA4", "PPLC", "PPLL", "PPLX", "PPLF",   # towns, villages, farms
+    "SPNG", "SPNS", "WLL", "WLLS", "WTRH", "RSV", "DAM",     # springs, wells, waterholes, reservoirs
+    "STM", "STMI", "RV", "LK", "LKS", "PND", "PNDS", "WTRF", "CNL", "BAY", "COVE",
+    "MT", "MTS", "PK", "PKS", "HLL", "HLLS", "RDGE", "PASS", "CLF", "VAL", "GRGE",
+    "CAVE", "HUT", "SHLT", "BDG", "FRD", "RDJCT", "RD", "TRL",
+    "FRST", "WOOD", "MOOR", "BOG", "MRSH", "DSRT", "ISL", "ISLS", "CAPE", "BCH",
+    "HSP", "HSPC", "CH", "SCH", "PO", "PS", "RSTN", "ADM1", "ADM2", "AIRF", "AIRP",
+}
+
+
+def get_places(settings: MapSettings) -> List[str]:
+    failed = []
+    files = [f for f, _, _ in GEONAMES_FILES] + [f"{c.upper()}.zip" for c in settings.countries]
+    if settings.all_places:
+        files.append(ALL_PLACES[0])
+    for name in files:
+        dest = DOWNLOADS / name
+        unpacked = MAP_DIR / "geonames" / name.replace(".zip", ".txt")
+        if unpacked.exists():
+            continue
+        print(f"  {name}")
+        try:
+            fetch(GEONAMES + name, dest)
+        except ConnectionError as e:
+            print(f"    couldn't get it: {e}")
+            failed.append(name)
+            continue
+        _unpack(dest, MAP_DIR / "geonames", only=(unpacked.name,))
+    build_locations_db()
+    return failed
+
+
+def _unpack(zip_or_file: Path, folder: Path, only=()):
+    """A zip → its files in folder (just `only`, if given); a plain file is moved.
+    The download is deleted afterwards (it would take the space twice)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    if zip_or_file.suffix == ".zip":
+        with zipfile.ZipFile(zip_or_file) as z:
+            for member in z.namelist():
+                base = os.path.basename(member)
+                if base and (not only or base in only):
+                    with z.open(member) as src, open(folder / base, "wb") as out:
+                        shutil.copyfileobj(src, out)
+        zip_or_file.unlink()
+    else:
+        os.replace(zip_or_file, folder / zip_or_file.name)
+
+
+def build_locations_db(folder: Path = MAP_DIR / "geonames", db_path: Path = MAP_DIR / "locations.db"):
+    """
+    Every GeoNames file present → map/locations.db (the table the app's map
+    engine reads). Towns from cities15000 everywhere; from a country file,
+    the kinds of place in KEEP_FEATURES (springs, wells, peaks, huts…).
+    Rebuilt only when a source file is newer than the database.
+    """
+    sources = sorted(p for p in folder.glob("*.txt")
+                     if p.name not in ("countryInfo.txt", "featureCodes_en.txt"))
+    if not sources:
+        return 0
+    if db_path.exists() and all(db_path.stat().st_mtime > p.stat().st_mtime for p in sources):
+        return -1
+    tmp = db_path.with_name(db_path.name + ".building")
+    tmp.unlink(missing_ok=True)
+    db = sqlite3.connect(str(tmp))
+    db.execute("""CREATE TABLE locations (id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+                  lat REAL NOT NULL, lon REAL NOT NULL, feature TEXT, country TEXT,
+                  population INTEGER DEFAULT 0, elevation INTEGER DEFAULT 0, timezone TEXT)""")
+    count = 0
+    for src in sources:
+        towns_only = src.name.startswith("cities")
+        with open(src, encoding="utf-8", errors="replace") as f:
+            rows = []
+            for line in f:
+                p = line.rstrip("\n").split("\t")
+                if len(p) < 18:
+                    continue
+                feature = p[7]
+                if not towns_only and feature not in KEEP_FEATURES:
+                    continue
+                try:
+                    elevation = int(p[15]) if p[15] else (int(p[16]) if p[16] and p[16] != "-9999" else 0)
+                    rows.append((int(p[0]), p[1], float(p[4]), float(p[5]), feature, p[8],
+                                 int(p[14] or 0), elevation, p[17]))
+                except ValueError:
+                    continue
+                if len(rows) >= 50_000:
+                    db.executemany("INSERT OR REPLACE INTO locations VALUES (?,?,?,?,?,?,?,?,?)", rows)
+                    count += len(rows)
+                    rows = []
+            db.executemany("INSERT OR REPLACE INTO locations VALUES (?,?,?,?,?,?,?,?,?)", rows)
+            count += len(rows)
+    for col in ("lat", "lon", "name", "feature", "population"):
+        db.execute(f"CREATE INDEX idx_{col} ON locations({col})")
+    db.commit()
+    db.close()
+    os.replace(tmp, db_path)
+    print(f"  locations.db: {count:,} places")
+    return count
+
+
+def find_place(name: str) -> Optional[Dict]:
+    """A place name → {"name", "lat", "lon", "country"} from the downloaded lists (biggest first)."""
+    db_path = MAP_DIR / "locations.db"
+    if not db_path.exists():
+        return None
+    db = sqlite3.connect(str(db_path))
+    try:
+        town = name.split(",")[0].strip()
+        row = db.execute("SELECT name, lat, lon, country FROM locations WHERE name = ? COLLATE NOCASE"
+                         " ORDER BY population DESC LIMIT 1", (town,)).fetchone()
+        if row is None:
+            row = db.execute("SELECT name, lat, lon, country FROM locations WHERE name LIKE ?"
+                             " ORDER BY population DESC LIMIT 1", (town + "%",)).fetchone()
+        return dict(zip(("name", "lat", "lon", "country"), row)) if row else None
+    finally:
+        db.close()
+
+
+def country_at(lat: float, lon: float) -> Optional[str]:
+    """The country code of the nearest town (to pick the GeoNames country file)."""
+    db_path = MAP_DIR / "locations.db"
+    if not db_path.exists():
+        return None
+    db = sqlite3.connect(str(db_path))
+    try:
+        row = db.execute("SELECT country FROM locations WHERE population > 0 AND lat BETWEEN ? AND ?"
+                         " AND lon BETWEEN ? AND ? ORDER BY (lat-?)*(lat-?)+(lon-?)*(lon-?) LIMIT 1",
+                         (lat - 3, lat + 3, lon - 4, lon + 4, lat, lat, lon, lon)).fetchone()
+        return row[0] if row else None
+    finally:
+        db.close()
+
+
+# ── Part 3 and 4: heights ──────────────────────────────────────────────────
+
+def world_tiles(level: int):
+    """Every tile from zoom 0 to level (zoomed-out views need the lower levels too)."""
+    return [(z, x, y) for z in range(level + 1) for x in range(2 ** z) for y in range(2 ** z)]
+
+
+def area_tiles(area: Dict, from_level: int, to_level: int):
+    box = map_heights.box_around(area["lat"], area["lon"], area["radius_km"])
+    return [t for z in range(from_level, to_level + 1) for t in map_heights.tiles_for_box(*box, z)]
+
+
+def get_heights(tiles, label: str, workers: int = 16, url: str = None) -> int:
+    """
+    Height tiles → map/heights.sqlite, packed (core/app/map_heights.pack).
+    Tiles already stored are skipped, so an interrupted run carries on.
+    Returns how many couldn't be fetched.
+    """
+    url = url or TERRAIN_URL
+    MAP_DIR.mkdir(parents=True, exist_ok=True)
+    db = map_heights.open_store(MAP_DIR / "heights.sqlite")
+    have = set(db.execute("SELECT z, x, y FROM tiles").fetchall())
+    todo = [t for t in tiles if t not in have]
+    if not todo:
+        print(f"  {label}: all {len(tiles):,} tiles already here")
+        return 0
+    print(f"  {label}: {len(todo):,} of {len(tiles):,} tiles to fetch")
+
+    def one(tile):
+        z, x, y = tile
+        png = fetch(url.format(z=z, x=x, y=y), tries=4, timeout=60)
+        return tile, map_heights.pack(map_heights.decode_terrarium(png))
+
+    failed, done, batch = 0, 0, []
+    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+        futures = [pool.submit(one, t) for t in todo]
+        for fut in concurrent.futures.as_completed(futures):
+            try:
+                (z, x, y), blob = fut.result()
+                batch.append((z, x, y, blob))
+            except Exception:
+                failed += 1
+            done += 1
+            if len(batch) >= 200 or done == len(todo):
+                db.executemany("INSERT OR REPLACE INTO tiles VALUES (?,?,?,?)", batch)
+                db.commit()
+                batch = []
+                print(f"\r    {done:,} / {len(todo):,}" + (f"  ({failed} failed)" if failed else ""),
+                      end="", flush=True)
+    print()
+    db.execute("INSERT OR REPLACE INTO meta VALUES ('source', ?)", (url.split("{")[0],))
+    db.execute("INSERT OR REPLACE INTO meta VALUES ('sea_floor', ?)", (str(map_heights.SEA_FLOOR),))
+    db.commit()
+    db.close()
+    return failed
+
+
+# ── Part 4: local detail from OpenStreetMap ────────────────────────────────
+
+def overpass_query(south, west, north, east) -> str:
+    """What's worth having on foot, in the area's box (Overpass QL)."""
+    box = f"({south:.5f},{west:.5f},{north:.5f},{east:.5f})"
+    return f"""[out:json][timeout:900][maxsize:1073741824];
+(
+  node["natural"~"^(spring|peak|cave_entrance|saddle)$"]{box};
+  node["amenity"~"^(drinking_water|water_point|shelter|hospital|clinic|doctors|pharmacy|fuel)$"]{box};
+  node["man_made"~"^(water_well|water_tap|water_tower)$"]{box};
+  node["tourism"~"^(alpine_hut|wilderness_hut|camp_site)$"]{box};
+  way["waterway"~"^(river|stream|canal|brook)$"]{box};
+  way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|track|path|footway|bridleway)$"]{box};
+  way["natural"~"^(water|wood|wetland)$"]{box};
+  way["landuse"="forest"]{box};
+  way["amenity"~"^(hospital|clinic|pharmacy|shelter)$"]{box};
+);
+out tags geom;"""
+
+
+def _kind(tags: Dict) -> str:
+    """One word for what a thing is (what the map and the assistant go by)."""
+    n, a, m, t = tags.get("natural"), tags.get("amenity"), tags.get("man_made"), tags.get("tourism")
+    if n == "spring" or a in ("drinking_water", "water_point") or m in ("water_well", "water_tap", "water_tower"):
+        return "water"
+    if a in ("hospital", "clinic", "doctors", "pharmacy"):
+        return "medical"
+    if a == "shelter" or t in ("alpine_hut", "wilderness_hut", "camp_site"):
+        return "shelter"
+    if n in ("peak", "saddle"):
+        return "peak"
+    if n == "cave_entrance":
+        return "cave"
+    if a == "fuel":
+        return "fuel"
+    if "waterway" in tags:
+        return tags["waterway"]                        # river / stream / canal / brook
+    if "highway" in tags:
+        h = tags["highway"]
+        return "track" if h in ("track", "path", "footway", "bridleway") else "road"
+    if n == "water":
+        return "lake"
+    if n == "wetland":
+        return "wetland"
+    if n == "wood" or tags.get("landuse") == "forest":
+        return "wood"
+    return "other"
+
+
+def store_local(data: Dict, db_path: Path = MAP_DIR / "local.sqlite") -> Dict[str, int]:
+    """
+    Overpass JSON → map/local.sqlite:
+      points (id, kind, name, lat, lon, tags)             water, shelter, medical, peaks…
+      shapes (id, kind, name, south, west, north, east,   rivers, roads, tracks, woods, lakes;
+              coords)                                      coords = zlib'd float32 lat,lon pairs
+    """
+    import zlib
+    from array import array
+    tmp = db_path.with_name(db_path.name + ".building")
+    tmp.unlink(missing_ok=True)
+    db = sqlite3.connect(str(tmp))
+    db.execute("CREATE TABLE points (id INTEGER PRIMARY KEY, kind TEXT, name TEXT, lat REAL, lon REAL, tags TEXT)")
+    db.execute("CREATE TABLE shapes (id INTEGER PRIMARY KEY, kind TEXT, name TEXT, south REAL, west REAL,"
+               " north REAL, east REAL, coords BLOB)")
+    counts: Dict[str, int] = {}
+    for el in data.get("elements", []):
+        tags = el.get("tags") or {}
+        kind = _kind(tags)
+        name = tags.get("name", "")
+        if el.get("type") == "node":
+            db.execute("INSERT OR REPLACE INTO points VALUES (?,?,?,?,?,?)",
+                       (el["id"], kind, name, el["lat"], el["lon"], json.dumps(tags, ensure_ascii=False)))
+        elif el.get("geometry"):
+            pts = [(g["lat"], g["lon"]) for g in el["geometry"] if g]
+            if len(pts) < 2:
+                continue
+            lats, lons = [p[0] for p in pts], [p[1] for p in pts]
+            flat = array("f", [v for p in pts for v in p])
+            db.execute("INSERT OR REPLACE INTO shapes VALUES (?,?,?,?,?,?,?,?)",
+                       (el["id"], kind, name, min(lats), min(lons), max(lats), max(lons),
+                        zlib.compress(flat.tobytes(), 6)))
         else:
-            print(f"  {YELLOW}—{RESET} locations.db — not built yet")
-
-        res = MAP_DIR / "resources.geojson"
-        if res.exists():
-            print(f"  {GREEN}✓{RESET} resources.geojson")
-        else:
-            print(f"  {YELLOW}—{RESET} resources.geojson — not built yet")
-
-    def _summary(self):
-        total = Path("map").stat().st_size if Path("map").exists() else 0
-        for p in Path("map").rglob("*"):
-            if p.is_file():
-                total += p.stat().st_size
-
-        print(f"""
-{BOLD}{'='*60}
-MAP BOOTSTRAP COMPLETE
-{'='*60}{RESET}
-
-{GREEN}✓ Downloaded:  {len(self.success)}{RESET}
-{YELLOW}↷ Skipped:     {len(self.skipped)} (already existed){RESET}
-{RED}✗ Failed:      {len(self.failed)}{RESET}
-
-Total map data: {total / 1024 / 1024:.0f}MB
-
-{BOLD}Next step:{RESET} Launch Prometheus — map loads automatically.
-""")
-        if self.failed:
-            print(f"{RED}Failed downloads:{RESET}")
-            for name in self.failed:
-                print(f"  • {name}")
+            continue
+        counts[kind] = counts.get(kind, 0) + 1
+    db.execute("CREATE INDEX idx_points_kind ON points(kind)")
+    db.execute("CREATE INDEX idx_points_lat ON points(lat)")
+    db.execute("CREATE INDEX idx_shapes_box ON shapes(south, north, west, east)")
+    db.commit()
+    db.close()
+    os.replace(tmp, db_path)
+    return counts
 
 
-# ── Helper ─────────────────────────────────────────────────────────────────
+def get_local(settings: MapSettings, overpass_urls=OVERPASS_URLS) -> List[str]:
+    failed = []
+    area = settings.area
+    # Finer heights for the area
+    tiles = area_tiles(area, settings.world_level() + 1, settings.local_heights_level)
+    if get_heights(tiles, f"close-up heights around {area['name']}"):
+        failed.append("some close-up height tiles")
+    if not settings.local_osm:
+        return failed
+    dest = MAP_DIR / "local.sqlite"
+    meta = MAP_DIR / "local_area.json"
+    if dest.exists() and meta.exists() and json.loads(meta.read_text()) == area:
+        print("  OpenStreetMap detail: already here for this area")
+        return failed
+    print(f"  OpenStreetMap detail within {area['radius_km']} km of {area['name']} (can take a few minutes)")
+    query = overpass_query(*map_heights.box_around(area["lat"], area["lon"], area["radius_km"]))
+    body = urllib.parse.urlencode({"data": query}).encode()
+    for url in overpass_urls:
+        try:
+            raw = fetch(url, data=body, timeout=1200, tries=2)
+            counts = store_local(json.loads(raw))
+            meta.write_text(json.dumps(area))
+            print("    " + ", ".join(f"{n:,} {k}" for k, n in sorted(counts.items(), key=lambda kv: -kv[1])))
+            return failed
+        except (ConnectionError, ValueError) as e:
+            print(f"    {url.split('/')[2]}: {e}")
+    failed.append("OpenStreetMap detail")
+    return failed
+
+
+# ── Part 5: climate ────────────────────────────────────────────────────────
+
+def get_climate(article_url: str = CLIMATE_ARTICLE) -> List[str]:
+    folder = MAP_DIR / "climate"
+    if all((folder / name).exists() for name in CLIMATE_KEEP):
+        return []
+    try:
+        files = json.loads(fetch(article_url)).get("files", [])
+        link = next(f["download_url"] for f in files if f.get("name") == CLIMATE_ZIP)
+        print(f"  {CLIMATE_ZIP} (only the present-day 10 km map is kept)")
+        zip_path = fetch(link, DOWNLOADS / CLIMATE_ZIP)
+        _unpack(zip_path, folder, only=CLIMATE_KEEP)
+        return []
+    except (ConnectionError, StopIteration, ValueError, KeyError, zipfile.BadZipFile) as e:
+        print(f"    couldn't get it: {e}\n    (by hand: doi.org/10.6084/m9.figshare.6396959 → {CLIMATE_ZIP},"
+              f" put {CLIMATE_KEEP[0]} and legend.txt in map/climate/)")
+        return ["climate"]
+
+
+# ── Resources overlay (our own list, no download) ─────────────────────────
+
+def build_resource_overlay():
+    dest = MAP_DIR / "resources.geojson"
+    if dest.exists() and dest.stat().st_size > 1000:
+        return
+    resources = {
+        "type": "FeatureCollection",
+        "features": [
+
+            # ── Metal deposits ─────────────────────────────────────────
+            _res("Iron Ore — Pilbara, Australia", -23.0, 117.0,
+                 "metal", "iron", "World's largest iron ore deposits"),
+            _res("Iron Ore — Carajás, Brazil", -6.0, -50.0,
+                 "metal", "iron", "Largest iron ore mine on Earth"),
+            _res("Iron Ore — Lake Superior, USA/Canada", 47.0, -87.0,
+                 "metal", "iron", "Historically major iron ore region"),
+            _res("Copper — Atacama, Chile", -22.0, -68.0,
+                 "metal", "copper", "World's largest copper reserves"),
+            _res("Copper — Zambia/DRC Copperbelt", -13.0, 27.0,
+                 "metal", "copper", "Major African copper belt"),
+            _res("Copper — Arizona, USA", 33.0, -110.0,
+                 "metal", "copper", "Significant copper deposits"),
+            _res("Tin — Southeast Asia", 4.0, 101.0,
+                 "metal", "tin", "Malaysia/Indonesia/Thailand tin belt"),
+            _res("Gold — Witwatersrand, South Africa", -26.5, 27.0,
+                 "metal", "gold", "Historically richest gold field"),
+            _res("Gold — Nevada, USA", 40.0, -116.0,
+                 "metal", "gold", "Carlin Trend gold deposits"),
+            _res("Gold — Siberia, Russia", 62.0, 130.0,
+                 "metal", "gold", "Major Siberian gold fields"),
+            _res("Aluminium/Bauxite — Queensland, Australia", -23.0, 142.0,
+                 "metal", "aluminium", "Major bauxite deposits"),
+            _res("Lead/Zinc — Broken Hill, Australia", -31.9, 141.4,
+                 "metal", "lead_zinc", "World-class lead-zinc deposit"),
+
+            # ── Energy resources ───────────────────────────────────────
+            _res("Coal — Appalachia, USA", 37.0, -82.0,
+                 "energy", "coal", "Major Appalachian coalfields"),
+            _res("Coal — Yorkshire, UK", 53.5, -1.3,
+                 "energy", "coal", "Historic UK coalfields"),
+            _res("Coal — Ruhr, Germany", 51.5, 7.0,
+                 "energy", "coal", "Major European industrial coal"),
+            _res("Coal — Silesia, Poland", 50.0, 19.0,
+                 "energy", "coal", "Central European coalfields"),
+            _res("Coal — Shanxi, China", 37.0, 112.0,
+                 "energy", "coal", "World's largest coal province"),
+            _res("Coal — Queensland, Australia", -23.0, 148.0,
+                 "energy", "coal", "Major Queensland coalfields"),
+            _res("Oil — Persian Gulf", 26.0, 50.0,
+                 "energy", "oil", "World's largest conventional oil reserves"),
+            _res("Oil — West Siberia, Russia", 61.0, 72.0,
+                 "energy", "oil", "Major Russian oil fields"),
+            _res("Oil — Texas/Gulf Coast, USA", 30.0, -95.0,
+                 "energy", "oil", "Major US oil production"),
+
+            # ── Agricultural zones ─────────────────────────────────────
+            _res("Fertile — Mississippi Valley, USA", 37.0, -90.0,
+                 "agriculture", "fertile_soil",
+                 "World's most productive agricultural land"),
+            _res("Fertile — North European Plain", 52.0, 15.0,
+                 "agriculture", "fertile_soil",
+                 "Highly productive temperate agricultural zone"),
+            _res("Fertile — Ganges Plain, India", 25.0, 83.0,
+                 "agriculture", "fertile_soil",
+                 "Major South Asian agricultural zone"),
+            _res("Fertile — Yangtze Delta, China", 31.0, 120.0,
+                 "agriculture", "fertile_soil",
+                 "World's most intensive rice cultivation"),
+            _res("Fertile — Pampas, Argentina", -34.0, -62.0,
+                 "agriculture", "fertile_soil",
+                 "South American breadbasket"),
+            _res("Fertile — Ukrainian Steppe", 49.0, 32.0,
+                 "agriculture", "fertile_soil",
+                 "Chernozem — world's richest agricultural soil"),
+            _res("Fertile — Murray-Darling, Australia", -34.0, 145.0,
+                 "agriculture", "fertile_soil",
+                 "Australia's primary food production zone"),
+
+            # ── Salt deposits ──────────────────────────────────────────
+            _res("Salt — Salar de Uyuni, Bolivia", -20.1, -67.6,
+                 "mineral", "salt",
+                 "World's largest salt flat — critical for preservation"),
+            _res("Salt — Bonneville, USA", 40.7, -113.0,
+                 "mineral", "salt", "Major North American salt flat"),
+            _res("Salt — Sahara salt flats", 27.0, 9.0,
+                 "mineral", "salt", "Numerous salt deposits across Sahara"),
+            _res("Salt — Dead Sea region", 31.5, 35.5,
+                 "mineral", "salt", "Extremely high salinity — mineral rich"),
+
+            # ── Freshwater ─────────────────────────────────────────────
+            _res("Freshwater — Great Lakes, North America", 45.0, -84.0,
+                 "water", "freshwater",
+                 "21% of world's surface fresh water"),
+            _res("Freshwater — Lake Baikal, Russia", 53.5, 108.0,
+                 "water", "freshwater",
+                 "World's largest freshwater lake by volume"),
+            _res("Freshwater — Amazon Basin, Brazil", -3.0, -60.0,
+                 "water", "freshwater",
+                 "20% of world's river discharge"),
+            _res("Freshwater — Congo Basin", -4.0, 24.0,
+                 "water", "freshwater",
+                 "Second largest river by discharge"),
+            _res("Freshwater — Ogallala Aquifer, USA", 38.0, -100.0,
+                 "water", "groundwater",
+                 "Major underground aquifer — Great Plains"),
+
+            # ── Timber ────────────────────────────────────────────────
+            _res("Timber — Pacific Northwest, USA/Canada", 48.0, -122.0,
+                 "resource", "timber", "Major temperate rainforest timber"),
+            _res("Timber — Boreal Forest, Canada", 55.0, -95.0,
+                 "resource", "timber", "World's largest boreal forest"),
+            _res("Timber — Boreal Forest, Russia (Taiga)", 60.0, 90.0,
+                 "resource", "timber", "World's largest forest — Siberian taiga"),
+            _res("Timber — Amazon Rainforest", -5.0, -60.0,
+                 "resource", "timber",
+                 "World's most biodiverse forest — use sustainably"),
+
+            # ── Flint/stone ────────────────────────────────────────────
+            _res("Flint — English/Danish Chalk Downs", 51.5, 0.5,
+                 "mineral", "flint",
+                 "High quality flint for tools — chalk downlands"),
+            _res("Flint — Normandy, France", 49.5, 0.5,
+                 "mineral", "flint", "Quality flint in chalk formations"),
+
+            # ── Geothermal ─────────────────────────────────────────────
+            _res("Geothermal — Iceland", 65.0, -19.0,
+                 "energy", "geothermal",
+                 "Abundant geothermal energy — volcanic island"),
+            _res("Geothermal — Yellowstone, USA", 44.5, -110.5,
+                 "energy", "geothermal",
+                 "Major geothermal zone — volcanic hotspot"),
+            _res("Geothermal — New Zealand", -38.0, 176.0,
+                 "energy", "geothermal",
+                 "Taupo Volcanic Zone — significant geothermal"),
+        ]
+    }
+    dest.write_text(json.dumps(resources, indent=2))
+
 
 def _res(name, lat, lon, category, resource_type, description):
-    return {
-        "type": "Feature",
-        "geometry": {"type": "Point", "coordinates": [lon, lat]},
-        "properties": {
-            "name": name,
-            "category": category,
-            "resource_type": resource_type,
-            "description": description,
-        }
-    }
+    return {"type": "Feature", "geometry": {"type": "Point", "coordinates": [lon, lat]},
+            "properties": {"name": name, "category": category, "resource_type": resource_type,
+                           "description": description}}
 
 
-# ── Entry point ────────────────────────────────────────────────────────────
+# ── Sizes and the card ─────────────────────────────────────────────────────
+
+def estimate(settings: MapSettings) -> List[tuple]:
+    """(part, bytes kept on disk) with these settings — before anything is fetched."""
+    parts = [("World outlines", sum(size for _, _, size in NE_LAYERS))]
+    places = sum(size for _, _, size in GEONAMES_FILES) * 4 + COUNTRY_FILE_ESTIMATE * 4 * len(settings.countries)
+    if settings.all_places:
+        places += ALL_PLACES[1] * 4
+    parts.append(("Places", places))
+    level = settings.world_level()
+    world = sum(4 ** z * PACKED_TILE.get(z, 15_000) for z in range(level + 1))
+    parts.append((f"World heights (level {level})", world))
+    if settings.area:
+        tiles = area_tiles(settings.area, level + 1, settings.local_heights_level)
+        local = len(tiles) * LOCAL_TILE
+        if settings.local_osm:
+            local += int(25_000_000 * (settings.area["radius_km"] / 40) ** 2)
+        parts.append((f"Close-up of {settings.area['name']}", local))
+    if settings.climate:
+        parts.append(("Climate map", CLIMATE_ESTIMATE))
+    return parts
+
+
+def folder_size(path: Path) -> int:
+    return sum(p.stat().st_size for p in Path(path).rglob("*") if p.is_file())
+
+
+def check_card(settings: MapSettings, force: bool = False) -> bool:
+    """Will the whole portable folder still fit the card once the map is in?"""
+    from tools.make_portable import card_limit_gib
+    limit = card_limit_gib(settings.card_gb) * 2 ** 30
+    have_map = folder_size(MAP_DIR) if MAP_DIR.exists() else 0
+    others = folder_size(ROOT_DIR) - have_map
+    planned = sum(size for _, size in estimate(settings))
+    total = others + max(planned, have_map)
+    print(f"  Folder without the map: {others / 2**30:.2f} GB · map: ~{planned / 2**30:.2f} GB"
+          f" · card holds {limit / 2**30:.0f} GB")
+    if total <= limit:
+        return True
+    print(f"  That's {total / 2**30:.1f} GB — more than a {settings.card_gb} GB card holds.\n"
+          f"  Choose a bigger --card, a smaller --radius or --world-heights, or --force to fetch anyway.")
+    return force
+
+
+# ── Running it ─────────────────────────────────────────────────────────────
+
+PARTS = ("world", "places", "heights", "local", "climate")
+
+
+def describe(settings: MapSettings):
+    print("Settings (map/map_settings.json):")
+    print(f"  card {settings.card_gb} GB · world heights level {settings.world_level()}"
+          f" · close-up level {settings.local_heights_level}")
+    a = settings.area
+    where = a and (a["name"] if a["name"].startswith(f"{a['lat']:.3f}") else
+                   f"{a['name']} ({a['lat']:.3f}, {a['lon']:.3f})")
+    print(f"  area: {where}, {a['radius_km']} km" if a else
+          "  area: not set (--area PLACE or LAT,LON for the close-up)")
+    print(f"  GeoNames countries: {', '.join(settings.countries) or 'none yet'}"
+          f"{' + the whole world list' if settings.all_places else ''}")
+    print("\nWhat it keeps on disk (estimates):")
+    for name, size in estimate(settings):
+        print(f"  {name:<34} {size / 1e6:8.0f} MB")
+    print(f"  {'Total':<34} {sum(s for _, s in estimate(settings)) / 1e6:8.0f} MB")
+
+
+def show_check():
+    for label, path in (("World outlines", VECTOR_DIR), ("Places", MAP_DIR / "locations.db"),
+                        ("Heights", MAP_DIR / "heights.sqlite"), ("Close-up detail", MAP_DIR / "local.sqlite"),
+                        ("Climate", MAP_DIR / "climate")):
+        if not path.exists():
+            print(f"  —  {label}: not yet")
+            continue
+        size = folder_size(path) if path.is_dir() else path.stat().st_size
+        extra = ""
+        if path.name == "heights.sqlite":
+            db = sqlite3.connect(str(path))
+            rows = db.execute("SELECT z, COUNT(*) FROM tiles GROUP BY z ORDER BY z").fetchall()
+            db.close()
+            extra = " · " + ", ".join(f"level {z}: {n:,}" for z, n in rows)
+        print(f"  ok {label}: {size / 1e6:.0f} MB{extra}")
+
+
+def main(argv=None):
+    import argparse
+    ap = argparse.ArgumentParser(description="Download the offline map data (see the top of this file).")
+    ap.add_argument("--card", type=int, help="SD card / USB stick size in GB (16, 32, 64, 128)")
+    ap.add_argument("--area", help="your area: a place name or LAT,LON")
+    ap.add_argument("--radius", type=float, help="close-up radius in km (default 40)")
+    ap.add_argument("--world-heights", type=int, choices=range(4, 9), help="world heights level")
+    ap.add_argument("--local-heights", type=int, choices=range(9, 15), help="close-up heights level")
+    ap.add_argument("--countries", help="GeoNames country codes, e.g. IE,GB")
+    ap.add_argument("--no-local", action="store_true", help="no OpenStreetMap detail")
+    ap.add_argument("--no-climate", action="store_true")
+    ap.add_argument("--all-places", action="store_true", help="also the 1.5 GB world list of every place")
+    ap.add_argument("--only", help="comma list of: " + ", ".join(PARTS))
+    ap.add_argument("--list", action="store_true", help="what it would fetch, and sizes")
+    ap.add_argument("--check", action="store_true", help="what's already here")
+    ap.add_argument("--force", action="store_true", help="fetch even if it won't fit the card")
+    ap.add_argument("--pack-builtin", action="store_true", help="(developers) rebuild " + str(BUILTIN))
+    args = ap.parse_args(argv)
+
+    # Step 1: settings — what's given now, else what was chosen last time
+    s = MapSettings.load()
+    if args.card:
+        s.card_gb = args.card
+    if args.world_heights is not None:
+        s.world_heights_level = args.world_heights
+    if args.local_heights is not None:
+        s.local_heights_level = args.local_heights
+    if args.countries:
+        s.countries = [c.strip().upper() for c in args.countries.split(",") if c.strip()]
+    if args.no_local:
+        s.local_osm = False
+    if args.no_climate:
+        s.climate = False
+    if args.all_places:
+        s.all_places = True
+    if args.radius and s.area:
+        s.area["radius_km"] = args.radius
+
+    if args.pack_builtin:
+        get_world()
+        out = pack_builtin()
+        print(f"{out}: {out.stat().st_size / 1e6:.2f} MB")
+        return 0
+    if args.check:
+        show_check()
+        return 0
+
+    only = set(args.only.split(",")) if args.only else set(PARTS)
+    failed = []
+
+    # Step 2: the area — a name needs the place list first
+    if args.area:
+        try:
+            lat, lon = (float(v) for v in args.area.split(","))
+            s.area = {"name": f"{lat:.3f}, {lon:.3f}", "lat": lat, "lon": lon}
+        except ValueError:
+            if not (MAP_DIR / "locations.db").exists():
+                print("Getting the list of towns first, to find that place…")
+                failed += get_places(s)
+            found = find_place(args.area)
+            if not found:
+                print(f"Couldn't find “{args.area}” — give it as LAT,LON instead.")
+                return 1
+            s.area = {"name": found["name"], "lat": found["lat"], "lon": found["lon"]}
+            if not s.countries and found.get("country"):
+                s.countries = [found["country"]]
+        s.area["radius_km"] = args.radius or (s.area or {}).get("radius_km") or 40
+        if not s.countries:
+            code = country_at(s.area["lat"], s.area["lon"])
+            s.countries = [code] if code else []
+    s.save()
+
+    describe(s)
+    if args.list:
+        return 0
+    print()
+    if not check_card(s, args.force):
+        return 1
+    MAP_DIR.mkdir(parents=True, exist_ok=True)
+    (MAP_DIR / "CREDITS.txt").write_text(CREDITS, encoding="utf-8")
+
+    # Step 3: each part in turn; one failing doesn't stop the rest
+    if "world" in only:
+        print("\nWorld outlines")
+        failed += get_world()
+    if "places" in only:
+        print("\nPlaces")
+        failed += get_places(s)
+        build_resource_overlay()
+    if "heights" in only:
+        print("\nHeights")
+        if get_heights(world_tiles(s.world_level()), f"whole world to level {s.world_level()}"):
+            failed.append("some world height tiles")
+    if "local" in only:
+        if s.area:
+            print("\nClose-up")
+            failed += get_local(s)
+        else:
+            print("\nClose-up: skipped — no area set (--area PLACE or LAT,LON)")
+    if "climate" in only and s.climate:
+        print("\nClimate")
+        failed += get_climate()
+
+    shutil.rmtree(DOWNLOADS, ignore_errors=True)
+    print(f"\nMap data: {folder_size(MAP_DIR) / 1e6:.0f} MB in {MAP_DIR.resolve()}")
+    if failed:
+        print("Not fetched (run again to retry): " + ", ".join(failed))
+        return 1
+    print("Done.")
+    return 0
+
 
 if __name__ == "__main__":
-    import argparse
-    parser = argparse.ArgumentParser(description="Prometheus map data bootstrap")
-    parser.add_argument("--list",  action="store_true", help="List all sources")
-    parser.add_argument("--check", action="store_true", help="Check existing files")
-    args = parser.parse_args()
-
-    bootstrap = MapBootstrap()
-    bootstrap.run(list_only=args.list, check_only=args.check)
+    sys.exit(main())

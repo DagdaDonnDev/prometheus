@@ -1,0 +1,146 @@
+"""
+Icons: one set (Lucide, outline, 2 px stroke — assets/icons, ISC licence in
+assets/icons/LICENSE), drawn in theme colours, redrawn when the theme changes.
+
+    icons.put(button, "settings")                 # icon on a button (redraws itself)
+    icons.put(button, "trash-2", tone="danger")   # a coloured mark (never the text)
+    icons.label(label_widget, "user")             # an icon in a QLabel (headings)
+    icons.icon("search")                          # a QIcon, for menus and lists
+
+Sizes come from theme.ICONS: 14 in chips, 18 on buttons and headings, 20 on
+the toolbar. An icon-only button must also get a tooltip and an accessible
+name — put(..., tip="…") sets both.
+"""
+
+import os
+import weakref
+
+from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
+from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtSvg import QSvgRenderer
+
+from ui import theme
+
+ICON_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "icons")
+
+# What each section shows (sections keep their old emoji in the saved tabs,
+# but the menu draws these). A section you made yourself gets a folder.
+SECTION_ICONS = {
+    "prometheus": "message-circle", "wikipedia": "search", "survival": "flame",
+    "medical": "heart-pulse", "electronics": "zap", "navigation": "compass",
+    "farming": "sprout", "build": "hammer", "chemistry": "flask-conical",
+    "messages": "radio", "review": "list-checks",
+}
+
+_svg_cache: dict = {}
+_pixmaps: dict = {}
+# Widgets showing an icon → how to redraw it after a theme switch
+_live: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+
+
+def section_icon(tab_id: str, chosen: str = "") -> str:
+    """A built-in section's icon; a section you made: the icon you picked
+    (older ones saved an emoji — they get a folder)."""
+    if tab_id in SECTION_ICONS:
+        return SECTION_ICONS[tab_id]
+    if chosen and os.path.exists(os.path.join(ICON_DIR, chosen + ".svg")):
+        return chosen
+    return "folder"
+
+
+def _svg(name: str) -> str:
+    if name not in _svg_cache:
+        with open(os.path.join(ICON_DIR, name + ".svg"), encoding="utf-8") as f:
+            _svg_cache[name] = f.read()
+    return _svg_cache[name]
+
+
+def pixmap(name: str, size: int, tone: str = "text_muted", dpr: float = 2.0) -> QPixmap:
+    """The icon drawn at `size` px in a theme colour (crisp on high-DPI screens)."""
+    colour = theme.color(tone)
+    key = (name, size, colour, dpr)
+    if key not in _pixmaps:
+        data = _svg(name).replace("currentColor", colour)
+        renderer = QSvgRenderer(QByteArray(data.encode("utf-8")))
+        px = int(round(size * dpr))
+        pix = QPixmap(px, px)
+        pix.fill(Qt.transparent)
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.Antialiasing)
+        renderer.render(p, QRectF(0, 0, px, px))
+        p.end()
+        pix.setDevicePixelRatio(dpr)
+        _pixmaps[key] = pix
+    return _pixmaps[key]
+
+
+def icon(name: str, tone: str = "text_muted", size: int = None) -> QIcon:
+    """A QIcon: the tone normally, faint when disabled, full text colour when active."""
+    size = size or theme.icon_px("button")
+    ic = QIcon()
+    ic.addPixmap(pixmap(name, size, tone), QIcon.Normal)
+    ic.addPixmap(pixmap(name, size, "text" if tone == "text_muted" else tone), QIcon.Active)
+    ic.addPixmap(pixmap(name, size, "text" if tone == "text_muted" else tone), QIcon.Selected)
+    ic.addPixmap(pixmap(name, size, "text_faint"), QIcon.Disabled)
+    return ic
+
+
+def put(button, name: str, tone: str = "text_muted", kind: str = "button", tip: str = None):
+    """Icon on a button; redrawn on theme change. tip = tooltip + accessible name."""
+    size = theme.icon_px(kind)
+    button.setIcon(icon(name, tone, size))
+    button.setIconSize(QSize(size, size))
+    if tip:
+        button.setToolTip(tip)
+        button.setAccessibleName(tip)
+    _live[button] = ("button", name, tone, kind)
+    return button
+
+
+def label(widget, name: str, tone: str = "text_muted", kind: str = "button"):
+    """Icon in a QLabel (the icon half of an icon + label heading)."""
+    size = theme.icon_px(kind)
+    widget.setPixmap(pixmap(name, size, tone))
+    widget.setFixedSize(size, size)
+    _live[widget] = ("label", name, tone, kind)
+    return widget
+
+
+def clear(button):
+    button.setIcon(QIcon())
+    _live.pop(button, None)
+
+
+def _redraw():
+    """After a theme switch: every icon on screen in the new colours."""
+    _pixmaps.clear()
+    for widget, (how, name, tone, kind) in list(_live.items()):
+        try:
+            if how == "button":
+                size = theme.icon_px(kind)
+                widget.setIcon(icon(name, tone, size))
+            else:
+                widget.setPixmap(pixmap(name, theme.icon_px(kind), tone))
+        except RuntimeError:          # the widget was deleted on the C++ side
+            _live.pop(widget, None)
+
+
+theme.state.changed.connect(_redraw)
+
+
+def heading(text: str, name: str = None, step: str = "title"):
+    """A heading: icon + label in a row with the same gap everywhere."""
+    from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
+    row = QWidget()
+    row.setObjectName("heading")
+    lay = QHBoxLayout(row)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(theme.GAP)
+    if name:
+        lay.addWidget(label(QLabel(), name, "text_muted", "button"), 0, Qt.AlignVCenter)
+    text_label = QLabel(text)
+    text_label.setObjectName("headingText" if step == "title" else "screenHeading")
+    lay.addWidget(text_label, 0, Qt.AlignVCenter)
+    lay.addStretch()
+    row.text_label = text_label
+    return row

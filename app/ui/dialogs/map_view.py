@@ -32,39 +32,20 @@ from core.app.map_engine import MapEngine, MapBounds, Location, Resource, BIOME_
 MAP_DIR = Path("map")
 
 # ── Colours ────────────────────────────────────────────────────────────────
+# All in ui/theme.py (MAP, MAP_CATEGORIES): read at paint time, so the map
+# follows the theme.
+from ui import icons, theme
 
-OCEAN_COLOR      = QColor("#1a3a5c")
-LAND_COLOR       = QColor("#2a3a2a")
-RIVER_COLOR      = QColor("#2a5a8a")
-LAKE_COLOR       = QColor("#1e4a6e")
-GRID_COLOR       = QColor(255, 255, 255, 25)
-BORDER_COLOR     = QColor(255, 255, 255, 40)
-CITY_COLOR       = QColor("#f0a500")
-CITY_MAJOR_COLOR = QColor("#ffcc44")
-RESOURCE_COLORS  = {
-    "metal":       QColor("#b0b0c0"),
-    "energy":      QColor("#c08030"),
-    "agriculture": QColor("#60a040"),
-    "water":       QColor("#4090c0"),
-    "mineral":     QColor("#a0a040"),
-    "resource":    QColor("#808060"),
-}
-HIGHLIGHT_COLOR  = QColor("#f0a500")
-TEXT_COLOR       = QColor("#e8e8e8")
-TOOLTIP_BG       = QColor(20, 20, 20, 200)
 
-# Biome colours matching BIOME_RULES order
-BIOME_COLORS = {
-    "Arctic / Tundra":          QColor("#c8dce8"),
-    "Boreal Forest (Taiga)":    QColor("#2a5a2a"),
-    "Temperate Forest":         QColor("#3a6a3a"),
-    "Mediterranean / Grassland":QColor("#8a8a40"),
-    "Subtropical Desert":       QColor("#a09040"),
-    "Tropical Savanna":         QColor("#607a30"),
-    "Tropical Rainforest":      QColor("#1a5a1a"),
-    "Subantarctic":             QColor("#6a8a8a"),
-    "Antarctic":                QColor("#c8dce8"),
-}
+def _c(name: str) -> QColor:
+    return theme.map_color(name)
+
+
+def _map_font() -> QFont:
+    """Labels on the map: the caption step (follows the text size setting)."""
+    f = QFont()
+    f.setPixelSize(theme.font_px("caption"))
+    return f
 
 
 # ── Shape file renderer ────────────────────────────────────────────────────
@@ -106,8 +87,8 @@ class ShapeRenderer:
                 return
 
             reader = sf.Reader(str(shp_files[0]))
-            painter.setBrush(QBrush(LAND_COLOR))
-            painter.setPen(QPen(BORDER_COLOR, 0.5))
+            painter.setBrush(QBrush(_c("land")))
+            painter.setPen(QPen(_c("border"), 0.5))
 
             for shape in reader.shapes():
                 if shape.shapeType == 0:
@@ -154,8 +135,8 @@ class ShapeRenderer:
         Uses approximate continent outlines.
         Enough to orient the user.
         """
-        painter.setBrush(QBrush(LAND_COLOR))
-        painter.setPen(QPen(BORDER_COLOR, 0.5))
+        painter.setBrush(QBrush(_c("land")))
+        painter.setPen(QPen(_c("border"), 0.5))
 
         # Simplified continent polygons [lon, lat]
         CONTINENTS = {
@@ -297,7 +278,7 @@ class MapCanvas(QWidget):
         bounds = self._get_bounds()
 
         # Ocean background
-        painter.fillRect(0, 0, w, h, QBrush(OCEAN_COLOR))
+        painter.fillRect(0, 0, w, h, QBrush(_c("ocean")))
 
         # Draw biome background bands
         self._draw_biome_bands(painter, bounds, w, h)
@@ -349,7 +330,7 @@ class MapCanvas(QWidget):
     def _draw_biome_bands(self, painter, bounds, w, h):
         """Draw approximate biome colour bands by latitude."""
         for lat_min, lat_max, biome, _ in BIOME_RULES:
-            color = BIOME_COLORS.get(biome, LAND_COLOR)
+            color = _c(biome) if biome in theme.MAP_CATEGORIES else _c("land")
             color.setAlpha(60)
             y_top = self._lat_to_y(lat_max, bounds, h)
             y_bot = self._lat_to_y(lat_min, bounds, h)
@@ -361,10 +342,10 @@ class MapCanvas(QWidget):
                 )
 
     def _draw_grid(self, painter, bounds, w, h):
-        painter.setPen(QPen(GRID_COLOR, 0.5))
-        font = QFont("", 8)
+        painter.setPen(QPen(_c("grid"), 0.5))
+        font = _map_font()
         painter.setFont(font)
-        painter.setPen(QPen(GRID_COLOR))
+        painter.setPen(QPen(_c("grid")))
 
         # Latitude lines every 10 degrees
         lat = math.ceil(bounds.min_lat / 10) * 10
@@ -396,7 +377,7 @@ class MapCanvas(QWidget):
             if not shp_files:
                 return
             reader = sf.Reader(str(shp_files[0]))
-            painter.setPen(QPen(RIVER_COLOR, 0.8))
+            painter.setPen(QPen(_c("river"), 0.8))
             for shape in reader.shapes():
                 if not shape.points:
                     continue
@@ -416,14 +397,14 @@ class MapCanvas(QWidget):
         for r in resources:
             x = self._lon_to_x(r.lon, bounds, w)
             y = self._lat_to_y(r.lat, bounds, h)
-            color = RESOURCE_COLORS.get(r.category, QColor("#808080"))
+            color = _c(r.category)
             painter.setBrush(QBrush(color))
             painter.setPen(QPen(color.lighter(150), 1))
             painter.drawEllipse(x - 4, y - 4, 8, 8)
 
             if self._show_labels and self._zoom < 3:
                 painter.setPen(QPen(color.lighter(180)))
-                painter.setFont(QFont("", 7))
+                painter.setFont(_map_font())
                 painter.drawText(x + 6, y + 4, r.resource_type.replace("_", " "))
 
     def _draw_cities(self, painter, bounds, w, h):
@@ -440,13 +421,13 @@ class MapCanvas(QWidget):
             # Size by population
             if loc.population > 1000000:
                 size = 6
-                color = CITY_MAJOR_COLOR
+                color = _c("city_major")
             elif loc.population > 100000:
                 size = 4
-                color = CITY_COLOR
+                color = _c("city")
             else:
                 size = 2
-                color = CITY_COLOR.darker(120)
+                color = _c("city").darker(120)
 
             painter.setBrush(QBrush(color))
             painter.setPen(QPen(Qt.NoPen))
@@ -454,8 +435,8 @@ class MapCanvas(QWidget):
 
             # Labels at closer zoom
             if self._show_labels and self._zoom < 2 and loc.population > 50000:
-                painter.setPen(QPen(TEXT_COLOR))
-                painter.setFont(QFont("", 8))
+                painter.setPen(QPen(_c("text")))
+                painter.setFont(_map_font())
                 painter.drawText(x + 4, y + 4, loc.name)
 
     def _draw_highlight(self, painter, bounds, w, h):
@@ -463,7 +444,7 @@ class MapCanvas(QWidget):
         y = self._lat_to_y(self._highlight_lat, bounds, h)
 
         # Pulsing cross-hair
-        painter.setPen(QPen(HIGHLIGHT_COLOR, 2))
+        painter.setPen(QPen(_c("highlight"), 2))
         painter.drawLine(x - 12, y, x + 12, y)
         painter.drawLine(x, y - 12, x, y + 12)
         painter.setBrush(Qt.NoBrush)
@@ -472,7 +453,7 @@ class MapCanvas(QWidget):
     def _draw_tooltip(self, painter):
         if not self._hover_text:
             return
-        font = QFont("", 9)
+        font = _map_font()
         painter.setFont(font)
         metrics = painter.fontMetrics()
         lines = self._hover_text.split("\n")
@@ -487,12 +468,12 @@ class MapCanvas(QWidget):
         if ry < 0:
             ry = self._hover_pos.y() + 12
 
-        painter.setBrush(QBrush(TOOLTIP_BG))
-        painter.setPen(QPen(HIGHLIGHT_COLOR, 0.5))
+        painter.setBrush(QBrush(_c("tooltip")))
+        painter.setPen(QPen(_c("highlight"), 0.5))
         painter.drawRoundedRect(rx, ry, max_w + pad * 2,
                                 len(lines) * line_h + pad, 4, 4)
 
-        painter.setPen(QPen(TEXT_COLOR))
+        painter.setPen(QPen(_c("text")))
         for i, line in enumerate(lines):
             painter.drawText(rx + pad, ry + pad + (i + 1) * line_h - 2, line)
 
@@ -516,12 +497,12 @@ class MapCanvas(QWidget):
         x = w - bar_px - 20
         y = h - 20
 
-        painter.setPen(QPen(TEXT_COLOR, 1.5))
+        painter.setPen(QPen(_c("text"), 1.5))
         painter.drawLine(x, y, x + bar_px, y)
         painter.drawLine(x, y - 3, x, y + 3)
         painter.drawLine(x + bar_px, y - 3, x + bar_px, y + 3)
 
-        painter.setFont(QFont("", 8))
+        painter.setFont(_map_font())
         label = f"{km:.0f}km" if km >= 1 else f"{km*1000:.0f}m"
         painter.drawText(x + bar_px // 2 - 15, y - 5, label)
 
@@ -648,7 +629,9 @@ class LocationInfoPanel(QFrame):
         super().__init__(parent)
         self.engine = engine
         self.setObjectName("locationInfo")
-        self.setFixedWidth(280)
+        from core.app.platform_info import PHONE_LAYOUT
+        if not PHONE_LAYOUT:
+            self.setFixedWidth(280)       # phone: under the map, full width
         self._setup_ui()
 
     def _setup_ui(self):
@@ -656,12 +639,8 @@ class LocationInfoPanel(QFrame):
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(8)
 
-        self._title = QLabel("Click map for info")
-        self._title.setObjectName("sectionHeader")
-        font = self._title.font()
-        font.setBold(True)
-        font.setPointSize(11)
-        self._title.setFont(font)
+        self._title = QLabel("Click the map for what's there")
+        self._title.setObjectName("headingText")
         self._title.setWordWrap(True)
         layout.addWidget(self._title)
 
@@ -674,14 +653,14 @@ class LocationInfoPanel(QFrame):
         self._coords.setObjectName("infoLabel")
         layout.addWidget(self._coords)
 
-        # Survival info sections
-        for attr in ("_water_lbl", "_food_lbl", "_hazard_lbl"):
-            lbl = QLabel("")
-            lbl.setObjectName("infoRow")
-            lbl.setWordWrap(True)
-            lbl.setContentsMargins(8, 4, 8, 4)
-            setattr(self, attr, lbl)
-            layout.addWidget(lbl)
+        # Survival info: water, food, hazards — each an icon and its words
+        from ui.chat.chat_view import icon_line
+        for attr, icon, tone in (("_water_lbl", "droplet", "text_muted"), ("_food_lbl", "leaf", "text_muted"),
+                                 ("_hazard_lbl", "triangle-alert", "warning")):
+            row = icon_line(icon, "", "infoValue", tone)
+            row.hide()
+            setattr(self, attr, row)
+            layout.addWidget(row)
 
         # Resources nearby
         self._resources_lbl = QLabel("")
@@ -689,16 +668,20 @@ class LocationInfoPanel(QFrame):
         self._resources_lbl.setWordWrap(True)
         layout.addWidget(self._resources_lbl)
 
-        # Action buttons
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(6)
+        # Action buttons, one above the other (side by side they were cut off)
+        btn_row = QVBoxLayout()
+        btn_row.setSpacing(theme.GAP)
 
-        survive_btn = QPushButton("🔥 Survive here")
+        survive_btn = QPushButton("Survive here")
         survive_btn.setObjectName("navBtn")
+        icons.put(survive_btn, "flame")
+        theme.fix_height(survive_btn, "row")
         survive_btn.clicked.connect(self._ask_survival)
 
-        find_btn = QPushButton("📍 Find resources")
+        find_btn = QPushButton("Find resources")
         find_btn.setObjectName("navBtn")
+        icons.put(find_btn, "map-pin")
+        theme.fix_height(find_btn, "row")
         find_btn.clicked.connect(self._ask_resources)
 
         btn_row.addWidget(survive_btn)
@@ -721,19 +704,17 @@ class LocationInfoPanel(QFrame):
         resources = ctx.get("nearby_resources", {})
 
         self._title.setText(nearest if nearest != "Unknown" else biome)
-        self._biome.setText(f"🌍 {biome}")
+        self._biome.setText(biome)
         self._coords.setText(
             f"{abs(lat):.2f}°{'N' if lat >= 0 else 'S'}  "
             f"{abs(lon):.2f}°{'E' if lon >= 0 else 'W'}"
         )
 
-        if survival:
-            self._water_lbl.setText(f"💧 {survival.get('water', '')}")
-            self._food_lbl.setText(f"🌿 {survival.get('food', '')}")
-            self._hazard_lbl.setText(f"⚠ {survival.get('hazards', '')}")
-        else:
-            for lbl in (self._water_lbl, self._food_lbl, self._hazard_lbl):
-                lbl.setText("")
+        for row, key in ((self._water_lbl, "water"), (self._food_lbl, "food"),
+                         (self._hazard_lbl, "hazards")):
+            words = (survival or {}).get(key, "")
+            row.words.setText(words)
+            row.setVisible(bool(words))
 
         if resources:
             res_lines = []
@@ -775,9 +756,10 @@ class MapWidget(QWidget):
     """
     navigate_to_tab = Signal(str, str)  # tab_id, query
 
-    def __init__(self, engine: MapEngine, parent=None):
+    def __init__(self, engine: MapEngine, parent=None, globe_style: str = "solid"):
         super().__init__(parent)
         self.engine = engine
+        self.globe_style = globe_style          # Settings → Appearance → Globe
         self._setup_ui()
 
     def _setup_ui(self):
@@ -794,10 +776,19 @@ class MapWidget(QWidget):
         layout.addWidget(toolbar)
 
         # Step 3: map + info panel
-        content = QHBoxLayout()
+        from core.app.platform_info import PHONE_LAYOUT
+        from PySide6.QtWidgets import QVBoxLayout as _V
+        content = _V() if PHONE_LAYOUT else QHBoxLayout()     # phone: the panel goes under the map
         content.setSpacing(0)
         content.setContentsMargins(0, 0, 0, 0)
-        content.addWidget(self.canvas)
+        # The flat map and the globe share the space; the switch in the toolbar picks one
+        from PySide6.QtWidgets import QStackedWidget
+        from ui.dialogs.globe_view import GlobeWidget
+        self.globe = GlobeWidget(self.globe_style)
+        self.views = QStackedWidget()
+        self.views.addWidget(self.canvas)
+        self.views.addWidget(self.globe)
+        content.addWidget(self.views, 1)
 
         # Info panel
         self.info_panel = LocationInfoPanel(self.engine)
@@ -809,60 +800,62 @@ class MapWidget(QWidget):
         # Status bar
         self._status = QLabel(self.engine.status())
         self._status.setObjectName("infoLabel")
-        self._status.setContentsMargins(8, 2, 8, 2)
-        self._status.setFixedHeight(20)
+        self._status.setContentsMargins(12, 4, 12, 4)
         layout.addWidget(self._status)
 
     def _build_toolbar(self) -> QFrame:
+        """Heading, zoom in / out / whole world, and the place search."""
         bar = QFrame()
-        bar.setObjectName("tabBar")
-        bar.setFixedHeight(40)
+        bar.setObjectName("assessmentHeader")
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(8, 4, 8, 4)
-        layout.setSpacing(6)
+        layout.setContentsMargins(16, 8, 16, 8)
+        layout.setSpacing(theme.GAP)
 
-        title = QLabel("🌍  World Map")
-        title.setObjectName("sectionHeader")
-        layout.addWidget(title)
+        from core.app.platform_info import PHONE_LAYOUT
+        from PySide6.QtWidgets import QTabBar
+        if not PHONE_LAYOUT:
+            layout.addWidget(icons.heading("Map", "map"))
+            layout.addSpacing(theme.GAP * 2)
+        # Flat map or globe
+        self.view_switch = QTabBar()
+        self.view_switch.setDrawBase(False)
+        self.view_switch.setExpanding(False)
+        self.view_switch.addTab(icons.icon("map"), "Flat map")
+        self.view_switch.addTab(icons.icon("earth"), "Globe")
+        self.view_switch.currentChanged.connect(lambda i: self.views.setCurrentIndex(i))
+        layout.addWidget(self.view_switch)
         layout.addStretch()
 
-        # Zoom controls
-        zoom_in = QPushButton("+")
-        zoom_in.setObjectName("smallBtn")
-        zoom_in.setFixedSize(28, 28)
-        zoom_in.clicked.connect(self.canvas.zoom_in)
+        def tool(icon, tip, slot):
+            b = QPushButton()
+            b.setObjectName("smallBtn")
+            theme.fix_square(b, "row")
+            icons.put(b, icon, tip=tip)
+            b.clicked.connect(slot)
+            layout.addWidget(b)
+            return b
+        def on_view(flat, globe):
+            return lambda: flat() if self.views.currentIndex() == 0 else globe()
+        tool("plus", "Zoom in", on_view(self.canvas.zoom_in, lambda: self.globe.wheelEvent(_Wheel(1))))
+        tool("minus", "Zoom out", on_view(self.canvas.zoom_out, lambda: self.globe.wheelEvent(_Wheel(-1))))
+        tool("maximize", "Whole world", on_view(self.canvas.zoom_world, lambda: self._globe_reset()))
 
-        zoom_out = QPushButton("-")
-        zoom_out.setObjectName("smallBtn")
-        zoom_out.setFixedSize(28, 28)
-        zoom_out.clicked.connect(self.canvas.zoom_out)
-
-        world_btn = QPushButton("🌍")
-        world_btn.setObjectName("smallBtn")
-        world_btn.setFixedSize(28, 28)
-        world_btn.setToolTip("Zoom to world")
-        world_btn.clicked.connect(self.canvas.zoom_world)
-
-        layout.addWidget(zoom_in)
-        layout.addWidget(zoom_out)
-        layout.addWidget(world_btn)
-
-        # Search
+        # Search: Enter searches (the magnifier inside the box says what it is)
         from PySide6.QtWidgets import QLineEdit
         self._search = QLineEdit()
-        self._search.setPlaceholderText("Search location...")
-        self._search.setFixedWidth(160)
-        self._search.setFixedHeight(28)
+        self._search.setPlaceholderText("Search for a place")
+        self._search.setClearButtonEnabled(True)
+        self._search.addAction(icons.icon("search", "text_faint"), QLineEdit.LeadingPosition)
+        self._search.setMinimumWidth(140)
+        self._search.setMaximumWidth(260)
+        theme.fix_height(self._search, "row")
         self._search.returnPressed.connect(self._do_search)
-        layout.addWidget(self._search)
-
-        search_btn = QPushButton("🔍")
-        search_btn.setObjectName("smallBtn")
-        search_btn.setFixedSize(28, 28)
-        search_btn.clicked.connect(self._do_search)
-        layout.addWidget(search_btn)
-
+        layout.addWidget(self._search, 1 if PHONE_LAYOUT else 0)
         return bar
+
+    def _globe_reset(self):
+        self.globe.zoom = 1.0
+        self.globe.update()
 
     def _on_location_clicked(self, lat: float, lon: float):
         self.info_panel.update_location(lat, lon)
@@ -882,6 +875,17 @@ class MapWidget(QWidget):
             self._status.setText(f"Location not found: {query}")
 
     def go_to_location(self, lat: float, lon: float):
-        """Navigate map to specific coordinates."""
+        """Navigate map to specific coordinates (the globe turns to face them too)."""
         self.canvas.go_to(lat, lon, zoom=2.0)
+        self.globe.face(lat, lon)
         self.info_panel.update_location(lat, lon)
+
+
+class _Wheel:
+    """A stand-in wheel turn for the globe's zoom buttons."""
+    def __init__(self, direction):
+        self._d = direction
+
+    def angleDelta(self):
+        from PySide6.QtCore import QPoint
+        return QPoint(0, 120 * self._d)

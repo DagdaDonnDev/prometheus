@@ -7,28 +7,30 @@ window drives it the same way:
     tab_selected(id) · tab_add_requested · quick_access_requested
     set_active(id) · set_label(id, text) · refresh()
 
-Desktop: a column on the left (the header's ☰ shows or hides it).
-Phone:   ☰ swaps the conversation for this menu.
+Desktop: a column on the left (the header's menu button shows or hides it).
+Phone:   the menu button swaps the conversation for this menu.
 """
 
 from PySide6.QtWidgets import (
-    QFrame, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QWidget, QSizePolicy,
+    QFrame, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QWidget, QSizePolicy, QGridLayout,
 )
 from PySide6.QtCore import Qt, Signal
 
 from core.app.platform_info import PHONE_LAYOUT
+from ui import icons, theme
 
 
 class _NavItem(QPushButton):
     """One section: icon and name. The open one gets a bar on its left."""
 
     def __init__(self, tab_id: str, icon: str, name: str):
-        super().__init__(f"{icon}   {name}")
+        super().__init__(name)
         self.tab_id, self.icon = tab_id, icon
         self.setObjectName("navItem")
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
-        self.setFixedHeight(36)
+        icons.put(self, icons.section_icon(tab_id, icon))
+        theme.fix_height(self, "row")             # a list row (48 on a phone)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
 
@@ -54,7 +56,8 @@ class NavPanel(QFrame):
         quick = QPushButton("Quick help")
         quick.setObjectName("navQuick")
         quick.setCursor(Qt.PointingHandCursor)
-        quick.setFixedHeight(38)
+        theme.fix_height(quick, "action")
+        icons.put(quick, "life-buoy", "danger")
         quick.setToolTip("16 one-tap questions for urgent situations")
         quick.clicked.connect(self.quick_access_requested)
         lay.addWidget(quick)
@@ -66,19 +69,22 @@ class NavPanel(QFrame):
         label.setObjectName("navHeading")
         head.addWidget(label)
         head.addStretch()
-        add = QPushButton("+")
+        add = QPushButton()
         add.setObjectName("navAdd")
-        add.setFixedSize(24, 24)
+        theme.fix_square(add, "row")
         add.setCursor(Qt.PointingHandCursor)
-        add.setToolTip("New section")
+        icons.put(add, "plus", tip="New section")
         add.clicked.connect(self.tab_add_requested)
         head.addWidget(add)
         lay.addLayout(head)
 
+        # Phone: two columns, so eleven 48-high sections still leave room for
+        # the chats underneath (one column ran off the bottom of the screen)
         self._list = QWidget()
-        self._list_lay = QVBoxLayout(self._list)
+        self._list_lay = QGridLayout(self._list)
         self._list_lay.setContentsMargins(0, 0, 0, 0)
         self._list_lay.setSpacing(2)
+        self._columns = 2 if PHONE_LAYOUT else 1
         lay.addWidget(self._list)
         self._fill()
 
@@ -92,10 +98,10 @@ class NavPanel(QFrame):
         self.set_active(self.tab_manager.active_tab_id)
 
     def _fill(self):
-        for tab in self.tab_manager.tabs:
+        for i, tab in enumerate(self.tab_manager.tabs):
             item = _NavItem(tab.id, tab.icon, tab.name)
             item.clicked.connect(lambda _=False, tid=tab.id: self._clicked(tid))
-            self._list_lay.addWidget(item)
+            self._list_lay.addWidget(item, i // self._columns, i % self._columns)
             self._items[tab.id] = item
 
     def _clicked(self, tab_id: str):
@@ -111,7 +117,7 @@ class NavPanel(QFrame):
     def set_label(self, tab_id: str, name: str):
         item = self._items.get(tab_id)
         if item:
-            item.setText(f"{item.icon}   {name}")
+            item.setText(name)
 
     def refresh(self):
         """Rebuild the list (after adding a section)."""

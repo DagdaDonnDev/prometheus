@@ -28,6 +28,28 @@ from PySide6.QtGui import QDesktopServices
 
 from core.app.platform_info import PHONE_LAYOUT
 from core.library import wiki_lookup
+from ui import icons, theme
+
+
+def plain(text: str) -> str:
+    """A snippet as plain words: no markdown marks (##, **, links, list dashes)."""
+    import re
+    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text or "")   # [words](link) → words
+    text = re.sub(r"(^|\s)#{1,6}\s+", r"\1", text)                  # heading marks
+    text = re.sub(r"(\*\*|__|`)", "", text)                          # bold, code
+    text = re.sub(r"(^|\s)[*_](\S)", r"\1\2", text)                   # *italic* opening
+    text = re.sub(r"(\S)[*_](\s|$)", r"\1\2", text)                   # …and closing
+    text = re.sub(r"(^|\s)[-•]\s+", r"\1", text)                     # list dashes
+    text = re.sub(r"\|?\s*:?-{3,}:?\s*", " ", text)                    # table rules |---|
+    text = re.sub(r"\s*\|\s*", " · ", text)                           # table cells
+    words = " ".join(text.split())
+    words = re.sub(r"(· )+", "· ", words).strip(" ·")
+    return words if len(words) <= 220 else words[:220].rsplit(" ", 1)[0] + "…"
+
+
+def _muted(words: str) -> str:
+    """A grey line in the reader, in the current theme's colour."""
+    return f"<p style='color:{theme.color('text_muted')}'>{words}</p>"
 
 
 class _SearchWorker(QThread):
@@ -64,7 +86,7 @@ class _ResultRow(QWidget):
             w = QLabel(where)
             w.setObjectName("wikiResultWhere")
             layout.addWidget(w)
-        s = QLabel(snippet)
+        s = QLabel(plain(snippet))
         s.setObjectName("wikiResultSnippet")
         s.setWordWrap(True)
         layout.addWidget(s)
@@ -100,6 +122,8 @@ class WikiSearchWidget(QWidget):
         self._box.setObjectName("wikiSearch")
         self._box.setPlaceholderText("Search your books, notes and Wikipedia")
         self._box.setClearButtonEnabled(True)
+        theme.fix_height(self._box, "search")
+        self._box.addAction(icons.icon("search", "text_faint"), QLineEdit.LeadingPosition)
         self._box.returnPressed.connect(self._search_now)
         self._box.textChanged.connect(lambda _: self._debounce.start())
         row.addWidget(self._box, 1)
@@ -116,6 +140,11 @@ class WikiSearchWidget(QWidget):
         # Step 2: results list
         self._list = QListWidget()
         self._list.setObjectName("wikiResults")
+        # Rows wrap to the list's width (they ran off its right edge)
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._list.setResizeMode(QListWidget.Adjust)
+        self._list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+        self._list.viewport().installEventFilter(self)
         self._list.itemClicked.connect(self._open_item)
         self._list.itemActivated.connect(self._open_item)
 
@@ -127,19 +156,25 @@ class WikiSearchWidget(QWidget):
         rl.setSpacing(6)
         bar = QHBoxLayout()
         if PHONE_LAYOUT:
-            back = QPushButton("< Results")
-            back.setObjectName("navBtn")
+            back = QPushButton("Results")
+            back.setObjectName("quietBtn")
+            icons.put(back, "chevron-left")
+            theme.fix_height(back, "action")
             back.clicked.connect(lambda: self._stack.setCurrentIndex(0))
             bar.addWidget(back)
         bar.addStretch()
         self._open_book = QPushButton("Open the book")
         self._open_book.setObjectName("navBtn")
+        icons.put(self._open_book, "external-link")
+        theme.fix_height(self._open_book, "action")
         self._open_book.hide()
         self._open_book.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self._current_file)))
         bar.addWidget(self._open_book)
         self._ask = QPushButton("Ask about this")
         self._ask.setObjectName("primaryBtn")
+        icons.put(self._ask, "message-circle", "on_accent")
+        theme.fix_height(self._ask, "action")
         self._ask.setEnabled(False)
         self._ask.clicked.connect(self._on_ask)
         bar.addWidget(self._ask)
@@ -163,30 +198,35 @@ class WikiSearchWidget(QWidget):
             outer.addWidget(split, 1)
 
         self._show_start()
+        # Dark ↔ light: the reader's grey lines are written into its HTML, so draw it again
+        self._redraw = self._show_start
+        theme.state.changed.connect(lambda: self._redraw())
 
     # ── States ─────────────────────────────────────────────────────────────
 
     def _show_start(self):
         n = wiki_lookup.article_count()
         self._count.setText(f"{n:,} articles" if n else "")
-        intro = ("<p style='color:#a6a6a6'>Type anything above — a plant, a tool, a name. "
-                 "Your books, your notes and Wikipedia are all searched; each result says "
-                 "where it's from. Click one to read it here.</p>")
+        self._redraw = self._show_start
+        intro = _muted("Type anything above — a plant, a tool, a name. "
+                       "Your books, your notes and Wikipedia are all searched; each result says "
+                       "where it's from. Click one to read it here.")
         if n and wiki_lookup.full_text_ready():
             self._text.setHtml(intro)
         elif n:
             self._text.setHtml(
-                intro + "<p style='color:#a6a6a6'>Wikipedia: titles only for now. To search "
-                "inside every article, build its index (a few minutes):</p>"
+                intro + _muted("Wikipedia: titles only for now. To search "
+                               "inside every article, build its index (a few minutes):") +
                 "<pre>python tools/ingest.py --wiki-index</pre>")
         else:
             self._text.setHtml(
                 intro + "<p><b>Wikipedia isn't set up yet</b> — only your books and notes "
                 "are searched.</p>"
-                "<p style='color:#a6a6a6'>The smaller Simple English one (about 360 MB):</p>"
+                + _muted("The smaller Simple English one (about 360 MB):") +
                 "<pre>python tools/ingest.py --download-wikipedia --extract-only</pre>"
-                "<p style='color:#a6a6a6'>Or the 1 million most-linked English articles "
-                "(downloads about 24 GB once; the result is about 10 GB):</p>"
+                + _muted("Or the 1 million most-linked English articles "
+                         "(downloads about 27 GB once; the result is about 15 GB, "
+                         "and building it needs about 45 GB free):") +
                 "<pre>python tools/ingest.py --download-wikipedia-full</pre>")
 
     def focus_search(self):
@@ -231,11 +271,29 @@ class WikiSearchWidget(QWidget):
                 item.setData(Qt.UserRole, r)
                 where = r.get("where", "") if kind != "wikipedia" else ""
                 row = _ResultRow(r["title"], r.get("snippet", ""), where)
-                item.setSizeHint(row.sizeHint())
                 self._list.addItem(item)
                 self._list.setItemWidget(item, row)
                 total += 1
         self._count.setText(f"{total} found" if total else "Nothing found")
+        self._fit_rows()
+
+    def eventFilter(self, obj, event):
+        from PySide6.QtCore import QEvent
+        if obj is self._list.viewport() and event.type() == QEvent.Resize:
+            self._fit_rows()
+        return False
+
+    def _fit_rows(self):
+        """Each row as tall as its words need at the list's current width."""
+        from PySide6.QtCore import QSize
+        width = self._list.viewport().width()
+        for i in range(self._list.count()):
+            item = self._list.item(i)
+            row = self._list.itemWidget(item)
+            if row is not None:
+                lay = row.layout()
+                h = lay.totalHeightForWidth(width) if lay and lay.hasHeightForWidth() else row.sizeHint().height()
+                item.setSizeHint(QSize(width, h))
 
     # ── Read ───────────────────────────────────────────────────────────────
 
@@ -257,10 +315,11 @@ class WikiSearchWidget(QWidget):
         body = "\n".join(lines[1:]) if lines and lines[0].startswith("# ") else text
         paras = [p.strip() for p in body.split("\n\n") if p.strip()]
         self._text.setHtml(
-            f"<h2>{html.escape(title)}</h2>"
-            "<p style='color:#a6a6a6'>From: Wikipedia</p>" +
+            f"<h2>{html.escape(title)}</h2>" +
+            _muted("From: Wikipedia") +
             "".join(f"<p>{html.escape(' '.join(p.split()))}</p>" for p in paras)
         )
+        self._redraw = lambda: self._show_article(path)
         self._current_title = title
         self._current_file = ""
         self._current_domain = ""
@@ -276,15 +335,16 @@ class WikiSearchWidget(QWidget):
     def _show_passage(self, r: dict):
         """A book passage (with its page as a picture) or a note."""
         parts = [f"<h2>{html.escape(r['title'])}</h2>",
-                 f"<p style='color:#a6a6a6'>From: {html.escape(r.get('source', ''))}</p>"]
+                 _muted(f"From: {html.escape(r.get('source', ''))}")]
         parts += [f"<p>{html.escape(' '.join(p.split()))}</p>"
                   for p in (r.get("content") or "").split("\n\n") if p.strip()]
         if r.get("image"):
             width = max(200, min(620, self._text.viewport().width() - 40))
-            parts.append(f"<p style='color:#a6a6a6'>The page:</p>"
+            parts.append(_muted("The page:") +
                          f"<img src='{QUrl.fromLocalFile(str(Path(r['image']).resolve())).toString()}' "
                          f"width='{width}'>")
         self._text.setHtml("".join(parts))
+        self._redraw = lambda: self._show_passage(r)
         self._current_title = self._box.text().strip() or r["title"]
         self._current_file = r.get("path", "")
         self._current_domain = r.get("domain", "") if r.get("kind") == "book" else ""

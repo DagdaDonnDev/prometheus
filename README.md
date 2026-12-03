@@ -17,7 +17,7 @@ A self-contained AI assistant that works when everything else fails. Built for o
 - **Knows everything** — survival, medicine, electronics, navigation, agriculture, chemistry, rebuilding civilisation from scratch
 - **Remembers you** — persistent memory across sessions, knows your name, your situation, your progress, your day count
 - **Multiple focused tabs** — Survival, Medical, Electronics, Navigation, Farm, Build, Chemistry, Companion
-- **Quick Access panel** — 16 critical one-tap actions, no typing required
+- **Quick help** — 16 urgent one-tap questions, no typing required
 - **Situation Assessment** — 5 questions, immediate prioritised action list on first run
 - **Skill Tree** — full civilisation rebuild tracker, 55 skills across 8 stages
 - **Personal documents** — add your own PDFs, notes, maps as searchable context
@@ -248,7 +248,7 @@ out. Playback uses Windows' built-in sound on Windows, and `aplay`/`paplay`
 | **Click the 🎤** | Voice conversation: it listens (🎤 turns red), sends when you pause, speaks the reply, then listens again. Click 🎤 again to end it |
 | **While it's talking** | The 🎤 becomes a **black square**: click it to stop the voice (the reply text still finishes) |
 | **Talk over it** (in a voice conversation) | It stops talking and listens. While it's talking you need to be clearly louder than its voice for a moment, so its own sound from your speakers doesn't count. Headphones make this most reliable |
-| **Escape / ⏹** | Stops the voice and the reply, and ends a voice conversation |
+| **Escape / the stop button** | Stops the voice and the reply, and ends a voice conversation |
 
 It decides you've finished when you've been quiet for about a second. The
 first third of a second sets the room's noise level, so a fan or traffic
@@ -384,7 +384,7 @@ python tools/ingest.py --wikipedia prometheus_setup/simplewiki-latest-pages-arti
 python tools/ingest.py --download-wikipedia --extract-only     # same, downloading it for you
 ```
 
-That also builds the **search index** for the Wikipedia tab (SQLite full-text
+That also builds the **search index** for the Search section (SQLite full-text
 search, built in — a minute or two, no AI model), so every article's text is
 searchable straight away. For articles you extracted before this existed:
 
@@ -424,6 +424,47 @@ are left out. Without Wikipedia set up, books and notes are still searched.
   next to the exe. `knowledge_base/wikipedia/` isn't committed.
 
 ---
+
+## The map (optional)
+One command on a computer with internet fetches everything the offline map
+uses; after that it needs none. Re-run it any time — finished parts are
+skipped and an interrupted download carries on.
+
+```
+python tools/bootstrap_map.py --card 32 --area "Macroom" --radius 40
+```
+
+Your choices are saved in `map/map_settings.json`, so next time plain
+`python tools/bootstrap_map.py` is enough. `--list` shows what it would fetch
+and how big; `--check` shows what's already here.
+
+| Part | What | Kept on disk | Source |
+|---|---|---|---|
+| World outlines | land, lakes, rivers, borders, ice — medium and fine detail | 36 MB | Natural Earth v5.1.2 (public domain) |
+| Places | towns of 15,000+ worldwide, plus every named spring, well, stream, peak, pass, hut… in your area's country | ~15–80 MB | GeoNames (CC BY 4.0) |
+| Heights | how high the ground is, whole world: 16 GB card → level 6 (2.4 km), bigger card → level 7 (1.2 km) | 0.12 / 0.25 GB | AWS Terrain Tiles (SRTM, GMTED, ETOPO1…) |
+| Close-up | your area: heights to ~30 m, and from OpenStreetMap water points, springs, wells, shelters, pharmacies, streams, roads, tracks, woods | ~30 MB for 40 km | AWS Terrain Tiles, OpenStreetMap (ODbL) |
+| Climate | Köppen-Geiger climate zones, 10 km | ~5 MB | Beck et al. 2018 (CC BY 4.0) |
+
+- `--card 16|32|64|128` — the card it must fit on. Before anything is fetched
+  the whole folder (models, books, Wikipedia…) is checked against it; it stops
+  and says what to change if the map wouldn't fit (`--force` fetches anyway).
+- `--area` takes a place name or `LAT,LON`; `--radius` is in km (default 40).
+  Its country's GeoNames list comes along (or choose with `--countries IE,GB`).
+- `--world-heights N` / `--local-heights N` override the detail;
+  `--no-local`, `--no-climate`, `--all-places` (adds the 1.5 GB world list),
+  `--only world,places,heights,local,climate` runs just those parts.
+- Heights are packed to about a third of the downloaded size (whole metres,
+  sea floor flattened at -450 m so land below sea level is kept). Credits for
+  every source are written to `map/CREDITS.txt`. `map/` is never committed.
+- The app also carries a 0.22 MB medium-detail world (`assets/map/world_50m.json.gz`)
+  so the map can be drawn the moment it opens, before any of this loads.
+  Developers rebuild it with `--pack-builtin`.
+
+The Map screen has a **Flat map / Globe** switch. The globe (solid, or
+wireframe — Settings → Appearance) is drawn from the built-in world, so it
+works before anything is downloaded. The flat map is being redone to draw
+all of the above (it still shows the old rough continents for now).
 
 ## Knowledge Sources
 
@@ -501,22 +542,23 @@ in a separate ChromaDB collection — fully independent from the main library.
 
 ## Features Reference
 
-### Tabs
-| Tab | Focus |
+### Sections
+| Section | Focus |
 |-----|-------|
-| 💬 Prometheus | Chat — talk about anything (first tab, opens by default) |
-| 📖 Wikipedia | Search and read the offline Wikipedia |
-| 🔥 Survival | Water, fire, shelter, food, immediate threats |
-| ⚕️ Medical | Procedures, triage, improvised medicine, wound care |
-| ⚡ Electronics | Circuits, salvage, power generation, radio, solar |
-| 🌍 Navigate | Location finding, star navigation, terrain, weather |
-| 🌱 Farm | Agriculture, food preservation, fermentation, animals |
-| 🔧 Build | Construction, tools, fabrication, blacksmithing |
-| ⚗️ Chemistry | Metallurgy, materials, synthesis, soap, explosives |
-| ➕ Custom | Create tabs for your specific situation |
+| Prometheus | Chat — talk about anything (first, opens by default) |
+| Search | Your books, your notes and the offline Wikipedia in one search |
+| Survival | Water, fire, shelter, food, immediate threats |
+| Medical | Procedures, triage, improvised medicine, wound care |
+| Electronics | Circuits, salvage, power generation, radio, solar |
+| Navigate | Location finding, star navigation, terrain, weather |
+| Farm | Agriculture, food preservation, fermentation, animals |
+| Build | Construction, tools, fabrication, blacksmithing |
+| Chemistry | Metallurgy, materials, synthesis, soap, explosives |
+| Review | Things to confirm about you |
+| Your own | **+** next to Sections: a name, an icon, what it's for |
 
 ### Training Path — working things out from first principles
-In the ⚡ Electronics, ⚗️ Chemistry, 🔧 Build and 🌍 Navigate tabs, "explain"
+In the Electronics, Chemistry, Build and Navigate sections, "explain"
 and "should I / which is better" questions first try to **derive** the answer
 instead of looking it up.
 
@@ -605,16 +647,21 @@ the chat tab reads a note when you mention it by name — "is my Sourdough
 Starter ok?" — shown as **Obsidian — Sourdough Starter** under the answer.
 
 ### Chats
-Every tab keeps its own list of chats in the **Chats** bar on the left
-(the header's **Chats** button shows or hides it; on a phone it swaps the
-conversation for the list).
-- **+ New chat** starts an empty conversation. It sees none of your earlier
+Every section keeps its own chats, listed under the sections in the menu on
+the left, grouped **Today / Yesterday / This week / Earlier** (on a phone the
+menu button swaps the conversation for the menu).
+- **New chat** starts an empty conversation. It sees none of your earlier
   chats, so an old topic can't steer it.
-- **Search chats** matches titles and everything said in them.
-- Click a chat to go back to it. Right-click to **Rename** or **Delete** it.
+- **Search chats** matches this section's titles and everything said in them.
+- **Ctrl+K** finds any chat in **any** section: type a few words, Up / Down
+  to choose, Enter to open. Each result shows its section and when, and the
+  line where your words appear.
+- **Alt+Up / Alt+Down** step to the newer / older chat in this section.
+- Click a chat to go back to it. Right-click (phone: press and hold) to
+  **Rename** or **Delete** it.
 - A chat is named after its first message and saved as you go.
-- More ▾ → Reset → **Clear this chat** empties only the open chat;
-  **Clear all chats in every tab** removes them all (a backup is made first).
+- More → Reset → **Clear this chat** empties only the open chat;
+  **Clear all chats in every section** removes them all (a backup is made first).
 
 ### Messages
 - **Up** in an empty message box brings back what you sent before (Down goes
@@ -725,9 +772,9 @@ first words arrive. Each reply shows a small stamp, e.g. `↳ 🔊 420ms  ✓ 18
 🔊 is speak-start (the number that matters), ✓ is full completion.
 
 ### Dev Panel (Ctrl+D)
-- **Live Traces** — every query: mode (left bar colour), lookup or derive,
-  sources, 🔊 speak-start (bar: green under 500ms, amber under 800ms, red above),
-  ✓ full time, tab.
+- **Live traces** — every query: mode (left bar colour), lookup or derive,
+  sources, speak-start (bar: green under 500ms, orange under 800ms, red above),
+  full time, section.
 - **Patterns** — averages and rates, flags speak-start above 800ms.
 - **Eval** — runs the 22 decision-layer checks and the 19 Training Path tests.
 - **Training** — every concept, its tier, confidence, and status; release a
@@ -738,16 +785,38 @@ first words arrive. Each reply shows a small stamp, e.g. `↳ 🔊 420ms  ✓ 18
 |-----|--------|
 | Enter | Send |
 | Shift+Enter | New line |
-| Escape or ⏹ | Stop the current answer immediately |
-| Ctrl+D | Dev Panel |
+| Escape or the stop button | Stop the current answer immediately |
+| Up / Down in an empty box | Bring back what you sent before |
+| Ctrl+I | Show or hide the Info panel (it also has its own ×; open or closed is remembered) |
+| Ctrl+K | Go to any chat in any section |
+| Alt+Up / Alt+Down | The newer / older chat in this section |
+| Ctrl+D | Developer panel |
+| Enter / Esc in a dialog | The main button (Save, Create section) / Cancel — never a delete |
+
+### Library mind map
+The **Search** section has two views, switched at the top: **Search** (type
+and find, as before) and **Mind map** — the whole library at a glance.
+- "Your library" is in the middle; each section branches out (left and
+  right), then its folders, its books, and a book's chapters (read from its
+  own headings). Books every section reads sit under **Every section**; your
+  Obsidian notes, Personal documents and Wikipedia have branches too.
+- Each branch has its own colour, on its lines and on the bar at the side of
+  its cards — never on the words.
+- **Click** a card: on the right (phone: underneath) — where it is, how many
+  passages, its chapters, and **which of your chats drew on it** (answers
+  save the books they used, from 2026-12-02 on), with *Read it* and
+  *Ask about it*. **Double-click** (or Enter) opens or closes a branch.
+- Drag to move around, the wheel or + / − to zoom, the fit button to see
+  everything, and **Find in the map** opens the branches that lead to what
+  matches and marks it.
 
 ### Getting around
 Prometheus opens in the **Prometheus** (companion) section with the cursor in
 the message box, so you can just start typing. There's no popup on first launch.
 
-**The menu on the left** (☰ in the top corner shows or hides it):
+**The menu on the left** (the menu button in the top corner shows or hides it):
 - **Quick help** at the top: 16 one-tap questions for urgent situations
-- **Sections**: Prometheus (chat), Wikipedia, Survival, Medical, Electronics,
+- **Sections**: Prometheus (chat), Search, Survival, Medical, Electronics,
   Navigate, Farm, Build, Chemistry, and **Review** (things to confirm about
   you — shows a count when something's waiting). **+** adds your own section.
 - Under them, the open section's **chats**: New chat, search, and the list.
@@ -761,15 +830,52 @@ Survival section also offers the optional 5-question **Situation check**.
 
 | Header button | Function |
 |---------|---------|
-| **☰** | Show or hide the menu (phone: opens it full-screen; pick a section or chat to go back) |
+| **Menu** (three lines) | Show or hide the menu (phone: opens it full-screen; pick a section or chat to go back) |
 | **Situation check** | 5 questions → a numbered priority list |
-| **Skills** | Civilisation rebuild tracker (55 skills, 8 stages) |
-| **Map** | Offline world map (run `tools/bootstrap_map.py` for map data) |
+| **Skills** | Rebuild tracker (57 skills, 8 stages) |
+| **Map** | Offline map: **Flat map** or **Globe** (switch at the top; drag the globe to turn it). The globe works straight away from the world built into the app; `tools/bootstrap_map.py` adds the detail |
 | **Info** | Show or hide your situation panel. It starts hidden until there's something in it |
-| **Settings** | You (what it knows about you), assistant and voice, models, voice input, Obsidian |
-| **More ▾** | Personal documents · Print emergency reference · Reset · Developer panel (Ctrl+D) |
+| **Settings** | You (what it knows about you), assistant and voice, models, voice input, Appearance, Obsidian |
+| **More** | Personal documents · Print emergency reference · Reset · Developer panel (Ctrl+D) |
 
-On a phone, Situation check, Skills and Map move into **More ▾**.
+On a phone, Situation check, Skills and Map move into **More**, and the
+header buttons show their icon only (hold one to see its name).
+
+**Menus on things:** right-click a message (Copy, Edit, Retry, Delete) or a
+chat (Rename, Delete). On a phone, press and hold instead. On a computer the
+message's menu button also appears when you point at it.
+
+### Look: themes, text size, globe
+**Settings → Appearance** — it changes straight away, no restart:
+- **Theme:** *Match this device* (dark or light; the default for new
+  installs), *Dark*, *Light*, *High contrast dark*, *High contrast light*,
+  *Green terminal* (green on black, typewriter letters) or *CRT* (amber
+  phosphor, typewriter letters).
+- **Scan lines** — for the two retro themes, optional (on by default).
+- **Text size:** *Normal*, *Larger* or *Largest*.
+- **Globe:** *Solid* (sea and land) or *Wireframe* (just the lines) — see Map.
+
+How it's built (for anyone changing the look):
+- `ui/theme.py` holds every colour (named tokens with a dark and a light
+  value), the button heights, font steps, icon sizes and corner radii.
+  `ui/style.qss` is a template that only uses those names (`@text`,
+  `@f_body`, `@r_card`…). Nothing else writes a colour or a font size.
+- Colour is never on text: bars, borders, fills and icons carry it. Each
+  colour has one job — amber = selected / main action, green = done,
+  orange = needs a look, red = destroys something or an emergency. Text
+  reaches 4.5:1 against every background and coloured marks 3:1, in both themes.
+- Buttons come in fixed heights: 28 (chips), 32 (in a row or card, list rows),
+  40 (dialog actions, header), 42 (search boxes), 54 (Quick help tiles,
+  situation-check answers). On a phone everything you tap is at least 48.
+- Icons: one set, [Lucide](https://lucide.dev) (outline, ISC licence in
+  `assets/icons/LICENSE`), drawn in the theme's colours and redrawn when it
+  changes. Icon-only buttons have a tooltip and a screen-reader name.
+- Anything that deletes asks first; the button says what it does
+  ("Delete chat", "Wipe everything"), carries a red bar, and Cancel is the default.
+- `tests/test_theme.py` checks the contrast, the template, that no colour or
+  emoji is written in the screens' code, that every icon exists, and the
+  rendered button heights on desktop (dark and light) and phone. Every theme
+  (all six) passes the same contrast rules.
 
 ### Where the model lives
 Once `prometheus/models` has a model in it, Prometheus starts its own Ollama
@@ -961,24 +1067,52 @@ If Ollama isn't reachable, the status bar says so in plain words and checks
 again every 10 seconds, so starting Ollama after Prometheus is fine. If a model
 isn't installed, it shows the exact command to get it.
 
-### Quick Access Panel
-16 pre-wired critical actions across 4 sections. Tap any button — it navigates
-to the correct tab and fires the query automatically. No typing needed.
+**A bigger speaker: `qwen3:4b-instruct`.** Compared with the default on the
+same questions, the same library and the same seed, with the real models:
+
+| | qwen3:1.7b (default) | qwen3:4b-instruct |
+|---|---|---|
+| Library missing the steps | made them up ("1 cup of vegetable oil", "140°F", "1/2 cup potassium hydroxide" for soap; five steps for a bow drill from one sentence) | said the library doesn't have them; gave only the one sentence it had |
+| Chat | "That's a cute name… Let me know if there's anything else I can help with!" | "Mhm. Thunder's loud, right?"; asked the dog's name: "Biscuit." |
+| Emergency steps | right | right, one step more complete |
+| Writing speed | 1× | about ½× (still quick on a graphics card) |
+| Space | 1.4 GB | 2.5 GB (+1.1 GB on disk, ~+1.2 GB graphics memory) |
+
+To use it: `python -m core.ai.ollama_local --pull qwen3:4b-instruct`, then pick
+it as the speaker in Settings → Model. Keep the librarian on LFM2.5 (made for
+pulling facts out of text, and quickest).
+
+**Not plain `qwen3:4b`**: that name is now a *thinking-only* model — it writes
+its reasoning before every answer, even when told not to ("We are in a
+conversation where Ethan asks 'who are you'…", then out of room before the
+answer). Prometheus now checks each model once at startup with a one-line
+question; one that always thinks is asked to think out of sight ("Thinking it
+through…" shows meanwhile, given room to finish), and a note in the chat says
+which faster model to use instead. A reply where the reasoning slipped through
+anyway is cut back to the answer.
+
+### Quick help
+16 urgent questions in 4 groups. Tap one (or Tab to it and press Enter) — it
+opens the right section and asks straight away. No typing needed.
 
 - **Survival:** Water, Fire, Shelter, Food
-- **Medical:** Bleeding, Fever, Fracture, Infection
-- **Navigation:** Find North, Where Am I, Signal, Weather
-- **Build & Resources:** Power, Tools, Soap, Ferment
+- **Medical:** Bleeding, Fever, Fracture, Infection (red icons: emergencies)
+- **Navigation:** Find north, Where am I, Signal, Weather
+- **Build and resources:** Power, Tools, Soap, Ferment
 
 ### Situation Check
 5 questions, whenever you want them (header → Situation check, or the card in
-an empty Survival tab):
+an empty Survival section):
 surroundings → temperature → injury → companions → supplies.
-Generates a numbered, prioritised action list specific to your exact situation.
-Tapping any priority opens the relevant tab.
+Every answer is a whole-row button; Back shows your earlier answer marked.
+Generates a numbered, prioritised action list specific to your exact situation
+(life-threatening ones have a red bar). Click a priority — or Tab to it and
+press Enter — to open the section that helps.
 
-### Skill Tree
-55 skills across 8 rebuild stages with prerequisite dependencies:
+### Skills
+57 skills across 8 rebuild stages with prerequisite dependencies. Click
+anywhere on a skill's row to tick it; a locked one shows what it needs when you
+point at the lock. A finished stage gets a green bar.
 
 ```
 Stage 0 — Immediate Survival    Stage 1 — Stone Age
@@ -1127,7 +1261,7 @@ prometheus/
 ├── main.py                    # Entry point
 ├── setup.bat / setup.sh       # One-step install (Windows / Linux, macOS, Pi)
 ├── tools/bootstrap.py               # One-time downloader (self-deletes after use)
-├── tools/bootstrap_map.py           # Offline map data downloader
+├── tools/bootstrap_map.py           # Offline map data (see "The map")
 ├── tools/ingest.py                  # Knowledge base indexing pipeline
 ├── tools/generate_reference.py      # Printable emergency PDF generator
 ├── tools/build_exe.py               # Prometheus.exe: the launcher + icon (MinGW)

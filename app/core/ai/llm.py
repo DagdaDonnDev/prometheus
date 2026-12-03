@@ -119,9 +119,14 @@ def _thinking_off(model: str) -> dict:
 
 
 def strip_thinking(text: str) -> str:
-    """Remove a <think>…</think> block if a model wrote one anyway."""
+    """Remove a <think>…</think> block if a model wrote one anyway — or the
+    reasoning before a lone </think> (thinking-only models: their template
+    opens the block, so only the closing tag shows up)."""
     import re
-    return re.sub(r"<think>.*?</think>\s*", "", text, flags=re.S).lstrip()
+    text = re.sub(r"<think>.*?</think>\s*", "", text or "", flags=re.S)
+    if "</think>" in text:
+        text = text.rsplit("</think>", 1)[1]
+    return text.lstrip()
 
 
 class LLMEngine:
@@ -228,7 +233,10 @@ class LLMEngine:
         model = model or self.config.model_for_tab(tab_id)
         temperature = INTENT_TEMPERATURE.get(intent, DEFAULT_TEMPERATURE)
         in_think = False      # inside a <think> block a model wrote anyway
-        think = self.thinks(model, intent)
+        # A thinking-only model (the 2507 "qwen3:4b") writes its reasoning
+        # into the reply when told not to think — asked to think, Ollama keeps
+        # the reasoning apart and only the answer is shown
+        think = self.thinks(model, intent) or self.thinks_anyway(model)
         told_thinking = False
         seen_lines: list = []        # finished lines so far (loop guard)
         checked = [0]                # how far full_response has been checked
@@ -276,6 +284,17 @@ class LLMEngine:
                             if token and (in_think or ("<think>" in token and not full_response.strip())):
                                 in_think = "</think>" not in token
                                 token = token.split("</think>", 1)[1].lstrip() if "</think>" in token else ""
+                            elif token and "</think>" in token:
+                                # Reasoning written as the reply, closed by a lone
+                                # </think>: keep only what follows; the final reply
+                                # replaces what was shown, and next time it's asked
+                                # to think (kept apart)
+                                full_response, token = "", token.split("</think>", 1)[1].lstrip()
+                                seen_lines.clear()
+                                checked[0] = 0
+                                self.__dict__.setdefault("_thinks_anyway", set()).add(model)
+                            if token and not full_response:
+                                token = token.lstrip()        # a reply starts with its first word
                             if token:
                                 full_response += token
                                 on_token(token)
@@ -343,9 +362,51 @@ class LLMEngine:
                 "keep_alive": self.keep_alive(),
                 "options": {"num_ctx": self.context_for(model), "num_predict": 1},
             }, timeout=120)
+            self.probe_thinking(model)
             return True
         except Exception:
             return False
+
+    def thinks_anyway(self, model: str) -> bool:
+        """This model reasons before every answer, whatever it's told (found by probe_thinking)."""
+        return model in self.__dict__.get("_thinks_anyway", set())
+
+    def probe_thinking(self, model: str) -> bool:
+        """
+        Does this model think before answering even when told not to?
+        Owner, with qwen3:4b as the speaker: the reply was its reasoning
+        ("We are in a conversation where Ethan asks 'who are you'…"), cut off
+        before any answer. The current qwen3:4b (2507) is thinking-only.
+        Step 1: only models that can think (qwen3, deepseek-r1…) are asked
+        Step 2: "Reply with just the word OK", thinking off: anything longer
+                than a few words is reasoning
+        Step 3: remember it (thinks_anyway) and say what to use instead
+                (self.notice, shown by the window)
+        """
+        if not _thinking_off(model) or model in self.__dict__.get("_probed", set()):
+            return self.thinks_anyway(model)
+        self.__dict__.setdefault("_probed", set()).add(model)
+        try:
+            r = requests.post(f"{self.base_url}/api/chat", json={
+                "model": model, **_thinking_off(model),
+                "messages": [{"role": "user", "content": "Reply with just the word OK."}],
+                "stream": False, "keep_alive": self.keep_alive(),
+                "options": {"num_ctx": self.context_for(model), "num_predict": 24, "temperature": 0},
+            }, timeout=120)
+            text = (r.json().get("message", {}) or {}).get("content", "") or ""
+        except Exception:
+            return False
+        if "</think>" not in text and len(text.split()) <= 3:
+            return False
+        self.__dict__.setdefault("_thinks_anyway", set()).add(model)
+        base = model.split(":")[0]
+        size = model.split(":")[1].split("-")[0] if ":" in model else ""
+        faster = f"{base}:{size}-instruct" if base == "qwen3" and size else ""
+        self.notice = (f"{model} thinks before every answer, so replies start slower (its thinking "
+                       f"isn't shown)." + (f" For quick replies use {faster}: python -m "
+                                           f"core.ai.ollama_local --pull {faster}, then pick it in "
+                                           f"Settings → Model." if faster else ""))
+        return True
 
     def complete(
         self,
@@ -372,10 +433,10 @@ class LLMEngine:
             ],
             "stream": False,
             "keep_alive": self.keep_alive(),
-            **_thinking_off(model),
+            **({"think": True} if self.thinks_anyway(model) else _thinking_off(model)),
             "options": {
                 "num_ctx":        self.context_for(model),
-                "num_predict":    max_tokens,
+                "num_predict":    max_tokens + (THINK_TOKENS if self.thinks_anyway(model) else 0),
                 **sampling_for(model, "", temperature),
             },
         }

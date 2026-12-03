@@ -6,12 +6,13 @@ from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel,
     QLineEdit, QComboBox, QCheckBox, QPushButton,
     QTabWidget, QWidget, QSpinBox, QDoubleSpinBox,
-    QGroupBox, QFormLayout
+    QGroupBox, QFormLayout, QScrollArea
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSize
 
 from core.app.config import Config
 from core.you.memory import Memory
+from ui import icons, theme
 
 
 class SettingsDialog(QDialog):
@@ -23,32 +24,45 @@ class SettingsDialog(QDialog):
 
         self.setWindowTitle("Prometheus — Settings")
         from core.app.platform_info import PHONE_LAYOUT
-        self.setMinimumWidth(450 if PHONE_LAYOUT else 560)
+        self.setMinimumWidth(360 if PHONE_LAYOUT else 880)     # every tab fits, typewriter letters too
         self.setMinimumHeight(400)
 
         layout = QVBoxLayout(self)
 
         tabs = QTabWidget()
 
-        tabs.addTab(self._build_user_tab(), "👤 You")
-        tabs.addTab(self._build_assistant_tab(), "💬 Assistant")
-        tabs.addTab(self._build_model_tab(), "🤖 Model")
-        tabs.addTab(self._build_voice_tab(), "🎤 Voice")
-        tabs.addTab(self._build_obsidian_tab(), "📓 Obsidian")
-        tabs.addTab(self._build_about_tab(), "ℹ About")
+        for build, name, icon in ((self._build_user_tab, "You", "user"),
+                                  (self._build_assistant_tab, "Assistant", "message-circle"),
+                                  (self._build_model_tab, "Model", "cpu"),
+                                  (self._build_voice_tab, "Voice", "mic"),
+                                  (self._build_appearance_tab, "Appearance", "sun"),
+                                  (self._build_obsidian_tab, "Obsidian", "notebook"),
+                                  (self._build_about_tab, "About", "info")):
+            page = QScrollArea()                  # a long tab scrolls inside, the buttons stay put
+            page.setWidgetResizable(True)
+            page.setFrameShape(QScrollArea.NoFrame)
+            page.setWidget(build())
+            tabs.addTab(page, icons.icon(icon), name)
+        size = theme.icon_px("button")
+        tabs.setIconSize(QSize(size, size))
 
         layout.addWidget(tabs)
 
         btns = QHBoxLayout()
         cancel = QPushButton("Cancel")
+        cancel.setObjectName("quietBtn")
+        theme.fix_height(cancel, "action")
         cancel.clicked.connect(self.reject)
         save = QPushButton("Save")
         save.setObjectName("primaryBtn")
+        theme.fix_height(save, "action")
+        save.setDefault(True)                     # Enter saves, Esc cancels
         save.clicked.connect(self._save)
         btns.addStretch()
         btns.addWidget(cancel)
         btns.addWidget(save)
         layout.addLayout(btns)
+        theme.fit_controls(self)
 
     def _build_user_tab(self) -> QWidget:
         w = QWidget()
@@ -170,9 +184,9 @@ class SettingsDialog(QDialog):
         about = QLabel(
             "Adds a Prometheus folder to your vault. Open Graph view in Obsidian to see the map.\n\n"
             "Me: what it knows about you. Change the properties there and it picks the change up.\n\n"
-            "One note per tab, linking that tab's chats and the topics in them.\n\n"
-            "Your own notes are never changed. With the box ticked, the knowledge tabs can use "
-            "them, and the chat tab reads a note when you mention it by name.\n\n"
+            "One note per section, linking that section's chats and the topics in them.\n\n"
+            "Your own notes are never changed. With the box ticked, the knowledge sections can use "
+            "them, and the Prometheus section reads a note when you mention it by name.\n\n"
             "It also updates when you close Prometheus."
         )
         about.setObjectName("noteLabel")
@@ -304,7 +318,7 @@ class SettingsDialog(QDialog):
         self._power = QComboBox()
         for label, value in (("Automatic (recommended)", "auto"), ("Full", "full"),
                              ("Low power — leaner, quicker answers on slow computers", "low")):
-            self._power.addItem(f"{label}   ▾", value)
+            self._power.addItem(label, value)
         self._power.setCurrentIndex(max(0, self._power.findData(self.config.power_mode)))
         form.addRow("Performance:", self._power)
         self._think = QCheckBox("Think it through on hard questions (slower, more careful)")
@@ -427,13 +441,13 @@ class SettingsDialog(QDialog):
             box.blockSignals(True)
             box.clear()
             for m in installed:
-                box.addItem(f"{m}   ▾", m)   # ▾ shows it's a list (styled arrows draw nothing)
+                box.addItem(m, m)
             match = next((m for m in installed if _L._has_model([m], value)), None)
             if match:
                 box.setCurrentIndex(box.findData(match))
             elif value:
                 note = "checking…" if checking else "not installed"
-                box.addItem(f"{value}  ({note})   ▾", value)
+                box.addItem(f"{value}  ({note})", value)
                 box.setCurrentIndex(box.count() - 1)
             box.setEnabled(box.count() > 0)
             box.blockSignals(False)
@@ -471,13 +485,47 @@ class SettingsDialog(QDialog):
 
         return w
 
+    def _build_appearance_tab(self) -> QWidget:
+        """Dark or light, and how big the text is."""
+        w = QWidget()
+        form = QFormLayout(w)
+        form.setSpacing(12)
+        self._theme = QComboBox()
+        self._theme.addItem("Match this device (dark or light)", "auto")
+        for value, info in theme.THEME_INFO.items():
+            self._theme.addItem(info["label"], value)
+        self._theme.setCurrentIndex(max(0, self._theme.findData(getattr(self.config, "theme", "auto"))))
+        form.addRow("Theme:", self._theme)
+        self._text_scale = QComboBox()
+        for label, value in (("Normal", 100), ("Larger", 115), ("Largest", 130)):
+            self._text_scale.addItem(label, value)
+        self._text_scale.setCurrentIndex(max(0, self._text_scale.findData(getattr(self.config, "text_scale", 100))))
+        form.addRow("Text size:", self._text_scale)
+        # Scan lines: the retro themes (CRT, Green terminal) only, and optional
+        self._scanlines = QCheckBox("Scan lines (CRT and Green terminal themes)")
+        self._scanlines.setChecked(getattr(self.config, "scanlines", True))
+
+        def retro_only(_=None):
+            retro = bool(theme.THEME_INFO.get(self._theme.currentData() or "", {}).get("retro"))
+            self._scanlines.setEnabled(retro)
+        retro_only()
+        self._theme.currentIndexChanged.connect(retro_only)
+        form.addRow(self._scanlines)
+        # The Map's globe: sea and land, or just lines
+        self._globe_style = QComboBox()
+        for label, value in (("Solid — sea and land", "solid"), ("Wireframe — lines only", "wireframe")):
+            self._globe_style.addItem(label, value)
+        self._globe_style.setCurrentIndex(max(0, self._globe_style.findData(getattr(self.config, "globe_style", "solid"))))
+        form.addRow("Globe:", self._globe_style)
+        return w
+
     def _build_about_tab(self) -> QWidget:
         w = QWidget()
         layout = QVBoxLayout(w)
         layout.setAlignment(Qt.AlignTop)
 
         about = QLabel(
-            "<h2>⚡ Prometheus</h2>"
+            "<h2>Prometheus</h2>"
             "<p>A complete offline AI companion for survival, "
             "rebuilding and human connection.</p>"
             "<p><b>Fully offline. Completely unlimited. Forever free.</b></p>"
@@ -532,6 +580,10 @@ class SettingsDialog(QDialog):
         self.config.two_models      = self._two_models.isChecked()
         self.config.power_mode      = self._power.currentData() or "auto"
         self.config.think_hard      = self._think.isChecked()
+        self.config.theme           = self._theme.currentData() or "auto"
+        self.config.text_scale      = self._text_scale.currentData() or 100
+        self.config.scanlines       = self._scanlines.isChecked()
+        self.config.globe_style     = self._globe_style.currentData() or "solid"
 
         # Assistant
         # Assistant: every voice's profile, then switch to the chosen voice

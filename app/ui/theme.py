@@ -1,0 +1,409 @@
+"""
+The look of the whole app in one place: colours, sizes, font steps.
+
+Nothing else in the app writes a colour, a button height or a font size.
+  - Colours are named tokens with a dark and a light value (`color("text")`).
+  - ui/style.qss is a template: `@text`, `@h_action`, `@f_body`, `@r_card` …
+    are filled in from here (`stylesheet()`), so both themes come from one file.
+  - Button heights come from a fixed set (`fix_height(button, "action")`).
+    They are set in code, never in the style sheet (a style sheet's
+    min-height beats setFixedHeight and the sizes drift apart).
+  - Font sizes come from named steps, scaled by the text size setting.
+
+Rules the values follow (tests/test_theme.py checks them):
+  - Body text reaches 4.5:1 against every surface, in both themes.
+  - Coloured marks (bars, borders, icons) reach 3:1 — colour is never put
+    on text.
+  - Each accent has one job: accent (selection, focus, primary action),
+    confirm (done, safe), warning (needs attention), danger (destroys
+    something, or an emergency).
+"""
+
+import re
+
+from PySide6.QtCore import QObject, Signal
+
+from core.app.platform_info import PHONE_LAYOUT
+
+
+# ── Colours ─────────────────────────────────────────────────────────────────
+# Surfaces from back to front: bg (window) → surface (side panels, lists) →
+# card → raised (hover, selected, menus' highlight).
+THEMES = {
+    "dark": {
+        "bg":            "#11131a",
+        "surface":       "#161922",
+        "card":          "#1d212c",
+        "raised":        "#262b39",
+        "line":          "#2b3040",     # dividers and card edges (decoration)
+        "line_strong":   "#7a8194",     # edges that show a control is there (fields, checkboxes): 3:1
+        "text":          "#eceef3",
+        "text_muted":    "#aab0bd",
+        "text_faint":    "#9097a7",
+        "accent":        "#f0a500",     # bars, focus, selected things
+        "accent_fill":   "#f0a500",     # the primary button
+        "accent_hover":  "#ffb700",
+        "on_accent":     "#10121a",     # text on the accent fill
+        "confirm":       "#4cb36a",
+        "warning":       "#f07a3a",
+        "danger":        "#f0565b",
+        "danger_fill":   "#5a1416",     # listening / hold-to-talk button
+        "on_danger":     "#ffffff",
+        "danger_tint":   "#2a1a1c",     # hover on a destructive button
+        "accent_tint":   "#2a2414",     # drop zone while a file is over it
+        "selection":     "#f0a500",
+        "on_selection":  "#10121a",
+        "shadow":        "#0b0c11",     # status bar, the deepest strip
+    },
+    "light": {
+        "bg":            "#f5f6f8",
+        "surface":       "#eceef2",
+        "card":          "#ffffff",
+        "raised":        "#e3e6ec",
+        "line":          "#d5d9e1",
+        "line_strong":   "#767d8b",
+        "text":          "#161922",
+        "text_muted":    "#454c5e",
+        "text_faint":    "#5b6375",
+        "accent":        "#a86e00",     # darker amber: 3:1 on white for bars and icons
+        "accent_fill":   "#f0a500",     # the primary button keeps the bright amber (dark text on it)
+        "accent_hover":  "#f0a500",
+        "on_accent":     "#10121a",
+        "confirm":       "#25803d",
+        "warning":       "#c2410c",
+        "danger":        "#c4282d",
+        "danger_fill":   "#c4282d",
+        "on_danger":     "#ffffff",
+        "danger_tint":   "#fbe9ea",
+        "accent_tint":   "#fdf3dc",
+        "selection":     "#f0a500",
+        "on_selection":  "#10121a",
+        "shadow":        "#e3e6ec",
+    },
+    # High contrast: pure black / white, strong edges, yellow for selection
+    "contrast_dark": {
+        "bg": "#000000", "surface": "#0a0a0a", "card": "#121212", "raised": "#1f1f1f",
+        "line": "#8a8a8a", "line_strong": "#ffffff",
+        "text": "#ffffff", "text_muted": "#e6e6e6", "text_faint": "#cccccc",
+        "accent": "#ffd000", "accent_fill": "#ffd000", "accent_hover": "#ffe34d", "on_accent": "#000000",
+        "confirm": "#3dff7a", "warning": "#ff9e3d", "danger": "#ff6b6b",
+        "danger_fill": "#8b0000", "on_danger": "#ffffff", "danger_tint": "#2a0000", "accent_tint": "#2a2400",
+        "selection": "#ffd000", "on_selection": "#000000", "shadow": "#000000",
+    },
+    "contrast_light": {
+        "bg": "#ffffff", "surface": "#f2f2f2", "card": "#ffffff", "raised": "#e0e0e0",
+        "line": "#595959", "line_strong": "#000000",
+        "text": "#000000", "text_muted": "#1a1a1a", "text_faint": "#333333",
+        "accent": "#7a4f00", "accent_fill": "#ffc61a", "accent_hover": "#ffd34d", "on_accent": "#000000",
+        "confirm": "#006b1f", "warning": "#9e3800", "danger": "#b00000",
+        "danger_fill": "#b00000", "on_danger": "#ffffff", "danger_tint": "#ffe5e5", "accent_tint": "#fff3cc",
+        "selection": "#ffc61a", "on_selection": "#000000", "shadow": "#e0e0e0",
+    },
+    # Green terminal: green on black, typewriter letters
+    "terminal": {
+        "bg": "#000000", "surface": "#020a03", "card": "#041206", "raised": "#0a2410",
+        "line": "#0f3d1a", "line_strong": "#2bbf55",
+        "text": "#33ff66", "text_muted": "#2ee05c", "text_faint": "#27c450",
+        "accent": "#b6ffca", "accent_fill": "#33ff66", "accent_hover": "#7dff9e", "on_accent": "#000000",
+        "confirm": "#c8ff3d", "warning": "#ffb000", "danger": "#ff5555",
+        "danger_fill": "#4a0000", "on_danger": "#ffd0d0", "danger_tint": "#1a0505", "accent_tint": "#062a10",
+        "selection": "#33ff66", "on_selection": "#000000", "shadow": "#000000",
+    },
+    # CRT: amber phosphor on a dark tube, with scan lines over the window
+    "crt": {
+        "bg": "#0d0700", "surface": "#140b02", "card": "#1c1003", "raised": "#2a1905",
+        "line": "#3d2608", "line_strong": "#c27c10",
+        "text": "#ffb000", "text_muted": "#f0a400", "text_faint": "#d99400",
+        "accent": "#ffe2a8", "accent_fill": "#ffb000", "accent_hover": "#ffc840", "on_accent": "#0d0700",
+        "confirm": "#c6e85a", "warning": "#ff7a1a", "danger": "#ff5a48",
+        "danger_fill": "#4a1000", "on_danger": "#ffe0c0", "danger_tint": "#2a0d05", "accent_tint": "#2a1a05",
+        "selection": "#ffb000", "on_selection": "#0d0700", "shadow": "#070400",
+    },
+}
+
+# Branch colours for the library mind map (lines and the bar on each card —
+# never the words). Every one is 3:1 or more on its theme's backgrounds.
+BRANCHES = {
+    "dark":           ["#f0a500", "#4cb36a", "#5aa9f0", "#c58af0", "#f07a3a", "#3fc1b0", "#e0c84a", "#f06aa0"],
+    "light":          ["#a86e00", "#25803d", "#1d6fb8", "#8a3fc4", "#c2410c", "#0f7f72", "#7d6a00", "#b8336d"],
+    "contrast_dark":  ["#ffd000", "#3dff7a", "#6cc4ff", "#e0a0ff", "#ff9e3d", "#4dffe6", "#ffffff", "#ff8ac0"],
+    "contrast_light": ["#7a4f00", "#006b1f", "#00489c", "#6a1fa8", "#9e3800", "#005f55", "#000000", "#9a0f50"],
+    "terminal":       ["#33ff66", "#b6ffca", "#c8ff3d", "#2bbf55", "#7dff9e", "#9dffb8", "#5cff85", "#d6ffe0"],
+    "crt":            ["#ffb000", "#ffe2a8", "#ffc840", "#e09a00", "#ffd27a", "#c6e85a", "#ff9a3a", "#fff0d0"],
+}
+
+
+def branch(i: int) -> str:
+    """The mind map colour for branch i (repeats after eight)."""
+    cols = BRANCHES[state.name]
+    return cols[i % len(cols)]
+
+
+# How each theme is offered in Settings → Appearance, which map colours it
+# uses, its letters, and whether scan lines are drawn over the window
+SANS = '"Segoe UI", "SF Pro Text", "Ubuntu", "Noto Sans", sans-serif'
+MONO = '"Cascadia Mono", "Consolas", "DejaVu Sans Mono", "Menlo", monospace'
+THEME_INFO = {
+    "dark":           {"label": "Dark",                "base": "dark",  "font": SANS},
+    "light":          {"label": "Light",               "base": "light", "font": SANS},
+    "contrast_dark":  {"label": "High contrast dark",  "base": "dark",  "font": SANS},
+    "contrast_light": {"label": "High contrast light", "base": "light", "font": SANS},
+    "terminal":       {"label": "Green terminal",      "base": "dark",  "font": MONO, "retro": True},
+    "crt":            {"label": "CRT",                 "base": "dark",  "font": MONO, "retro": True},
+}
+
+# The map's own colours (it's a picture, drawn with QPainter): the ground and
+# water change with the theme; categories (biomes, resources) stay the same so
+# a colour keeps its meaning. "#rrggbbaa" = with transparency.
+MAP = {
+    "dark": {"ocean": "#1a3a5c", "land": "#2a3a2a", "river": "#2a5a8a", "lake": "#1e4a6e",
+             "grid": "#ffffff19", "border": "#ffffff28", "city": "#f0a500", "city_major": "#ffcc44",
+             "highlight": "#f0a500", "text": "#e8e8e8", "tooltip": "#141414c8"},
+    "light": {"ocean": "#b9d3e8", "land": "#dfe6d3", "river": "#5d8fbf", "lake": "#9cc0de",
+              "grid": "#0000001a", "border": "#00000030", "city": "#a86e00", "city_major": "#7a4f00",
+              "highlight": "#a86e00", "text": "#161922", "tooltip": "#ffffffe6"},
+}
+MAP_CATEGORIES = {
+    "metal": "#b0b0c0", "energy": "#c08030", "agriculture": "#60a040", "water": "#4090c0",
+    "mineral": "#a0a040", "resource": "#808060",
+    "Arctic / Tundra": "#c8dce8", "Boreal Forest (Taiga)": "#2a5a2a", "Temperate Forest": "#3a6a3a",
+    "Mediterranean / Grassland": "#8a8a40", "Subtropical Desert": "#a09040",
+    "Tropical Savanna": "#607a30", "Tropical Rainforest": "#1a5a1a", "Subantarctic": "#6a8a8a",
+    "Antarctic": "#c8dce8",
+}
+
+
+def map_color(name: str):
+    """A QColor for the map: theme-dependent ground/water, or a fixed category colour."""
+    from PySide6.QtGui import QColor
+    value = MAP[THEME_INFO[state.name]["base"]].get(name) or MAP_CATEGORIES.get(name, "#808080")
+    if len(value) == 9:                   # #rrggbbaa → QColor wants #aarrggbb
+        value = "#" + value[7:9] + value[1:7]
+    return QColor(value)
+
+
+SURFACES = ("bg", "surface", "card", "raised")
+TEXTS = ("text", "text_muted", "text_faint")
+MARKS = ("accent", "confirm", "warning", "danger", "line_strong")
+
+# ── Sizes ───────────────────────────────────────────────────────────────────
+# Every button is one of these heights. On a phone everything you tap is at
+# least 48 (the touch target), so the set collapses.
+HEIGHTS = {
+    "chip":   28,     # filters, small toggles
+    "row":    32,     # buttons inside a row or a card, menu items
+    "action": 40,     # dialog actions, header buttons, list rows
+    "search": 42,     # search boxes and their rows
+    "foot":   54,     # the composer's send/mic, a screen's main button
+}
+PHONE_HEIGHTS = {"chip": 48, "row": 48, "action": 48, "search": 48, "foot": 56}
+
+# Font steps (px at 100 %). The phone gets one step bigger by default.
+FONTS = {
+    "caption": 11,    # times, counts, small print
+    "small":   12,    # secondary lines, hints
+    "body":    13,    # controls, lists, most text
+    "reading": 15,    # chat messages and article text
+    "title":   16,    # the header name, dialog titles
+    "heading": 20,    # a screen's heading
+}
+PHONE_FONT_EXTRA = 2
+
+# Icons: 14 in chips, 18 on buttons and headings, 20 on the toolbar
+ICONS = {"chip": 14, "button": 18, "toolbar": 20}
+
+RADII = {"small": 6, "card": 10, "field": 8, "round": 20}
+GAP = 8               # space between an icon and its label, and between buttons in a row
+
+TEXT_SCALES = (100, 115, 130)
+
+
+class _State(QObject):
+    """The theme in use. `changed` fires after a switch (icons redraw on it)."""
+    changed = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.name = "dark"
+        self.scale = 100
+        self.scanlines = True          # retro themes: scan lines (Settings can turn them off)
+
+
+state = _State()
+
+
+# ── Reading the values ──────────────────────────────────────────────────────
+
+def color(token: str) -> str:
+    """'#rrggbb' for a colour token in the current theme."""
+    return THEMES[state.name][token]
+
+
+def height(kind: str) -> int:
+    return (PHONE_HEIGHTS if PHONE_LAYOUT else HEIGHTS)[kind]
+
+
+def font_px(step: str) -> int:
+    base = FONTS[step] + (PHONE_FONT_EXTRA if PHONE_LAYOUT else 0)
+    return round(base * state.scale / 100)
+
+
+def icon_px(kind: str) -> int:
+    return ICONS[kind]
+
+
+def fix_height(widget, kind: str):
+    """Give a button (or field) one of the fixed heights."""
+    widget.setFixedHeight(height(kind))
+    return widget
+
+
+def fix_square(widget, kind: str):
+    """A square icon button of a fixed height."""
+    h = height(kind)
+    widget.setFixedSize(h, h)
+    return widget
+
+
+def qfont(step: str = "body", bold: bool = False):
+    """A QFont in this theme's letters and size step — for things drawn by hand
+    (the mind map's cards), which the style sheet doesn't reach."""
+    from PySide6.QtGui import QFont
+    f = QFont()
+    f.setFamilies([n.strip().strip('"') for n in THEME_INFO[state.name]["font"].split(",")])
+    f.setPixelSize(font_px(step))
+    f.setBold(bold)
+    return f
+
+
+def set_font(widget, step: str, bold: bool = False):
+    """For the few widgets that set a font in code (the style sheet does the rest)."""
+    f = widget.font()
+    f.setPixelSize(font_px(step))
+    f.setBold(bold)
+    widget.setFont(f)
+    return widget
+
+
+# ── Choosing the theme ──────────────────────────────────────────────────────
+
+def system_prefers() -> str:
+    """'dark' or 'light' from the operating system (dark when it can't tell)."""
+    try:
+        from PySide6.QtGui import QGuiApplication
+        from PySide6.QtCore import Qt
+        scheme = QGuiApplication.styleHints().colorScheme()
+        if scheme == Qt.ColorScheme.Light:
+            return "light"
+    except Exception:
+        pass
+    return "dark"
+
+
+def resolve(choice: str) -> str:
+    """Settings' choice ('auto', 'dark', 'light') → the theme to show."""
+    return choice if choice in THEMES else system_prefers()
+
+
+def apply(app, choice: str = "auto", scale: int = 100, scanlines: bool = True):
+    """Switch the whole app: style sheet, then everything that draws itself."""
+    state.name = resolve(choice)
+    state.scale = scale if scale in TEXT_SCALES else 100
+    state.scanlines = scanlines
+    app.setStyleSheet(stylesheet())
+    state.changed.emit()
+
+
+# ── The style sheet ─────────────────────────────────────────────────────────
+
+_PLACEHOLDER = re.compile(r"@([a-z_]+)")
+
+
+def stylesheet(template: str = None) -> str:
+    """ui/style.qss with every @token filled in for the current theme."""
+    if template is None:
+        import os
+        path = os.path.join(os.path.dirname(__file__), "style.qss")
+        with open(path, encoding="utf-8") as f:
+            template = f.read()
+    values = {}
+    values.update(THEMES[state.name])
+    values["font_family"] = THEME_INFO[state.name]["font"]
+    for step in FONTS:
+        values["f_" + step] = f"{font_px(step)}px"
+    for kind in HEIGHTS:
+        values["h_" + kind] = f"{height(kind)}px"
+    for name, r in RADII.items():
+        values["r_" + name] = f"{r}px"
+    values["arrow_down"] = _icon_file("chevron-down", "text_muted")
+    values["check_mark"] = _icon_file("check", "on_accent")
+
+    def fill(match):
+        key = match.group(1)
+        if key not in values:
+            raise KeyError(f"style.qss uses @{key}, which theme.py doesn't define")
+        return values[key]
+    template = re.sub(r"/\*.*?\*/", "", template, flags=re.S)     # comments may mention @names
+    return _PLACEHOLDER.sub(fill, template)
+
+
+def _icon_file(name: str, tone: str) -> str:
+    """An icon as a PNG file in this theme's colour, for the style sheet (it can
+    only use image files: the combo box arrow, the tick in a checkbox)."""
+    import os
+    import tempfile
+    colour = color(tone)
+    folder = os.path.join(tempfile.gettempdir(), "prometheus_icons")
+    path = os.path.join(folder, f"{name}-{colour.lstrip('#')}.png")
+    if not os.path.exists(path):
+        from PySide6.QtGui import QGuiApplication
+        if QGuiApplication.instance() is None:
+            return ""                     # no app yet (a test reading the style sheet): no image
+        try:
+            from ui import icons
+            os.makedirs(folder, exist_ok=True)
+            icons.pixmap(name, 14, tone, 2.0).save(path)
+        except Exception:
+            return ""
+    return path.replace("\\", "/")
+
+
+def fit_controls(root):
+    """
+    Every field and button inside `root` on the fixed heights: fields and
+    combo boxes are rows, buttons not already sized are dialog actions.
+    Called once a dialog or panel is built, so nothing is left at Qt's own size.
+    """
+    from PySide6.QtWidgets import QWidget, QComboBox, QLineEdit, QAbstractSpinBox, \
+        QCheckBox, QRadioButton, QPushButton
+    sizes = set((PHONE_HEIGHTS if PHONE_LAYOUT else HEIGHTS).values())
+    for w in root.findChildren(QWidget):
+        if isinstance(w, (QComboBox, QLineEdit, QAbstractSpinBox)):
+            if w.minimumHeight() not in sizes or w.minimumHeight() != w.maximumHeight():
+                if w.objectName() not in ("chatSearch", "wikiSearch"):
+                    fix_height(w, "row" if not PHONE_LAYOUT else "action")
+        elif isinstance(w, (QCheckBox, QRadioButton)):
+            w.setMinimumHeight(height("row") if not PHONE_LAYOUT else height("action"))
+        elif isinstance(w, QPushButton):
+            if w.minimumHeight() != w.maximumHeight() or w.maximumHeight() not in sizes:
+                fix_height(w, "action")
+
+
+# ── Contrast (WCAG 2) ───────────────────────────────────────────────────────
+
+def _luminance(hex_colour: str) -> float:
+    h = hex_colour.lstrip("#")
+    channels = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+
+def contrast(a: str, b: str) -> float:
+    la, lb = _luminance(a), _luminance(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def scanlines() -> bool:
+    """Draw scan lines over the window? Retro themes (CRT, Green terminal) only, if switched on."""
+    return bool(THEME_INFO[state.name].get("retro")) and state.scanlines
+

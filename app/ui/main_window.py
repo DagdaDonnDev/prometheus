@@ -108,7 +108,7 @@ class MainWindow(QMainWindow):
     def _show_assessment(self):
         """Show situation assessment mode."""
         dialog = QDialog(self)
-        dialog.setWindowTitle("Situation Assessment")
+        dialog.setWindowTitle("Situation check")
         size_dialog(dialog, 700, 600, 800, 700)
 
         layout = QVBoxLayout(dialog)
@@ -134,7 +134,7 @@ class MainWindow(QMainWindow):
     def _show_skill_tree(self):
         """Show civilization skill tree."""
         dialog = QDialog(self)
-        dialog.setWindowTitle("Civilization Rebuild Tracker")
+        dialog.setWindowTitle("Skills")
         size_dialog(dialog, 700, 600, 800, 700)
 
         layout = QVBoxLayout(dialog)
@@ -146,36 +146,34 @@ class MainWindow(QMainWindow):
         )
         layout.addWidget(skill_tree)
 
-        close_btn = QPushButton("Close")
-        close_btn.clicked.connect(dialog.accept)
-        close_btn.setMaximumWidth(120)
-        layout.addWidget(close_btn, 0, Qt.AlignCenter)
+        from ui.layout_helpers import close_row
+        layout.addWidget(close_row(dialog))
 
         dialog.exec()
         self.sidebar.refresh()
 
     def _generate_print_reference(self):
         """Generate printable emergency reference PDF."""
-        self.status_bar.showMessage("Generating printable reference...", 0)
+        self._say("Generating printable reference...", 0)
         try:
             from generate_reference import generate_pdf
             generate_pdf()
-            self.status_bar.showMessage(
+            self._say(
                 "✓ Prometheus_Emergency_Reference.pdf generated — ready to print", 5000
             )
         except Exception as e:
-            self.status_bar.showMessage(f"PDF generation failed: {e}", 5000)
+            self._say(f"PDF generation failed: {e}", 5000)
 
     def _show_map(self):
         """Show the world map in a dialog."""
         dialog = QDialog(self)
-        dialog.setWindowTitle("World Map")
+        dialog.setWindowTitle("Map")
         size_dialog(dialog, 900, 600, 1100, 700)
 
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(0, 0, 0, 0)
 
-        map_widget = MapWidget(self.map_engine, dialog)
+        map_widget = MapWidget(self.map_engine, dialog, globe_style=self.config.globe_style)
         map_widget.navigate_to_tab.connect(
             lambda tab_id, query: (
                 dialog.accept(),
@@ -193,12 +191,14 @@ class MainWindow(QMainWindow):
                 map_widget.go_to_location(r.lat, r.lon)
 
         layout.addWidget(map_widget)
+        from ui.layout_helpers import close_row
+        layout.addWidget(close_row(dialog))
         dialog.exec()
 
     def _show_doc_context(self):
         """Show personal document context manager."""
         dialog = QDialog(self)
-        dialog.setWindowTitle("Personal Documents")
+        dialog.setWindowTitle("Personal documents")
         size_dialog(dialog, 600, 550, 650, 600)
 
         layout = QVBoxLayout(dialog)
@@ -206,16 +206,14 @@ class MainWindow(QMainWindow):
 
         doc_widget = DocumentContextWidget(dialog)
         doc_widget.documents_updated.connect(
-            lambda: self.status_bar.showMessage(
+            lambda: self._say(
                 "✓ Personal documents updated", 3000
             )
         )
         layout.addWidget(doc_widget)
 
-        close_btn = QPushButton("Close")
-        close_btn.clicked.connect(dialog.accept)
-        close_btn.setMaximumWidth(100)
-        layout.addWidget(close_btn, 0, Qt.AlignCenter)
+        from ui.layout_helpers import close_row
+        layout.addWidget(close_row(dialog))
 
         dialog.exec()
 
@@ -298,15 +296,21 @@ class MainWindow(QMainWindow):
 
         # Phone: the situation panel takes the whole width when opened,
         # so start with it closed
+        self.sidebar.close_requested.connect(self._toggle_sidebar)
         if PHONE_LAYOUT:
             self.sidebar.setMaximumWidth(16777215)
             self.sidebar.hide()
-        elif not self._has_situation_data():
-            # Desktop: a panel of empty "—" rows is just noise on a fresh start
+        elif self.config.info_open is False or (self.config.info_open is None and not self._has_situation_data()):
+            # Desktop: as you left it; the first time, a panel of empty "—"
+            # rows is just noise on a fresh start
             self.sidebar.hide()
         self._sidebar_btn.setChecked(not self.sidebar.isHidden())
 
         main_layout.addWidget(self.splitter, 1)   # chat takes all spare height
+        # Retro themes: scan lines over the whole window, status line included
+        # (hidden in the other themes, or when switched off)
+        from ui.crt_overlay import CrtOverlay
+        self._crt = CrtOverlay(self)
 
         # Input bar
         self.input_bar = InputBar(self.stt)
@@ -323,6 +327,9 @@ class MainWindow(QMainWindow):
         self._summary_bridge.done.connect(self._summary_ready)
         self._power_bridge = _PowerBridge()
         self._power_bridge.decided.connect(self._apply_power)
+        # What the model check at startup found (a model that always thinks first)
+        self._notice_bridge = _NoticeBridge()
+        self._notice_bridge.said.connect(self._show_model_notice)
         self._noticed_bridge = _NoticedBridge()
         self._noticed_bridge.found.connect(self._on_noticed)
         self._speech_timer = QTimer(self)
@@ -334,7 +341,10 @@ class MainWindow(QMainWindow):
 
         # Status bar
         self.status_bar = QStatusBar()
-        self.status_bar.setMaximumHeight(24)
+        self.status_bar.setSizeGripEnabled(False)
+        self.status_bar.setFixedHeight(28)
+        self._status_line = StatusLine()
+        self.status_bar.addWidget(self._status_line, 1)
         self.setStatusBar(self.status_bar)
 
 
@@ -348,21 +358,22 @@ class MainWindow(QMainWindow):
         """
         from PySide6.QtWidgets import QMenu
 
+        from ui import icons, theme
         header = QFrame()
         header.setObjectName("header")
-        header.setFixedHeight(52)
+        header.setFixedHeight(theme.height("action") + 16)
 
         layout = QHBoxLayout(header)
         layout.setContentsMargins(16, 0, 12, 0)
         layout.setSpacing(4)
 
         # Left: the menu button (sections and chats), icon, name and day
-        self._chats_btn = QPushButton("☰")
+        self._chats_btn = QPushButton()
         self._chats_btn.setObjectName("menuBtn")
         self._chats_btn.setCheckable(True)
-        self._chats_btn.setFixedSize(36, 36)
+        theme.fix_square(self._chats_btn, "action")
         self._chats_btn.setCursor(Qt.PointingHandCursor)
-        self._chats_btn.setToolTip("Sections and chats")
+        icons.put(self._chats_btn, "menu", kind="toolbar", tip="Sections and chats")
         self._chats_btn.clicked.connect(self._toggle_chats)
         layout.addWidget(self._chats_btn)
         layout.addSpacing(10)
@@ -391,12 +402,20 @@ class MainWindow(QMainWindow):
             self._day_label.hide()            # room for the buttons; the Info panel shows the day
         layout.addStretch()
 
-        def header_button(text, tip, slot, checkable=False):
+        def header_button(text, tip, slot, checkable=False, icon=None):
             btn = QPushButton(text)
             btn.setObjectName("headerBtn")
             btn.setToolTip(tip)
             btn.setCheckable(checkable)
             btn.setCursor(Qt.PointingHandCursor)
+            theme.fix_height(btn, "action")
+            if icon:
+                icons.put(btn, icon)
+            if PHONE_LAYOUT and icon:
+                # Phone: icon only (tooltip + accessible name say what it is)
+                btn.setText("")
+                btn.setAccessibleName(text)
+                theme.fix_square(btn, "action")
             if slot:
                 btn.clicked.connect(slot)
             layout.addWidget(btn)
@@ -404,32 +423,45 @@ class MainWindow(QMainWindow):
 
         # Right: everyday actions (on a phone these move into More)
         if not PHONE_LAYOUT:
-            header_button("Situation check", "Five quick questions → a priority list",
-                          self._show_assessment)
-            header_button("Skills", "Rebuild progress — 55 skills in 8 stages",
-                          self._show_skill_tree)
-            header_button("Map", "Offline world map", self._show_map)
-        self._sidebar_btn = header_button("Info", "Show or hide your situation panel",
-                                          self._toggle_sidebar, checkable=True)
-        header_button("Settings", "Name, model, voice", self._show_settings)
+            header_button("Situation check", "Five quick questions, then a priority list",
+                          self._show_assessment, icon="clipboard-check")
+            header_button("Skills", f"Rebuild progress — {self._skill_count()} skills",
+                          self._show_skill_tree, icon="layers")
+            header_button("Map", "Offline world map", self._show_map, icon="map")
+        self._sidebar_btn = header_button("Info", "Show or hide your situation panel (Ctrl+I)",
+                                          self._toggle_sidebar, checkable=True, icon="panel-right")
+        header_button("Settings", "Name, model, voice", self._show_settings, icon="settings")
 
         # More: occasional and advanced actions
-        more = header_button("More ▾", "More actions", None)
+        more = header_button("More", "More actions", None, icon="ellipsis")
         menu = QMenu(more)
         if PHONE_LAYOUT:
-            menu.addAction("Situation check", self._show_assessment)
-            menu.addAction("Skills", self._show_skill_tree)
-            menu.addAction("Map", self._show_map)
+            menu.addAction(icons.icon("clipboard-check"), "Situation check", self._show_assessment)
+            menu.addAction(icons.icon("layers"), "Skills", self._show_skill_tree)
+            menu.addAction(icons.icon("map"), "Map", self._show_map)
             menu.addSeparator()
-        menu.addAction("Personal documents…", self._show_doc_context)
-        menu.addAction("Print emergency reference (PDF)", self._generate_print_reference)
+        menu.addAction(icons.icon("paperclip"), "Personal documents…", self._show_doc_context)
+        menu.addAction(icons.icon("printer"), "Print emergency reference (PDF)", self._generate_print_reference)
         menu.addSeparator()
-        menu.addAction("Reset…", self._show_reset_dialog)
+        menu.addAction(icons.icon("rotate-ccw", "danger"), "Reset…", self._show_reset_dialog)
         menu.addSeparator()
-        menu.addAction("Developer panel   Ctrl+D", self._show_dev_panel)
+        menu.addAction(icons.icon("terminal"), "Developer panel   Ctrl+D", self._show_dev_panel)
         more.setMenu(menu)
 
         return header
+
+    @staticmethod
+    def _skill_count() -> int:
+        """How many skills the Skills screen lists (the tooltip said 55; there are more)."""
+        try:
+            from ui.dialogs.skill_tree import SKILL_TREE
+            return sum(len(stage["skills"]) for stage in SKILL_TREE)
+        except Exception:
+            return 0
+
+    def _say(self, text: str, ms: int = 0):
+        """A message in the status line (ms = for that long, then back)."""
+        self._status_line.say(text, ms)
 
     def _setup_shortcuts(self):
         send_shortcut = QShortcut(QKeySequence("Return"), self)
@@ -441,10 +473,40 @@ class MainWindow(QMainWindow):
         stop_shortcut = QShortcut(QKeySequence("Escape"), self)
         stop_shortcut.activated.connect(self._force_stop)
 
+        # Getting around: the Info panel, any chat by name, the next / previous chat
+        QShortcut(QKeySequence("Ctrl+I"), self).activated.connect(self._toggle_sidebar)
+        QShortcut(QKeySequence("Ctrl+K"), self).activated.connect(self._show_chat_switcher)
+        QShortcut(QKeySequence("Alt+Up"), self).activated.connect(lambda: self._step_chat(-1))
+        QShortcut(QKeySequence("Alt+Down"), self).activated.connect(lambda: self._step_chat(+1))
+
+    def _show_chat_switcher(self):
+        """Ctrl+K: type a few words, pick any chat in any section."""
+        if self._busy():
+            return
+        from ui.chat.chat_switcher import ChatSwitcher
+        picker = ChatSwitcher(self.tab_manager, self)
+        if picker.exec() and picker.chosen:
+            tab_id, chat_id = picker.chosen
+            if tab_id != self.tab_manager.active_tab_id:
+                self._load_tab(tab_id)
+                self.tab_bar.set_active(tab_id)
+            self._open_chat(chat_id)
+
+    def _step_chat(self, step: int):
+        """Alt+Up / Alt+Down: the newer / older chat in this section."""
+        tab = self.tab_manager.get_active_tab()
+        if not tab or self._busy():
+            return
+        chats = tab.all_chats()
+        here = next((i for i, c in enumerate(chats) if c.get("current")), None)
+        if here is None or not 0 <= here + step < len(chats):
+            return
+        self._open_chat(chats[here + step]["id"])
+
     def _show_dev_panel(self):
         """Show observability dev panel."""
         dialog = QDialog(self)
-        dialog.setWindowTitle("Dev Panel")
+        dialog.setWindowTitle("Developer panel")
         size_dialog(dialog, 800, 500, 900, 600)
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -480,7 +542,7 @@ class MainWindow(QMainWindow):
             else:
                 msg = (f"⚠ Can't reach Ollama at {url} ({result['error']}). "
                        "Open the Ollama app or run: ollama serve — checking again every 10 s")
-            self.status_bar.showMessage(msg, 0)
+            self._say(msg, 0)
             self._ollama_timer.start()
             return
 
@@ -497,7 +559,7 @@ class MainWindow(QMainWindow):
                 pulls = "   ".join(f"python -m core.ai.ollama_local --pull {m}" for m in result["missing"])
                 msg = (f"⚠ Ollama is running but the model isn't installed. Run: {pulls} "
                        "— or pick an installed one in Settings → Model")
-            self.status_bar.showMessage(msg, 0)
+            self._say(msg, 0)
             self._ollama_timer.start()
             return
 
@@ -511,7 +573,7 @@ class MainWindow(QMainWindow):
             ready += " · low power"
         if voice_name and voice_name != "None":
             ready += f" · Voice: {voice_name}"
-        self.status_bar.showMessage(ready, 6000)
+        self._say(ready, 6000)
 
     def _apply_assistant_name(self):
         """Header title and the companion tab use the chosen name."""
@@ -546,6 +608,8 @@ class MainWindow(QMainWindow):
             self.llm.warm_up(prompt)
             if self.config.two_models and self.config.librarian_model != self.config.speaker_model:
                 self.llm.warm_up(model=self.config.librarian_model)
+            if getattr(self.llm, "notice", ""):
+                self._notice_bridge.said.emit(self.llm.notice)
             # Now the models are loaded, see what this computer can do
             # (Ollama says whether they went onto the graphics card)
             from core.app import hardware
@@ -556,6 +620,14 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
         threading.Thread(target=warm, daemon=True).start()
+
+    def _show_model_notice(self, text: str):
+        """Once, in the chat: a model choice that will make replies slow."""
+        if getattr(self, "_model_notice_shown", "") == text:
+            return
+        self._model_notice_shown = text
+        self.chat_view.add_note(text)
+        self._say(text, 15000)
 
     def _apply_power(self, auto_choice: str, why: str, summary: str, tell: bool = True):
         """
@@ -585,7 +657,7 @@ class MainWindow(QMainWindow):
                         if auto_choice == "low" else
                         f"Full mode is on — {why}. Settings → Model → Performance to change it.")
                 self.chat_view.add_note(note)
-                self.status_bar.showMessage(note, 12000)
+                self._say(note, 12000)
 
     def _apply_power_limits(self):
         """Library passages per answer: 2 shorter ones in low power, else as set."""
@@ -602,7 +674,7 @@ class MainWindow(QMainWindow):
             self.config
         )
         self._init_worker.status_update.connect(
-            lambda msg: self.status_bar.showMessage(msg, 0)
+            lambda msg: self._say(msg, 0)
         )
         # When loading finishes, re-check Ollama so its warning isn't
         # replaced by "ready" while answers still can't be generated
@@ -648,12 +720,12 @@ class MainWindow(QMainWindow):
 
         # Medical tab warning
         if tab_id == "medical":
-            self.status_bar.showMessage(
-                "⚕ Medical tab — AI provides reference only. "
+            self._say(
+                "⚕ Medical — reference only. "
                 "Always verify critical medical decisions with multiple sources.", 8000
             )
 
-        self.setWindowTitle(f"Prometheus — {tab.icon} {tab.name}")
+        self.setWindowTitle(f"Prometheus — {tab.name}")
 
     # ── Message actions (⋯ menu / right-click) ─────────────────────────────
 
@@ -668,12 +740,12 @@ class MainWindow(QMainWindow):
         tab = self.tab_manager.get_active_tab()
         if action == "copy":
             QApplication.clipboard().setText((msg or {}).get("content", ""))
-            self.status_bar.showMessage("Copied", 2000)
+            self._say("Copied", 2000)
             return
         if not tab or msg is None:
             return
         if self._generating:
-            self.status_bar.showMessage("Wait for the reply to finish (or press Esc to stop it)", 4000)
+            self._say("Wait for the reply to finish (or press Esc to stop it)", 4000)
             return
         idx = next((i for i, m in enumerate(tab.history) if m is msg), None)
         if idx is None:
@@ -743,7 +815,7 @@ class MainWindow(QMainWindow):
 
     def _busy(self) -> bool:
         if self._generating:
-            self.status_bar.showMessage("Wait for the reply to finish (or press Esc to stop it)", 4000)
+            self._say("Wait for the reply to finish (or press Esc to stop it)", 4000)
         return self._generating
 
     def _new_chat(self):
@@ -765,9 +837,9 @@ class MainWindow(QMainWindow):
         if not tab or self._busy():
             return
         title = next((c["title"] for c in tab.all_chats() if c["id"] == chat_id), "this chat")
-        if QMessageBox.question(self, "Delete chat",
-                                f"Delete \u201c{title}\u201d? This can't be undone.",
-                                QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+        from ui.layout_helpers import confirm_danger
+        if not confirm_danger(self, "Delete chat", f"Delete \u201c{title}\u201d? This can't be undone.",
+                              "Delete chat"):
             return
         tab.delete_chat(chat_id)
         self._after_chat_change(tab)
@@ -788,13 +860,15 @@ class MainWindow(QMainWindow):
         self.input_bar.set_editing(False)
 
     def _show_wiki_panel(self):
-        from ui.panels.wiki_search import WikiSearchWidget
+        from ui.panels.library_panel import LibraryPanel
         self._hide_messages_panel()
         self._hide_review_panel()
         if not hasattr(self, "_wiki_widget"):
-            self._wiki_widget = WikiSearchWidget(self.knowledge)
+            self._wiki_widget = LibraryPanel(self.knowledge, self._library_tree,
+                                             self._library_chapters, self._library_used)
             self._wiki_widget.ask_about.connect(self._ask_about_article)
             self._wiki_widget.ask_in.connect(self._ask_about_passage)
+            self._wiki_widget.open_chat.connect(self._open_chat_in)
             self.splitter.insertWidget(1, self._wiki_widget)
         self._chat_pane.hide()
         self.input_bar.hide()
@@ -802,6 +876,50 @@ class MainWindow(QMainWindow):
         self._wiki_widget.show()
         self._wiki_widget.focus_search()
         self.setWindowTitle(f"{self.config.assistant_name or 'Prometheus'} — Search")
+
+    # ── The library mind map's data ───────────────────────────────────────
+
+    def _library_tree(self):
+        """Sections → folders → books, plus your notes, documents and Wikipedia."""
+        from core.library import library_map, obsidian, titles, wiki_lookup
+        from core.you.tabs import CROSS_TAB_DOMAINS
+        index = getattr(self.knowledge, "index", None)
+        counts = library_map.book_counts(
+            index.path if index is not None and index.ready() else None,
+            getattr(self.knowledge, "_fallback_chunks", None))
+        try:
+            from ui.dialogs.doc_context import PersonalDocIndex
+            docs = [d.get("original_name", "") for d in PersonalDocIndex().all_docs()]
+        except Exception:
+            docs = []
+        return library_map.build(self.tab_manager.tabs, counts, titles.title_for, obsidian.note_titles(),
+                                 docs, wiki_lookup.article_count(), CROSS_TAB_DOMAINS)
+
+    def _library_chapters(self, node):
+        """A book's headings, read from its passages in the library index."""
+        from core.library import library_map
+        import sqlite3
+        index = getattr(self.knowledge, "index", None)
+        if index is None or not index.ready():
+            return []
+        try:
+            db = sqlite3.connect(f"file:{index.path}?mode=ro", uri=True)
+            texts = [r[0] for r in db.execute("SELECT content FROM passages WHERE source = ? LIMIT 600",
+                                              (node.data.get("source", ""),))]
+            db.close()
+        except sqlite3.Error:
+            return []
+        return library_map.chapters(texts)
+
+    def _library_used(self, title):
+        from core.library import library_map
+        return library_map.used_in(self.tab_manager, title)
+
+    def _open_chat_in(self, tab_id: str, chat_id: str):
+        """A chat picked on the mind map: open its section, then the chat."""
+        self._load_tab(tab_id)
+        self.tab_bar.set_active(tab_id)
+        self._open_chat(chat_id)
 
     def _show_review_panel(self):
         from ui.panels.review_panel import ReviewPanel
@@ -865,7 +983,7 @@ class MainWindow(QMainWindow):
         self._chat_pane.hide()
         self._messages_widget.show()
         self.input_bar.hide()
-        self.setWindowTitle("Prometheus — 📡 Messages")
+        self.setWindowTitle("Prometheus — Messages")
 
         # Update P2P name if user has set their name
         name = self.memory.data["user"].get("name")
@@ -920,9 +1038,9 @@ class MainWindow(QMainWindow):
         if redirect and redirect != tab.id:
             redirect_tab = self.tab_manager.get_tab(redirect)
             if redirect_tab:
-                self.status_bar.showMessage(
-                    f"💡 This looks like a {redirect_tab.icon} {redirect_tab.name} "
-                    f"question — tap that tab for better results.", 6000
+                self._say(
+                    f"💡 This looks like a {redirect_tab.name} "
+                    f"question — that section may answer it better.", 6000
                 )
 
         # Check for tab suggestion (existing fuzzy match)
@@ -938,7 +1056,7 @@ class MainWindow(QMainWindow):
         # (shown once the reply is done, so the "thinking" status doesn't hide it)
         learned = learn(text, self.memory)
         self._last_user_text = text           # for the model's own look, after the reply
-        self._learned_note = ("To confirm in the Review tab: " + "; ".join(learned)) if learned else ""
+        self._learned_note = ("To confirm in Review: " + "; ".join(learned)) if learned else ""
         if learned:
             self._on_review_changed()
 
@@ -960,8 +1078,8 @@ class MainWindow(QMainWindow):
         """Show subtle tab suggestion (non-blocking)."""
         suggested_tab = self.tab_manager.get_tab(suggested_id)
         if suggested_tab:
-            self.status_bar.showMessage(
-                f"💡 This might fit better in {suggested_tab.icon} {suggested_tab.name}",
+            self._say(
+                f"💡 This might fit better in {suggested_tab.name}",
                 4000
             )
 
@@ -1097,7 +1215,7 @@ class MainWindow(QMainWindow):
 
         # Step 9: tell the user about mode and sources
         if prepared.status_text:
-            self.status_bar.showMessage(prepared.status_text, 6000)
+            self._say(prepared.status_text, 6000)
 
         # Step 10: CLARIFY — questions only, no LLM
         if prepared.clarify_text:
@@ -1183,6 +1301,8 @@ class MainWindow(QMainWindow):
             image_paths=images or None, sources=sources or None, **timing
         )
         tab.add_message("assistant", full_response)
+        if sources:
+            tab.history[-1]["sources"] = list(sources)    # which books it drew on (Library mind map)
         self.chat_view.attach_last(tab.history[-1])
         if self.context_mgr.should_summarize(tab):
             QTimer.singleShot(1000, lambda: self._background_summarize(tab))
@@ -1191,12 +1311,12 @@ class MainWindow(QMainWindow):
         self._end_generation()
         note = getattr(self, "_learned_note", "")
         self._learned_note = ""
-        self.status_bar.showMessage(note, 8000 if note else 0)
+        self._say(note, 8000 if note else 0)
         self._notice_facts(getattr(self, "_last_user_text", ""))
         # The models kept swapping in and out of the graphics card → say so once
         if getattr(self.llm, "thrashing", False) and not getattr(self, "_told_thrashing", False):
             self._told_thrashing = True
-            self.status_bar.showMessage(
+            self._say(
                 "Graphics card memory is nearly full (other programs are using it) — "
                 "using one model for now so replies stay quick", 15000)
 
@@ -1229,7 +1349,7 @@ class MainWindow(QMainWindow):
     def _on_noticed(self, notes):
         self._on_review_changed()
         if not self._generating:
-            self.status_bar.showMessage("To confirm in the Review tab: " + "; ".join(notes), 8000)
+            self._say("To confirm in Review: " + "; ".join(notes), 8000)
 
     def _background_summarize(self, tab: Tab):
         """
@@ -1276,16 +1396,16 @@ class MainWindow(QMainWindow):
         elif self._voice_mode:
             self._end_voice_mode()
         elif not self.input_bar.voice_ok():
-            self.status_bar.showMessage(self.stt.error or "Voice input isn't set up — run: python tools/setup_voice.py", 6000)
+            self._say(self.stt.error or "Voice input isn't set up — run: python tools/setup_voice.py", 6000)
         else:
             self._voice_mode = True
-            self.status_bar.showMessage("Voice conversation on — just talk. Click the mic to end it.", 6000)
+            self._say("Voice conversation on — just talk. Click the mic to end it.", 6000)
 
     def _end_voice_mode(self):
         self._voice_mode = False
         if self.stt.listening:
             self.stt.cancel_listening()
-        self.status_bar.showMessage("Voice conversation off", 3000)
+        self._say("Voice conversation off", 3000)
 
     def _start_push_to_talk(self):
         """Send button held: listen until it's let go."""
@@ -1293,9 +1413,9 @@ class MainWindow(QMainWindow):
             self.stt.cancel_listening()
         self.tts.stop()
         if self.stt.listen(lambda text: self._heard.heard.emit(text, False), auto_stop=False):
-            self.status_bar.showMessage("Listening — let go to send", 0)
+            self._say("Listening — let go to send", 0)
         else:
-            self.status_bar.showMessage(self.stt.error or "Couldn't open the microphone", 6000)
+            self._say(self.stt.error or "Couldn't open the microphone", 6000)
 
     def _voice_tick(self):
         """
@@ -1318,10 +1438,10 @@ class MainWindow(QMainWindow):
         if not self.stt.listening and not self.stt.transcribing:
             if self.stt.listen(lambda text: self._heard.heard.emit(text, True), auto_stop=True):
                 if not busy:
-                    self.status_bar.showMessage("Listening…", 0)
+                    self._say("Listening…", 0)
             else:
                 self._voice_mode = False
-                self.status_bar.showMessage(self.stt.error or "Couldn't open the microphone", 6000)
+                self._say(self.stt.error or "Couldn't open the microphone", 6000)
                 return
         self.stt.set_strict(busy)
         # Step 3
@@ -1329,26 +1449,26 @@ class MainWindow(QMainWindow):
             if self._generating:
                 self._force_stop(keep_voice_mode=True)
             self.tts.stop()
-            self.status_bar.showMessage("Listening…", 0)
+            self._say("Listening…", 0)
 
     def _on_heard(self, text: str, voice_mode: bool):
         """Words came back from Whisper → send them."""
         if not text:
             if not voice_mode:
-                self.status_bar.showMessage("Didn't catch that", 3000)
+                self._say("Didn't catch that", 3000)
             return
         if voice_mode and not self._voice_mode:
             return                      # conversation ended while it was working
         if self._generating:
             self._force_stop(keep_voice_mode=True)
-        self.status_bar.showMessage("", 0)
+        self._say("", 0)
         self._on_send(text)
 
     def _show_quick_access(self):
         """Show quick access panel as overlay dialog."""
         from PySide6.QtWidgets import QDialog
         dialog = QDialog(self)
-        dialog.setWindowTitle("Quick Access")
+        dialog.setWindowTitle("Quick help")
         size_dialog(dialog, 500, 650, 560, 700)
 
         layout = QVBoxLayout(dialog)
@@ -1410,25 +1530,23 @@ class MainWindow(QMainWindow):
         self._generating = False
         self.input_bar.set_generating(False)
 
-        self.status_bar.showMessage("⏹ Stopped", 3000)
+        self._say("⏹ Stopped", 3000)
 
     def _show_reset_dialog(self):
         """Show reset options dialog."""
         from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel
 
+        from ui import icons, theme
+        from ui.layout_helpers import size_dialog
         dialog = QDialog(self)
         dialog.setWindowTitle("Reset")
-        dialog.setFixedSize(380, 280)
+        size_dialog(dialog, 400, 0, 420, 0)
 
         layout = QVBoxLayout(dialog)
-        layout.setSpacing(10)
+        layout.setSpacing(theme.GAP)
         layout.setContentsMargins(20, 20, 20, 20)
 
-        title = QLabel("What would you like to reset?")
-        font = title.font()
-        font.setBold(True)
-        font.setPointSize(13)
-        title.setFont(font)
+        title = icons.heading("What would you like to reset?", "rotate-ccw")
         layout.addWidget(title)
 
         note = QLabel(
@@ -1441,34 +1559,28 @@ class MainWindow(QMainWindow):
 
         # Reset current tab conversation
         tab = self.tab_manager.get_active_tab()
-        tab_name = tab.name if tab else "Tab"
+        tab_name = tab.name if tab else "section"
 
-        clear_tab_btn = QPushButton(f"🗑  Clear this {tab_name} chat")
-        clear_tab_btn.setObjectName("navBtn")
-        clear_tab_btn.clicked.connect(lambda: self._reset_tab(dialog))
-        layout.addWidget(clear_tab_btn)
+        # Every one of these destroys something: all marked as danger
+        for text, icon, slot in ((f"Clear this {tab_name} chat", "trash-2", self._reset_tab),
+                                 ("Clear all chats in every section", "trash-2", self._reset_all_tabs),
+                                 ("Reset user memory", "brain", self._reset_memory),
+                                 ("Full reset — wipe everything", "triangle-alert", self._reset_everything)):
+            btn = QPushButton(text)
+            btn.setObjectName("dangerBtn")
+            icons.put(btn, icon, "danger")
+            theme.fix_height(btn, "action")
+            btn.clicked.connect(lambda _=False, f=slot: f(dialog))
+            layout.addWidget(btn)
 
-        # Reset all tab conversations
-        clear_all_tabs_btn = QPushButton("🗑  Clear all chats in every tab")
-        clear_all_tabs_btn.setObjectName("navBtn")
-        clear_all_tabs_btn.clicked.connect(lambda: self._reset_all_tabs(dialog))
-        layout.addWidget(clear_all_tabs_btn)
-
-        # Reset user memory (name, day, inventory, situation)
-        clear_memory_btn = QPushButton("🧠  Reset user memory")
-        clear_memory_btn.setObjectName("navBtn")
-        clear_memory_btn.clicked.connect(lambda: self._reset_memory(dialog))
-        layout.addWidget(clear_memory_btn)
-
-        # Nuclear — everything
-        reset_all_btn = QPushButton("☢  Full reset — wipe everything")
-        reset_all_btn.setObjectName("dangerBtn")
-        reset_all_btn.clicked.connect(lambda: self._reset_everything(dialog))
-        layout.addWidget(reset_all_btn)
-
+        layout.addSpacing(theme.GAP)
+        foot = QHBoxLayout()
+        foot.addStretch()
         cancel_btn = QPushButton("Cancel")
+        theme.fix_height(cancel_btn, "action")
         cancel_btn.clicked.connect(dialog.reject)
-        layout.addWidget(cancel_btn)
+        foot.addWidget(cancel_btn)
+        layout.addLayout(foot)
 
         dialog.exec()
 
@@ -1477,24 +1589,25 @@ class MainWindow(QMainWindow):
         tab = self.tab_manager.get_active_tab()
         if not tab:
             return
+        from ui.layout_helpers import confirm_danger
+        if not confirm_danger(self, "Clear this chat", f"Delete the open {tab.name} chat? "
+                              "A backup is saved first.", "Clear chat"):
+            return
         self.backup.backup(label="pre_tab_reset")
         self.tab_manager.clear_tab(tab.id)
         self.chat_view.load_tab(tab)
         self.chats_panel.refresh(tab)
         if parent_dialog:
             parent_dialog.accept()
-        self.status_bar.showMessage(
+        self._say(
             f"✓ {tab.name} conversation cleared", 3000
         )
 
     def _reset_all_tabs(self, parent_dialog=None):
         """Clear all tab conversation histories."""
-        reply = QMessageBox.question(
-            self, "Clear all conversations",
-            "Delete every chat in every tab?",
-            QMessageBox.Yes | QMessageBox.No
-        )
-        if reply != QMessageBox.Yes:
+        from ui.layout_helpers import confirm_danger
+        if not confirm_danger(self, "Clear all chats", "Delete every chat in every section? "
+                              "A backup is saved first.", "Delete every chat"):
             return
         self.backup.backup(label="pre_all_tabs_reset")
         for tab in self.tab_manager.tabs:
@@ -1505,17 +1618,14 @@ class MainWindow(QMainWindow):
             self.chats_panel.refresh(tab)
         if parent_dialog:
             parent_dialog.accept()
-        self.status_bar.showMessage("✓ All conversations cleared", 3000)
+        self._say("✓ All conversations cleared", 3000)
 
     def _reset_memory(self, parent_dialog=None):
         """Reset user memory back to defaults."""
-        reply = QMessageBox.question(
-            self, "Reset memory",
-            "This will clear your name, day count, location, inventory and "
-            "situation notes.\n\nConversation history is kept.\n\nContinue?",
-            QMessageBox.Yes | QMessageBox.No
-        )
-        if reply != QMessageBox.Yes:
+        from ui.layout_helpers import confirm_danger
+        if not confirm_danger(self, "Reset user memory",
+                              "This clears your name, day count, location, inventory and "
+                              "situation notes. Your chats are kept.", "Reset memory"):
             return
         self.backup.backup(label="pre_memory_reset")
         self.memory.reset()
@@ -1523,18 +1633,15 @@ class MainWindow(QMainWindow):
         self._day_label.setText(self._get_day_string())
         if parent_dialog:
             parent_dialog.accept()
-        self.status_bar.showMessage("✓ Memory reset — fresh start", 3000)
+        self._say("✓ Memory reset — fresh start", 3000)
 
     def _reset_everything(self, parent_dialog=None):
         """Full reset — memory, all conversations, situation."""
-        reply = QMessageBox.question(
-            self, "Full reset",
-            "⚠ This wipes all memory, all conversations, all situation data,\n"
-            "and everything the Training Path has learned.\n\n"
-            "A backup will be saved first. Continue?",
-            QMessageBox.Yes | QMessageBox.No
-        )
-        if reply != QMessageBox.Yes:
+        from ui.layout_helpers import confirm_danger
+        if not confirm_danger(self, "Full reset",
+                              "This wipes all memory, all chats, all situation data, "
+                              "and everything the Training Path has learned.\n\n"
+                              "A backup is saved first.", "Wipe everything"):
             return
         self.backup.backup(label="pre_full_reset")
         self.memory.reset()
@@ -1549,7 +1656,7 @@ class MainWindow(QMainWindow):
         self._day_label.setText(self._get_day_string())
         if parent_dialog:
             parent_dialog.accept()
-        self.status_bar.showMessage("✓ Full reset complete", 3000)
+        self._say("✓ Full reset complete", 3000)
         # The welcome panel offers the situation check again
 
     def _has_situation_data(self) -> bool:
@@ -1566,11 +1673,17 @@ class MainWindow(QMainWindow):
         visible = self.sidebar.isVisible()
         self.sidebar.setVisible(not visible)
         self._sidebar_btn.setChecked(not visible)
+        if not PHONE_LAYOUT:
+            self.config.info_open = not visible        # remembered next time
+            self.config.save()
         if PHONE_LAYOUT:
             # Phone: Info swaps the chat for the situation panel
             self._chat_pane.setVisible(visible)
             self.input_bar.setVisible(visible)
-            self._sidebar_btn.setText("Chat" if not visible else "Info")
+            from ui import icons
+            # Icon only on a phone: the panel icon, or the chat icon to go back
+            icons.put(self._sidebar_btn, "message-circle" if not visible else "panel-right",
+                      tip="Back to the chat" if not visible else "Show your situation panel")
 
     def _show_settings(self):
         from ui.dialogs.settings_dialog import SettingsDialog
@@ -1590,6 +1703,13 @@ class MainWindow(QMainWindow):
         if self.config.tts_voice:
             self.tts.set_voice(self.config.tts_voice)
         self._day_label.setText(self._get_day_string())
+        # Dark or light, and the text size: the whole app redraws now
+        from ui import theme
+        from PySide6.QtWidgets import QApplication
+        wanted = (theme.resolve(self.config.theme), self.config.text_scale, self.config.scanlines)
+        if wanted != (theme.state.name, theme.state.scale, theme.state.scanlines):
+            theme.apply(QApplication.instance(), self.config.theme, self.config.text_scale,
+                        self.config.scanlines)
 
     def _get_day_string(self) -> str:
         day = self.memory.data["user"]["day_count"]
@@ -1661,6 +1781,11 @@ class _NoticedBridge(QObject):
     found = Signal(list)
 
 
+class _NoticeBridge(QObject):
+    """Carries what the startup model check found to the window."""
+    said = Signal(str)
+
+
 class _PowerBridge(QObject):
     """Carries the hardware check's choice (full / low power) to the window."""
     decided = Signal(str, str, str)        # choice, why, what was detected
@@ -1682,43 +1807,126 @@ class _HeardBridge(QObject):
 
 
 class NewTabDialog(QDialog):
+    """A section of your own: a name, an icon and what it's for."""
+    ICONS = [("folder", "Folder"), ("house", "Home"), ("users", "People"), ("paw-print", "Animals"),
+             ("music", "Music"), ("book-open", "Reading"), ("swords", "Defence"), ("waves", "Water"),
+             ("mountain", "Outdoors"), ("flask-conical", "Science"), ("radio", "Radio"),
+             ("wrench", "Repairs"), ("leaf", "Plants")]
+
     def __init__(self, parent=None):
+        from ui import icons, theme
+        from ui.layout_helpers import size_dialog
         super().__init__(parent)
-        self.setWindowTitle("New Tab")
-        self.setFixedSize(350, 220)
+        self.setWindowTitle("New section")
+        size_dialog(self, 380, 0, 420, 0)
 
         layout = QVBoxLayout(self)
-        layout.setSpacing(12)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(theme.GAP)
+        layout.addWidget(icons.heading("New section", "plus"))
 
-        layout.addWidget(QLabel("Tab name:"))
+        layout.addWidget(QLabel("Name:"))
         self.name_input = QLineEdit()
         self.name_input.setPlaceholderText("e.g. My Shelter, Community, Animals")
         layout.addWidget(self.name_input)
 
         layout.addWidget(QLabel("Icon:"))
         self.icon_combo = QComboBox()
-        icons = ["🏠", "👥", "🐾", "🎵", "📖", "⚔️", "🌊", "🏔️", "🔬", "📡", "🛠️", "🌿"]
-        self.icon_combo.addItems(icons)
+        for name, label in self.ICONS:
+            self.icon_combo.addItem(icons.icon(name), label, name)
         layout.addWidget(self.icon_combo)
 
-        layout.addWidget(QLabel("What is this tab for?"))
+        layout.addWidget(QLabel("What is it for?"))
         self.desc_input = QLineEdit()
         self.desc_input.setPlaceholderText("e.g. Managing our livestock and animals")
         layout.addWidget(self.desc_input)
 
+        layout.addSpacing(theme.GAP)
         btns = QHBoxLayout()
+        btns.addStretch()
         cancel_btn = QPushButton("Cancel")
+        cancel_btn.setObjectName("quietBtn")
         cancel_btn.clicked.connect(self.reject)
-        ok_btn = QPushButton("Create Tab")
+        ok_btn = QPushButton("Create section")
         ok_btn.clicked.connect(self.accept)
         ok_btn.setObjectName("primaryBtn")
+        ok_btn.setDefault(True)                 # Enter creates it
+        ok_btn.setEnabled(False)                # …once it has a name
+        self.name_input.textChanged.connect(lambda t: ok_btn.setEnabled(bool(t.strip())))
         btns.addWidget(cancel_btn)
         btns.addWidget(ok_btn)
         layout.addLayout(btns)
+        theme.fit_controls(self)
+        self.name_input.setFocus()
 
     def get_values(self):
         return (
             self.name_input.text().strip(),
-            self.icon_combo.currentText(),
+            self.icon_combo.currentData(),
             self.desc_input.text().strip()
         )
+
+
+class StatusLine(QWidget):
+    """
+    The line at the bottom: an icon for what kind of message it is (done,
+    warning, stopped, tip) and the words, cut short with … when they don't
+    fit (on a phone they ran off the screen). say(text, ms) shows it; after
+    ms it goes back to the standing message (the model in use).
+    """
+    MARKS = {"✓": ("circle-check", "confirm"), "⚠": ("triangle-alert", "warning"),
+             "⏹": ("square", "text_muted"), "💡": ("lightbulb", "text_muted"),
+             "⚕": ("stethoscope", "danger"), "🚨": ("siren", "danger"),
+             "🛡": ("shield-alert", "warning"), "❓": ("circle-help", "text_muted")}
+
+    def __init__(self):
+        from PySide6.QtWidgets import QSizePolicy
+        super().__init__()
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(6, 0, 6, 0)
+        lay.setSpacing(6)
+        self._icon = QLabel()
+        lay.addWidget(self._icon)
+        self._text = QLabel()
+        self._text.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        lay.addWidget(self._text, 1)
+        self._full, self._standing = "", ("", None)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(lambda: self._show(*self._standing))
+
+    def say(self, text: str, ms: int = 0):
+        text = (text or "").strip()
+        mark = next((m for m in self.MARKS if text.startswith(m)), None)
+        if mark:
+            text = text[len(mark):].lstrip("\ufe0f").strip()
+        if ms:
+            self._timer.start(ms)
+        else:
+            self._timer.stop()
+            self._standing = (text, mark)          # what it goes back to
+        self._show(text, mark)
+
+    def text(self) -> str:
+        return self._full
+
+    def _show(self, text: str, mark):
+        from ui import icons
+        self._full = text
+        if mark:
+            name, tone = self.MARKS[mark]
+            icons.label(self._icon, name, tone, "chip")
+            self._icon.show()
+        else:
+            self._icon.hide()
+        self._elide()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._elide()
+
+    def _elide(self):
+        fm = self._text.fontMetrics()
+        room = self.width() - (self._icon.width() + 18 if self._icon.isVisible() else 12)
+        self._text.setText(fm.elidedText(self._full, Qt.ElideRight, max(20, room)))
+        self._text.setToolTip(self._full if self._text.text() != self._full else "")

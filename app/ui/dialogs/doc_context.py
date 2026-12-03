@@ -33,7 +33,10 @@ from PySide6.QtWidgets import (
     QLineEdit, QComboBox
 )
 from PySide6.QtCore import Qt, Signal, QThread
-from PySide6.QtGui import QFont, QDragEnterEvent, QDropEvent
+from PySide6.QtGui import QDragEnterEvent, QDropEvent
+
+from core.app.platform_info import PHONE_LAYOUT
+from ui import icons, theme
 
 
 # ── Paths ──────────────────────────────────────────────────────────────────
@@ -407,43 +410,42 @@ class DocumentContextWidget(QWidget):
 
         # Header
         header = QFrame()
-        header.setObjectName("header")
-        header.setFixedHeight(50)
+        header.setObjectName("assessmentHeader")
         hl = QHBoxLayout(header)
-        hl.setContentsMargins(16, 0, 16, 0)
-
-        title = QLabel("📎 Personal Documents")
-        title.setObjectName("headerTitle")
-        font = title.font()
-        font.setPointSize(14)
-        font.setBold(True)
-        title.setFont(font)
-
-        hl.addWidget(title)
+        hl.setContentsMargins(20, 12, 20, 12)
+        hl.addWidget(icons.heading("Personal documents", "paperclip"))
         hl.addStretch()
         layout.addWidget(header)
 
-        # Drop zone
+        # Drop zone (a computer only: a phone can't drag files in)
         self._drop_zone = DropZone()
         self._drop_zone.files_dropped.connect(self._on_files_dropped)
         layout.addWidget(self._drop_zone)
+        self._drop_zone.setVisible(not PHONE_LAYOUT)
 
         # Buttons
         btn_row = QHBoxLayout()
         btn_row.setContentsMargins(12, 8, 12, 8)
         btn_row.setSpacing(8)
 
-        add_btn = QPushButton("📁 Add Files")
+        add_btn = QPushButton("Add files")
         add_btn.setObjectName("primaryBtn")
+        icons.put(add_btn, "plus", "on_accent")
+        theme.fix_height(add_btn, "action")
         add_btn.clicked.connect(self._pick_files)
 
-        self._remove_btn = QPushButton("🗑 Remove Selected")
-        self._remove_btn.setObjectName("navBtn")
+        # Select several in the list, then one action
+        self._remove_btn = QPushButton("Remove selected")
+        self._remove_btn.setObjectName("dangerBtn")
+        icons.put(self._remove_btn, "trash-2", "danger")
+        theme.fix_height(self._remove_btn, "action")
         self._remove_btn.clicked.connect(self._remove_selected)
         self._remove_btn.setEnabled(False)
 
-        clear_btn = QPushButton("Clear All")
-        clear_btn.setObjectName("navBtnSecondary")
+        clear_btn = QPushButton("Remove all")
+        clear_btn.setObjectName("dangerBtn")
+        icons.put(clear_btn, "trash-2", "danger")
+        theme.fix_height(clear_btn, "action")
         clear_btn.clicked.connect(self._clear_all)
 
         btn_row.addWidget(add_btn)
@@ -470,7 +472,9 @@ class DocumentContextWidget(QWidget):
         # Document list
         self._list = QListWidget()
         self._list.setObjectName("docList")
-        self._list.setSelectionMode(QListWidget.ExtendedSelection)
+        # Computer: Ctrl/Shift-click to pick several. Phone: each tap adds or removes one.
+        self._list.setSelectionMode(QListWidget.MultiSelection if PHONE_LAYOUT
+                                    else QListWidget.ExtendedSelection)
         self._list.itemSelectionChanged.connect(
             lambda: self._remove_btn.setEnabled(len(self._list.selectedItems()) > 0)
         )
@@ -507,12 +511,16 @@ class DocumentContextWidget(QWidget):
         words = doc.get("word_count", 0)
         indexed = doc.get("indexed", False)
 
-        status = "✓" if indexed else "~"
         detail = f"{size_kb:.0f} KB"
         if words:
             detail += f" · {words:,} words"
 
-        item = QListWidgetItem(f"{status}  {name}  —  {detail}")
+        # A tick when it's searchable, a clock while it waits to be read
+        item = QListWidgetItem(icons.icon("circle-check" if indexed else "clock",
+                                          "confirm" if indexed else "text_muted"),
+                               f"{name}  —  {detail}")
+        item.setData(Qt.UserRole + 1, name)
+        item.setToolTip(("Searchable" if indexed else "Waiting to be read") + "\n" + doc.get("path", ""))
         item.setData(Qt.UserRole, doc.get("hash"))
         item.setToolTip(doc.get("path", ""))
         self._list.addItem(item)
@@ -522,7 +530,7 @@ class DocumentContextWidget(QWidget):
         extensions = " ".join(f"*{ext}" for ext in SUPPORTED_EXTENSIONS)
         paths, _ = QFileDialog.getOpenFileNames(
             self,
-            "Add Documents",
+            "Add documents",
             "",
             f"Supported Files ({extensions});;All Files (*.*)"
         )
@@ -592,15 +600,11 @@ class DocumentContextWidget(QWidget):
         if not selected:
             return
 
-        names = [item.text().split("  —  ")[0].strip("✓~ ") for item in selected]
-        reply = QMessageBox.question(
-            self,
-            "Remove Documents",
-            f"Remove {len(selected)} document(s)?\n\n"
-            + "\n".join(names),
-            QMessageBox.Yes | QMessageBox.No
-        )
-        if reply != QMessageBox.Yes:
+        names = [item.data(Qt.UserRole + 1) or item.text() for item in selected]
+        from ui.layout_helpers import confirm_danger
+        if not confirm_danger(self, "Remove documents",
+                              f"Remove {len(selected)} document(s)?\n\n" + "\n".join(names),
+                              "Remove" if len(selected) == 1 else f"Remove {len(selected)}"):
             return
 
         for item in selected:
@@ -636,14 +640,10 @@ class DocumentContextWidget(QWidget):
     def _clear_all(self):
         if not self._index.all_docs():
             return
-        reply = QMessageBox.question(
-            self,
-            "Clear All Documents",
-            "Remove all personal documents from context?\n"
-            "This cannot be undone.",
-            QMessageBox.Yes | QMessageBox.No
-        )
-        if reply != QMessageBox.Yes:
+        from ui.layout_helpers import confirm_danger
+        if not confirm_danger(self, "Remove all documents",
+                              "Remove every personal document? This can't be undone.",
+                              "Remove all"):
             return
 
         for doc in self._index.all_docs():
@@ -685,13 +685,13 @@ class DropZone(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("dropZone")
-        self.setFixedHeight(80)
+        self.setFixedHeight(88)
         self.setAcceptDrops(True)
 
         layout = QVBoxLayout(self)
         layout.setAlignment(Qt.AlignCenter)
 
-        lbl = QLabel("📎  Drag and drop files here")
+        lbl = QLabel("Drag and drop files here")
         lbl.setObjectName("dropZoneLabel")
         lbl.setAlignment(Qt.AlignCenter)
         layout.addWidget(lbl)

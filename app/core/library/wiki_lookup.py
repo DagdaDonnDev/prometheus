@@ -61,6 +61,10 @@ LEAD_IN = {"seen", "watched", "watch", "watching", "heard", "about", "read", "re
 _EVERYDAY_START = {"your", "my", "our", "his", "her", "their", "its", "the", "a", "an", "this",
                    "that", "these", "those", "some", "no", "i", "you", "we", "me", "it"}
 
+# Words people use to talk ABOUT a thing ("the story of it", "the ending")
+_TALK_WORDS = {"story", "stories", "plot", "ending", "end", "lore", "characters", "character",
+               "same", "one", "other", "rest", "first", "last", "next", "start", "beginning", "point"}
+
 LEAD_IN_PAIRS = {("what", "is"), ("what", "was"), ("who", "is"), ("who", "was"),
                  ("what", "are"), ("who", "are")}
 
@@ -163,13 +167,23 @@ class _DbTitles:
 _closest_cache: Dict[str, object] = {}
 
 
+def _names_titles(titles, key: str) -> bool:
+    """Do any titles start with this word ("alfred_hitchcock" for "alfred")?"""
+    if isinstance(titles, _DbTitles):
+        return bool(titles.keys_starting(key + "_", 1))
+    prefix = key + "_"
+    return any(k.startswith(prefix) for k in titles)
+
+
 def closest_article(name: str) -> Optional[Tuple[str, Path]]:
     """
     The article a name most likely comes from — exact title first, else the
     nearest spelling ("confuscious" → Confucius). None if nothing is close.
 
     Step 1: the exact title (skipping "may refer to" pages)
-    Step 2: titles starting with the same two letters and about the same
+    Step 2: a real name other titles start with ("Alfred …"): its "(name)"
+            page if there is one, else nothing — never a different word
+    Step 3: titles starting with the same two letters and about the same
             length, compared by spelling (difflib, at least 75% alike)
     Cached per name — the assistant's name is asked about again and again.
     """
@@ -186,6 +200,13 @@ def closest_article(name: str) -> Optional[Tuple[str, Path]]:
             return p is not None and not _is_disambiguation(p)
         if key in titles and usable(key):
             found = key
+        elif _names_titles(titles, key):
+            # A real name many articles start with ("Alfred Hitchcock",
+            # "Alfred Nobel"…), not a misspelling: its page about the name if
+            # there is one, else no guess — "Alfred" was matched to Alfeld, a
+            # town in Germany, and the companion said it was named after it
+            found = next((k for k in (f"{key}_name", f"{key}_given_name", f"{key}_first_name")
+                          if k in titles and usable(k)), None)
         else:
             import difflib
             if isinstance(titles, _DbTitles):
@@ -311,6 +332,13 @@ def find_articles(text: str, max_articles: int = 2) -> List[Tuple[str, Path]]:
                     hint_only = True
             elif gram[0] in _EVERYDAY_START:
                 capitalised = any(w[:1].isupper() for w in raw[i + 1:i + n])
+                # "the game", "the story", "the film": the words of the question
+                # themselves, not a title — after "tell me about halo the game",
+                # "what's the story of it?" found the Queen album "The Game" and
+                # a short film called "The Story", and they pushed Halo out
+                plain_words = all(w in MEDIA_HINTS or w in _STOP or w in _TALK_WORDS for w in gram[1:])
+                if plain_words and not (capitalised or " ".join(gram) in quoted or after_lead_in):
+                    continue
                 if not (capitalised or " ".join(gram) in quoted or after_lead_in or hint_suffixes):
                     continue
             key = "_".join(gram)

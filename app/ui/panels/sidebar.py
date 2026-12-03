@@ -8,20 +8,25 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QHBoxLayout,
     QLineEdit, QSpinBox
 )
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QFont
 
 from core.you.memory import Memory
+from ui import icons, theme
 
 
-class SectionHeader(QLabel):
-    def __init__(self, text: str, parent=None):
-        super().__init__(text, parent)
-        self.setObjectName("sectionHeader")
-        font = self.font()
-        font.setBold(True)
-        font.setPointSize(11)
-        self.setFont(font)
+def SectionHeader(text: str, icon: str, tone: str = "text_muted"):
+    """A group heading: icon + label, like every heading in the app."""
+    row = QWidget()
+    lay = QHBoxLayout(row)
+    lay.setContentsMargins(2, 8, 0, 2)
+    lay.setSpacing(theme.GAP)
+    lay.addWidget(icons.label(QLabel(), icon, tone, "button"))
+    words = QLabel(text)
+    words.setObjectName("groupHeading")
+    lay.addWidget(words)
+    lay.addStretch()
+    return row
 
 
 class InfoRow(QFrame):
@@ -47,9 +52,16 @@ class InfoRow(QFrame):
 
     def set_value(self, value: str):
         self._value.setText(value or "—")
+        # An alert that is set gets a warning bar (the words stay neutral)
+        if getattr(self, "alert", False):
+            self.setProperty("raised", bool(value))
+            self.style().unpolish(self)
+            self.style().polish(self)
 
 
 class Sidebar(QWidget):
+    close_requested = Signal()          # the × in its heading (same as Ctrl+I or the Info button)
+
     def __init__(self, memory: Memory, parent=None):
         super().__init__(parent)
         self.memory = memory
@@ -66,6 +78,19 @@ class Sidebar(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
+        # Step 1: heading with a close button (Ctrl+I does the same)
+        head = QHBoxLayout()
+        head.setContentsMargins(12, 8, 6, 4)
+        title = icons.heading("Your situation", "panel-right")
+        head.addWidget(title, 1)
+        close = QPushButton()
+        close.setObjectName("quietBtn")
+        theme.fix_square(close, "row")
+        icons.put(close, "x", tip="Hide this panel (Ctrl+I)")
+        close.clicked.connect(self.close_requested)
+        head.addWidget(close)
+        layout.addLayout(head)
+
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setObjectName("sidebarScroll")
@@ -73,11 +98,11 @@ class Sidebar(QWidget):
 
         content = QWidget()
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(8, 8, 8, 8)
+        content_layout.setContentsMargins(10, 8, 10, 10)
         content_layout.setSpacing(8)
 
         # ── Identity ──────────────────────────────
-        content_layout.addWidget(SectionHeader("👤 Identity"))
+        content_layout.addWidget(SectionHeader("Identity", "user"))
 
         self._name_row = InfoRow("Name")
         self._day_row = InfoRow("Day")
@@ -88,17 +113,19 @@ class Sidebar(QWidget):
 
         # Day counter buttons
         day_btns = QHBoxLayout()
-        day_btn_minus = QPushButton("-")
-        day_btn_minus.setFixedSize(28, 28)
+        day_btn_minus = QPushButton()
+        theme.fix_square(day_btn_minus, "row")
         day_btn_minus.setObjectName("smallBtn")
+        icons.put(day_btn_minus, "minus", tip="Back a day")
         day_btn_minus.clicked.connect(self._day_minus)
 
         self._day_label = QLabel("Day 1")
         self._day_label.setAlignment(Qt.AlignCenter)
 
-        day_btn_plus = QPushButton("+")
-        day_btn_plus.setFixedSize(28, 28)
+        day_btn_plus = QPushButton()
+        theme.fix_square(day_btn_plus, "row")
         day_btn_plus.setObjectName("smallBtn")
+        icons.put(day_btn_plus, "plus", tip="Next day")
         day_btn_plus.clicked.connect(self._day_plus)
 
         day_btns.addWidget(day_btn_minus)
@@ -108,18 +135,20 @@ class Sidebar(QWidget):
         content_layout.addLayout(day_btns)
 
         # ── Alerts ────────────────────────────────
-        self._alerts_header = SectionHeader("🚨 Alerts")
+        self._alerts_header = SectionHeader("Alerts", "triangle-alert", "warning")
         content_layout.addWidget(self._alerts_header)
 
         self._alert_medical = InfoRow("Medical")
         self._alert_danger = InfoRow("Danger")
         self._alert_shortage = InfoRow("Shortage")
+        for row in (self._alert_medical, self._alert_danger, self._alert_shortage):
+            row.alert = True
         content_layout.addWidget(self._alert_medical)
         content_layout.addWidget(self._alert_danger)
         content_layout.addWidget(self._alert_shortage)
 
         # ── Resources ─────────────────────────────
-        content_layout.addWidget(SectionHeader("📦 Resources"))
+        content_layout.addWidget(SectionHeader("Resources", "package"))
 
         self._food_row = InfoRow("Food")
         self._water_row = InfoRow("Water")
@@ -131,7 +160,7 @@ class Sidebar(QWidget):
         content_layout.addWidget(self._power_row)
 
         # ── Progress ──────────────────────────────
-        content_layout.addWidget(SectionHeader("✅ Progress"))
+        content_layout.addWidget(SectionHeader("Progress", "circle-check"))
 
         self._progress_label = QLabel("Nothing logged yet")
         self._progress_label.setObjectName("progressLabel")

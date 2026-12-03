@@ -1,18 +1,15 @@
 """
-Quick Access Tab
-================
-Single screen with the most critical actions.
-One tap to the most important information.
-No typing required.
+Quick help: the most urgent questions, one tap each, no typing.
 """
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
-    QLabel, QPushButton, QFrame, QScrollArea,
+    QLabel, QToolButton, QScrollArea,
     QSizePolicy
 )
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont
+
+from ui import icons, theme
 
 
 # ── Quick action definitions ───────────────────────────────────────────────
@@ -20,187 +17,137 @@ from PySide6.QtGui import QFont
 QUICK_ACTIONS = [
     # Row 1 — Immediate survival
     {
-        "icon": "💧",
+        "icon": "droplet",
         "label": "Water",
         "prompt": "I need water right now. What are my immediate options for finding and purifying water?",
         "tab": "survival",
-        "color": "#1a3a5c",
-        "border": "#2a6aac",
     },
     {
-        "icon": "🔥",
+        "icon": "flame",
         "label": "Fire",
         "prompt": "I need to start a fire now. What is the fastest reliable method with natural materials?",
         "tab": "survival",
-        "color": "#3a1a00",
-        "border": "#c45000",
     },
     {
-        "icon": "🏕️",
+        "icon": "tent",
         "label": "Shelter",
         "prompt": "I need emergency shelter now. What can I build quickly with what is around me?",
         "tab": "survival",
-        "color": "#1a2a1a",
-        "border": "#3a6a3a",
     },
     {
-        "icon": "🌿",
+        "icon": "leaf",
         "label": "Food",
         "prompt": "What is safe to eat in my surroundings right now? How do I identify edible plants?",
         "tab": "farming",
-        "color": "#1a2a1a",
-        "border": "#4a8a2a",
     },
 
     # Row 2 — Medical
     {
-        "icon": "🩸",
+        "icon": "droplets",
         "label": "Bleeding",
         "prompt": "Someone is bleeding seriously. What do I do right now to stop it?",
         "tab": "medical",
-        "color": "#3a0000",
-        "border": "#aa0000",
     },
     {
-        "icon": "🤒",
+        "icon": "thermometer",
         "label": "Fever",
         "prompt": "Someone has a high fever with no medicine available. What do I do?",
         "tab": "medical",
-        "color": "#2a1a00",
-        "border": "#8a5000",
     },
     {
-        "icon": "🦴",
+        "icon": "bone",
         "label": "Fracture",
         "prompt": "I think someone has a broken bone. How do I assess and splint it without medical equipment?",
         "tab": "medical",
-        "color": "#2a2a00",
-        "border": "#7a7a00",
     },
     {
-        "icon": "🤢",
+        "icon": "bug",
         "label": "Infection",
         "prompt": "A wound is showing signs of infection. What do I do without antibiotics?",
         "tab": "medical",
-        "color": "#1a2a1a",
-        "border": "#2a7a2a",
     },
 
     # Row 3 — Navigation and situation
     {
-        "icon": "🧭",
-        "label": "Find North",
+        "icon": "compass",
+        "label": "Find north",
         "prompt": "How do I find north right now without a compass?",
         "tab": "navigation",
-        "color": "#001a2a",
-        "border": "#006a8a",
     },
     {
-        "icon": "📍",
-        "label": "Where Am I",
+        "icon": "map-pin",
+        "label": "Where am I",
         "prompt": "I don't know where I am. Walk me through how to determine my rough location from what I can observe.",
         "tab": "navigation",
-        "color": "#001a2a",
-        "border": "#005a7a",
     },
     {
-        "icon": "📡",
+        "icon": "radio",
         "label": "Signal",
         "prompt": "How do I signal for help or other survivors? What are the most visible methods?",
         "tab": "navigation",
-        "color": "#1a001a",
-        "border": "#6a006a",
     },
     {
-        "icon": "⛅",
+        "icon": "cloud-sun",
         "label": "Weather",
         "prompt": "How do I read the weather without instruments? What signs tell me what is coming?",
         "tab": "navigation",
-        "color": "#001a2a",
-        "border": "#004a6a",
     },
 
     # Row 4 — Build and resources
     {
-        "icon": "⚡",
+        "icon": "zap",
         "label": "Power",
         "prompt": "How do I generate basic electricity from available materials without a grid?",
         "tab": "electronics",
-        "color": "#2a2a00",
-        "border": "#aaaa00",
     },
     {
-        "icon": "🔧",
+        "icon": "wrench",
         "label": "Tools",
         "prompt": "How do I make basic tools from raw materials when I have nothing to start with?",
         "tab": "build",
-        "color": "#1a1a1a",
-        "border": "#5a5a5a",
     },
     {
-        "icon": "🧪",
+        "icon": "flask-conical",
         "label": "Soap",
         "prompt": "How do I make soap from ash and fat? Give me the complete process.",
         "tab": "chemistry",
-        "color": "#001a2a",
-        "border": "#005a8a",
     },
     {
-        "icon": "🍺",
+        "icon": "beer",
         "label": "Ferment",
         "prompt": "How do I ferment food or make alcohol safely from what I have available?",
         "tab": "farming",
-        "color": "#1a0a00",
-        "border": "#6a3000",
     },
 ]
 
 
-class QuickButton(QFrame):
-    """Single quick action button."""
+class QuickButton(QToolButton):
+    """
+    One question, one tap: a large whole-tile button (icon and name).
+    A real button, so Tab, Enter and Space reach it as well as a click.
+    Medical ones carry the danger colour on their icon — they're emergencies.
+    """
     triggered = Signal(str, str)  # prompt, tab_id
 
     def __init__(self, action: dict, parent=None):
         super().__init__(parent)
         self.prompt = action["prompt"]
         self.tab_id = action["tab"]
-
         self.setObjectName("quickBtn")
+        self.setText(action["label"])
+        self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.setCursor(Qt.PointingHandCursor)
-        self.setMinimumHeight(80)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-
-        # Neutral card; the action's colour is only a bar on the left edge
-        self.setStyleSheet(
-            f"QFrame#quickBtn {{ border-left: 4px solid {action['border']}; }}"
-        )
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(4)
-        layout.setAlignment(Qt.AlignCenter)
-
-        icon = QLabel(action["icon"])
-        icon.setAlignment(Qt.AlignCenter)
-        font = icon.font()
-        font.setPointSize(22)
-        icon.setFont(font)
-        layout.addWidget(icon)
-
-        label = QLabel(action["label"])
-        label.setAlignment(Qt.AlignCenter)
-        label.setObjectName("quickLabel")
-        layout.addWidget(label)
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self.triggered.emit(self.prompt, self.tab_id)
+        theme.fix_height(self, "foot")
+        icons.put(self, action["icon"], "danger" if action["tab"] == "medical" else "text_muted",
+                  kind="toolbar")
+        self.setToolTip(action["prompt"])
+        self.clicked.connect(lambda: self.triggered.emit(self.prompt, self.tab_id))
 
 
 class QuickAccessWidget(QWidget):
     """
-    Quick access tab content.
-    Grid of critical action buttons.
+    Quick help: sixteen urgent questions in four groups, two to a row.
     """
     action_triggered = Signal(str, str)  # prompt, tab_id
 
@@ -213,18 +160,6 @@ class QuickAccessWidget(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # Header
-        header = QFrame()
-        header.setObjectName("tabInfo")
-        header.setFixedHeight(36)
-        hl = QHBoxLayout(header)
-        hl.setContentsMargins(16, 0, 16, 0)
-        title = QLabel("⚡  Quick Access — tap to ask")
-        title.setObjectName("tabInfo")
-        hl.addWidget(title)
-        layout.addWidget(header)
-
-        # Scroll area
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setObjectName("chatScroll")
@@ -232,31 +167,36 @@ class QuickAccessWidget(QWidget):
 
         content = QWidget()
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(12, 12, 12, 12)
-        content_layout.setSpacing(10)
+        content_layout.setContentsMargins(20, 20, 20, 20)
+        content_layout.setSpacing(theme.GAP)
 
-        # Section labels and grid
+        # Step 1: the heading — what this is
+        content_layout.addWidget(icons.heading("Quick help", "life-buoy", step="heading"))
+        hint = QLabel("Tap one to ask it straight away.")
+        hint.setObjectName("hint")
+        content_layout.addWidget(hint)
+
+        # Step 2: the groups, each a heading and a 2-column grid
         sections = [
-            ("Survival",          QUICK_ACTIONS[0:4]),
-            ("Medical",           QUICK_ACTIONS[4:8]),
-            ("Navigation",        QUICK_ACTIONS[8:12]),
-            ("Build & Resources", QUICK_ACTIONS[12:16]),
+            ("Survival",          "flame",       QUICK_ACTIONS[0:4]),
+            ("Medical",           "heart-pulse", QUICK_ACTIONS[4:8]),
+            ("Navigation",        "compass",     QUICK_ACTIONS[8:12]),
+            ("Build and resources", "hammer",    QUICK_ACTIONS[12:16]),
         ]
-
-        for section_name, actions in sections:
-            # Section label
-            lbl = QLabel(section_name.upper())
-            lbl.setObjectName("sectionHeader")
-            content_layout.addWidget(lbl)
-
-            # 2x2 grid of buttons
+        self.buttons = []
+        for section_name, icon, actions in sections:
+            content_layout.addSpacing(theme.GAP)
+            head = icons.heading(section_name, icon)
+            head.text_label.setObjectName("groupHeading")
+            content_layout.addWidget(head)
             grid = QGridLayout()
-            grid.setSpacing(8)
+            grid.setSpacing(theme.GAP)
             for i, action in enumerate(actions):
                 btn = QuickButton(action)
                 btn.triggered.connect(self.action_triggered)
                 row, col = divmod(i, 2)
                 grid.addWidget(btn, row, col)
+                self.buttons.append(btn)
             content_layout.addLayout(grid)
 
         content_layout.addStretch()

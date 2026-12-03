@@ -1,8 +1,6 @@
 """
-Skill Tree and Progress Tracker
-================================
-Visual civilization rebuild tracker.
-Shows what you've achieved and what's unlocked next.
+Skills: what you've done towards rebuilding, stage by stage, and what that
+unlocks next. Tick a skill (click anywhere on its row) to mark it done.
 """
 
 from PySide6.QtWidgets import (
@@ -11,9 +9,15 @@ from PySide6.QtWidgets import (
     QCheckBox, QToolTip
 )
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont, QCursor
 
 from core.you.memory import Memory
+from ui import icons, theme
+
+
+def _section_name(tab_id: str) -> str:
+    """The section's name as the menu shows it ("navigation" → "Navigate")."""
+    from core.you.tabs import DEFAULT_TABS
+    return next((t.name for t in DEFAULT_TABS if t.id == tab_id), tab_id.capitalize())
 
 
 # ── Skill tree data ────────────────────────────────────────────────────────
@@ -22,7 +26,6 @@ SKILL_TREE = [
     {
         "stage": "Stage 0",
         "name": "Immediate Survival",
-        "color": "#8B0000",
         "days": "Day 1-3",
         "skills": [
             {"id": "s0_water",    "name": "Find and purify water",         "requires": [],              "tab": "survival"},
@@ -36,7 +39,6 @@ SKILL_TREE = [
     {
         "stage": "Stage 1",
         "name": "Stone Age",
-        "color": "#8B4513",
         "days": "Week 1-2",
         "skills": [
             {"id": "s1_tools",    "name": "Make stone tools (flint knapping)",  "requires": ["s0_fire"],    "tab": "build"},
@@ -51,7 +53,6 @@ SKILL_TREE = [
     {
         "stage": "Stage 2",
         "name": "Neolithic",
-        "color": "#B8860B",
         "days": "Weeks 2-8",
         "skills": [
             {"id": "s2_pottery",  "name": "Make and fire clay pottery",        "requires": ["s0_fire"],              "tab": "build"},
@@ -67,7 +68,6 @@ SKILL_TREE = [
     {
         "stage": "Stage 3",
         "name": "Bronze Age",
-        "color": "#CD7F32",
         "days": "Months 2-6",
         "skills": [
             {"id": "s3_charcoal", "name": "Charcoal production (earth kiln)", "requires": ["s0_fire"],              "tab": "chemistry"},
@@ -83,7 +83,6 @@ SKILL_TREE = [
     {
         "stage": "Stage 4",
         "name": "Iron Age",
-        "color": "#708090",
         "days": "Months 4-12",
         "skills": [
             {"id": "s4_iron",     "name": "Smelt iron (bloomery furnace)",    "requires": ["s3_bellows", "s3_charcoal"], "tab": "chemistry"},
@@ -99,7 +98,6 @@ SKILL_TREE = [
     {
         "stage": "Stage 5",
         "name": "Medieval",
-        "color": "#4682B4",
         "days": "Year 1-2",
         "skills": [
             {"id": "s5_lenses",   "name": "Grind lenses (glasses, optics)", "requires": ["s4_glass"],              "tab": "electronics"},
@@ -115,7 +113,6 @@ SKILL_TREE = [
     {
         "stage": "Stage 6",
         "name": "Industrial",
-        "color": "#2E8B57",
         "days": "Years 2-5",
         "skills": [
             {"id": "s6_steam",    "name": "Build steam engine",             "requires": ["s4_steel", "s5_clock"],  "tab": "electronics"},
@@ -129,7 +126,6 @@ SKILL_TREE = [
     {
         "stage": "Stage 7",
         "name": "Electrical Age",
-        "color": "#F0A500",
         "days": "Years 5-10",
         "skills": [
             {"id": "s7_generator","name": "Build electrical generator",     "requires": ["s4_steel"],             "tab": "electronics"},
@@ -144,58 +140,70 @@ SKILL_TREE = [
 
 
 class SkillCard(QFrame):
+    """One skill. The whole row ticks it (when its requirements are done)."""
     toggled = Signal(str, bool)  # skill_id, completed
 
     def __init__(self, skill: dict, completed: bool, unlocked: bool, tab_id: str, parent=None):
         super().__init__(parent)
+        self.skill = skill
         self.skill_id = skill["id"]
-        self.completed = completed
-        self.unlocked = unlocked
         self.tab_id = skill.get("tab", "survival")
 
-        self.setObjectName("skillCard")
-        self.setFixedHeight(40)
-        self.setCursor(Qt.PointingHandCursor if unlocked else Qt.ForbiddenCursor)
-
+        theme.fix_height(self, "action")
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 4, 8, 4)
-        layout.setSpacing(8)
+        layout.setContentsMargins(10, 0, 10, 0)
+        layout.setSpacing(theme.GAP)
 
         self._check = QCheckBox()
         self._check.setChecked(completed)
-        self._check.setEnabled(unlocked)
-        self._check.toggled.connect(lambda c: self.toggled.emit(self.skill_id, c))
+        self._check.toggled.connect(self._ticked)
         layout.addWidget(self._check)
 
-        name = QLabel(skill["name"])
-        name.setObjectName("skillName" if unlocked else "skillNameLocked")
-        name.setWordWrap(False)
-        layout.addWidget(name)
+        self._name = QLabel(skill["name"])
+        layout.addWidget(self._name)
         layout.addStretch()
 
-        if not unlocked:
-            lock = QLabel("🔒")
-            lock.setFixedWidth(20)
-            layout.addWidget(lock)
+        self._lock = icons.label(QLabel(), "lock", "text_faint", "chip")
+        self._lock.setToolTip("Needs: " + ", ".join(_skill_name(r) for r in skill.get("requires", [])))
+        layout.addWidget(self._lock)
 
         if skill.get("tab"):
-            tab_label = QLabel(skill["tab"])
+            tab_label = QLabel(_section_name(skill["tab"]))
             tab_label.setObjectName("skillTab")
-            tab_label.setFixedWidth(70)
             tab_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            tab_label.setMinimumWidth(70)
             layout.addWidget(tab_label)
+        self.set_state(completed, unlocked)
 
-        self._update_style()
+    def set_state(self, completed: bool, unlocked: bool):
+        """Done, open, or locked — updated in place (the list doesn't jump)."""
+        self.completed, self.unlocked = completed, unlocked
+        self._check.blockSignals(True)
+        self._check.setChecked(completed)
+        self._check.blockSignals(False)
+        self._check.setEnabled(unlocked or completed)
+        self._lock.setVisible(not unlocked and not completed)
+        self._name.setObjectName("skillName" if (unlocked or completed) else "skillNameLocked")
+        self.setObjectName("skillCardDone" if completed else "skillCard" if unlocked else "skillCardLocked")
+        self.setCursor(Qt.PointingHandCursor if (unlocked or completed) else Qt.ArrowCursor)
+        for w in (self, self._name):
+            w.style().unpolish(w)
+            w.style().polish(w)
 
-    def _update_style(self):
-        if self.completed:
-            self.setObjectName("skillCardDone")
-        elif self.unlocked:
-            self.setObjectName("skillCard")
-        else:
-            self.setObjectName("skillCardLocked")
-        self.style().unpolish(self)
-        self.style().polish(self)
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and self._check.isEnabled():
+            self._check.toggle()
+
+    def _ticked(self, checked: bool):
+        self.toggled.emit(self.skill_id, checked)
+
+
+def _skill_name(skill_id: str) -> str:
+    for stage in SKILL_TREE:
+        for sk in stage["skills"]:
+            if sk["id"] == skill_id:
+                return sk["name"]
+    return skill_id
 
 
 class SkillTreeWidget(QWidget):
@@ -207,101 +215,70 @@ class SkillTreeWidget(QWidget):
         self._completed = set(
             memory.data.get("progress", {}).get("completed", [])
         )
+        self._cards = []
+        self._counts = []
         self._setup_ui()
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
-        # Header
+        # Step 1: heading (same name as the header button) and the total
         header = QFrame()
-        header.setObjectName("header")
-        header.setFixedHeight(50)
+        header.setObjectName("assessmentHeader")
         hl = QHBoxLayout(header)
-        hl.setContentsMargins(16, 0, 16, 0)
-
-        title = QLabel("🌱 Civilization Rebuild Tracker")
-        title.setObjectName("headerTitle")
-        font = title.font()
-        font.setPointSize(14)
-        font.setBold(True)
-        title.setFont(font)
-
+        hl.setContentsMargins(20, 12, 20, 12)
+        hl.addWidget(icons.heading("Skills", "layers"))
+        hl.addStretch()
         self._stats_label = QLabel("")
         self._stats_label.setObjectName("assessmentProgress")
-
-        hl.addWidget(title)
-        hl.addStretch()
         hl.addWidget(self._stats_label)
         layout.addWidget(header)
 
-        # Scroll area
+        # Step 2: the stages
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setObjectName("chatScroll")
-
         content = QWidget()
         self._content_layout = QVBoxLayout(content)
-        self._content_layout.setContentsMargins(12, 12, 12, 12)
+        self._content_layout.setContentsMargins(16, 16, 16, 16)
         self._content_layout.setSpacing(12)
-
-        self._build_tree()
-
+        for stage_data in SKILL_TREE:
+            self._content_layout.addWidget(self._make_stage(stage_data))
         self._content_layout.addStretch()
         scroll.setWidget(content)
         layout.addWidget(scroll)
-
         self._update_stats()
-
-    def _build_tree(self):
-        for stage_data in SKILL_TREE:
-            self._content_layout.addWidget(
-                self._make_stage(stage_data)
-            )
 
     def _make_stage(self, stage_data: dict) -> QFrame:
         frame = QFrame()
         frame.setObjectName("stageCard")
-        # The stage's colour is a bar on the card's edge, never the text
-        frame.setStyleSheet(f"#stageCard {{ border-left: 4px solid {stage_data['color']}; }}")
         layout = QVBoxLayout(frame)
-        layout.setContentsMargins(12, 8, 12, 8)
-        layout.setSpacing(6)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(4)
 
-        # Stage header
+        # Stage heading: name, when, how many done
         header_row = QHBoxLayout()
-
         stage_label = QLabel(f"{stage_data['stage']}: {stage_data['name']}")
         stage_label.setObjectName("stageTitle")
-        font = stage_label.font()
-        font.setPointSize(11)
-        font.setBold(True)
-        stage_label.setFont(font)
-
         days_label = QLabel(stage_data["days"])
         days_label.setObjectName("infoLabel")
-
-        # Count completed in this stage
-        stage_skills = stage_data["skills"]
-        done = sum(1 for s in stage_skills if s["id"] in self._completed)
-        count_label = QLabel(f"{done} of {len(stage_skills)} done")
+        count_label = QLabel("")
         count_label.setObjectName("stageCount")
-
         header_row.addWidget(stage_label)
         header_row.addStretch()
         header_row.addWidget(days_label)
-        header_row.addSpacing(8)
+        header_row.addSpacing(theme.GAP)
         header_row.addWidget(count_label)
         layout.addLayout(header_row)
+        self._counts.append((stage_data, count_label, frame))
 
-        # Skills
-        for skill in stage_skills:
-            completed = skill["id"] in self._completed
-            unlocked = self._is_unlocked(skill)
-            card = SkillCard(skill, completed, unlocked, skill.get("tab", ""))
+        for skill in stage_data["skills"]:
+            card = SkillCard(skill, skill["id"] in self._completed, self._is_unlocked(skill),
+                             skill.get("tab", ""))
             card.toggled.connect(self._on_skill_toggled)
             layout.addWidget(card)
-
+            self._cards.append(card)
         return frame
 
     def _is_unlocked(self, skill: dict) -> bool:
@@ -313,27 +290,22 @@ class SkillTreeWidget(QWidget):
             self._completed.add(skill_id)
         else:
             self._completed.discard(skill_id)
-
-        # Save to memory
         self.memory.data["progress"]["completed"] = list(self._completed)
         self.memory.save()
-
-        # Rebuild tree to update locked states
-        while self._content_layout.count() > 1:
-            item = self._content_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-
-        for stage_data in SKILL_TREE:
-            self._content_layout.insertWidget(
-                self._content_layout.count() - 1,
-                self._make_stage(stage_data)
-            )
-
+        # Every card's state in place — the list keeps its scroll position
+        for card in self._cards:
+            card.set_state(card.skill_id in self._completed, self._is_unlocked(card.skill))
         self._update_stats()
 
     def _update_stats(self):
         total = sum(len(s["skills"]) for s in SKILL_TREE)
-        done = len(self._completed)
+        done = sum(1 for s in SKILL_TREE for k in s["skills"] if k["id"] in self._completed)
         pct = int(done / total * 100) if total > 0 else 0
-        self._stats_label.setText(f"{done}/{total} skills ({pct}%)")
+        self._stats_label.setText(f"{done} of {total} skills ({pct}%)")
+        for stage_data, label, frame in self._counts:
+            skills = stage_data["skills"]
+            n = sum(1 for k in skills if k["id"] in self._completed)
+            label.setText(f"{n} of {len(skills)} done")
+            frame.setProperty("complete", n == len(skills))      # a finished stage gets a green bar
+            frame.style().unpolish(frame)
+            frame.style().polish(frame)

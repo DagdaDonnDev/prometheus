@@ -40,3 +40,6 @@ piper/
 # make_portable.py: copies kept inside the folder, never committed
 runtime/
 ollama/
+
+# tools/bootstrap_map.py downloads (hundreds of MB) — never committed
+/map/

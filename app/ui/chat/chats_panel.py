@@ -3,10 +3,10 @@ Chats bar (left) — this tab's chats: start a new one, search, switch.
 
 Each chat is separate: a new chat starts with no messages from the others,
 so earlier conversations don't steer it. Right-click a chat to rename or
-delete it.
+delete it (press and hold on a phone).
 
-Desktop: a column on the left, shown or hidden with the header's Chats button.
-Phone:   the Chats button swaps the conversation for this list.
+Desktop: a column on the left, shown or hidden with the header's menu button.
+Phone:   the menu button swaps the conversation for this list.
 """
 
 from datetime import datetime, timedelta
@@ -18,6 +18,18 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, Signal
 
 from core.app.platform_info import PHONE_LAYOUT
+from ui import icons, theme
+from ui.layout_helpers import press_and_hold
+
+
+def _group(iso: str) -> str:
+    """Which heading a chat goes under: Today, Yesterday, This week, Earlier."""
+    try:
+        t = datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return "Earlier"
+    days = (datetime.now().date() - t.date()).days
+    return "Today" if days <= 0 else "Yesterday" if days == 1 else "This week" if days < 7 else "Earlier"
 
 
 def _when(iso: str) -> str:
@@ -41,13 +53,25 @@ class _ChatRow(QWidget):
         super().__init__()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 6, 8, 6)
+        self.setMinimumHeight(theme.height("action") + 8)
         lay.setSpacing(1)
+        self._title = title
         t = QLabel(title)
         t.setObjectName("chatRowTitle")
+        t.setToolTip(title)
+        from PySide6.QtWidgets import QSizePolicy
+        t.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self._t = t
         w = QLabel(when)
         w.setObjectName("chatRowWhen")
         lay.addWidget(t)
         lay.addWidget(w)
+
+    def resizeEvent(self, event):
+        """A long title ends in … instead of running under the edge."""
+        super().resizeEvent(event)
+        fm = self._t.fontMetrics()
+        self._t.setText(fm.elidedText(self._title, Qt.ElideRight, max(40, self.width() - 20)))
 
 
 class ChatsPanel(QFrame):
@@ -68,23 +92,31 @@ class ChatsPanel(QFrame):
         lay.setContentsMargins(10, 10, 10, 10)
         lay.setSpacing(8)
 
-        new_btn = QPushButton("+  New chat")
+        new_btn = QPushButton("New chat")
         new_btn.setObjectName("primaryBtn")
         new_btn.setCursor(Qt.PointingHandCursor)
+        icons.put(new_btn, "plus", "on_accent")
+        theme.fix_height(new_btn, "action")
         new_btn.clicked.connect(self.new_chat_requested.emit)
         lay.addWidget(new_btn)
 
         self._search = QLineEdit()
         self._search.setObjectName("chatSearch")
         self._search.setPlaceholderText("Search chats")
+        self._search.setToolTip("This section's chats. Ctrl+K searches every section.")
         self._search.setClearButtonEnabled(True)
+        theme.fix_height(self._search, "search")
+        self._search.addAction(icons.icon("search", "text_faint"), QLineEdit.LeadingPosition)
         self._search.textChanged.connect(lambda _: self.refresh(self._tab))
         lay.addWidget(self._search)
 
         self._list = QListWidget()
         self._list.setObjectName("chatList")
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._list.setContextMenuPolicy(Qt.CustomContextMenu)
         self._list.customContextMenuRequested.connect(self._menu)
+        press_and_hold(self._list.viewport(),
+                       lambda at: self._menu(self._list.viewport().mapFromGlobal(at)))
         self._list.itemClicked.connect(
             lambda item: self.open_requested.emit(item.data(Qt.UserRole)))
         lay.addWidget(self._list, 1)
@@ -102,7 +134,20 @@ class ChatsPanel(QFrame):
             return
         query = self._search.text().strip()
         chats = tab.all_chats(query)
+        last_group = None
         for c in chats:
+            # A heading row when the day group changes (not clickable)
+            group = _group(c.get("updated", ""))
+            if group != last_group:
+                head = QListWidgetItem()
+                head.setFlags(Qt.NoItemFlags)
+                label = QLabel(group)
+                label.setObjectName("groupHeading")
+                label.setContentsMargins(10, 8 if last_group else 2, 0, 2)
+                head.setSizeHint(label.sizeHint())
+                self._list.addItem(head)
+                self._list.setItemWidget(head, label)
+                last_group = group
             item = QListWidgetItem()
             item.setData(Qt.UserRole, c["id"])
             row = _ChatRow(c.get("title") or "New chat", _when(c.get("updated", "")))
@@ -123,15 +168,15 @@ class ChatsPanel(QFrame):
 
     def _menu(self, pos):
         item = self._list.itemAt(pos)
-        if not item:
-            return
+        if not item or not item.data(Qt.UserRole):
+            return                                  # nothing there, or a day heading
         chat_id = item.data(Qt.UserRole)
         title = ""
         w = self._list.itemWidget(item)
         if w:
-            title = w.findChild(QLabel, "chatRowTitle").text()
+            title = w._title
         menu = QMenu(self)
-        menu.addAction("Rename", lambda: self.rename_requested.emit(chat_id, title))
+        menu.addAction(icons.icon("pencil"), "Rename", lambda: self.rename_requested.emit(chat_id, title))
         menu.addSeparator()
-        menu.addAction("Delete", lambda: self.delete_requested.emit(chat_id))
+        menu.addAction(icons.icon("trash-2", "danger"), "Delete", lambda: self.delete_requested.emit(chat_id))
         menu.exec(self._list.viewport().mapToGlobal(pos))

@@ -11,6 +11,7 @@ from PySide6.QtGui import QKeyEvent, QTextCursor, QIcon, QCursor
 
 from core.voice.stt import STTEngine
 from core.app.platform_info import PHONE_LAYOUT
+from ui import icons, theme
 
 
 class ExpandingTextEdit(QTextEdit):
@@ -24,11 +25,11 @@ class ExpandingTextEdit(QTextEdit):
             "Ask anything…" if PHONE_LAYOUT
             else "Ask anything... (Enter to send, Shift+Enter for new line)"
         )
-        self.setMinimumHeight(44)
+        self.setMinimumHeight(40)
         self.setMaximumHeight(150)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)   # on only once it stops growing
         self.document().contentsChanged.connect(self._adjust_height)
-        self.setFixedHeight(44)   # start one line tall; grows as you type
+        self.setFixedHeight(40)   # start one line tall; grows as you type
 
         # Up / Down bring back what you sent before (newest first), like a terminal
         self.recall: list = []
@@ -36,8 +37,9 @@ class ExpandingTextEdit(QTextEdit):
 
     def _adjust_height(self):
         doc_height = int(self.document().size().height()) + 16
-        new_height = max(44, min(150, doc_height))
+        new_height = max(40, min(150, doc_height))
         self.setFixedHeight(new_height)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded if doc_height > 150 else Qt.ScrollBarAlwaysOff)
 
     def keyPressEvent(self, event: QKeyEvent):
         key = event.key()
@@ -127,19 +129,23 @@ class InputBar(QFrame):
         layout.addWidget(self._text)
 
         # Mic button — three looks (set_mic_mode):
-        #   idle       🎤  click: start a voice conversation
-        #   listening  🎤 on a red fill: in a voice conversation; click to end it
-        #   speaking   a black square: the voice is talking; click to stop it
-        self._voice_btn = QPushButton("🎤")
+        #   idle       mic icon  click: start a voice conversation
+        #   listening  mic on a red fill: in a voice conversation; click to end it
+        #   speaking   a dark square on a light button: the voice is talking; click to stop it
+        self._voice_btn = QPushButton()
         self._voice_btn.setObjectName("voiceBtn")
-        self._voice_btn.setFixedSize(44, 44)
+        self._voice_btn.setAccessibleName("Voice conversation")
+        theme.fix_square(self._voice_btn, "action")
+        icons.put(self._voice_btn, "mic", kind="toolbar")
         self._voice_btn.clicked.connect(self.mic_clicked.emit)
         layout.addWidget(self._voice_btn)
 
         # Send / Stop button. Click = send. Hold (⅓ s) = talk; let go = send it.
-        self._send_btn = QPushButton("➤")
+        self._send_btn = QPushButton()
         self._send_btn.setObjectName("sendBtn")
-        self._send_btn.setFixedSize(44, 44)
+        self._send_btn.setAccessibleName("Send")
+        theme.fix_square(self._send_btn, "action")
+        icons.put(self._send_btn, "send-horizontal", "on_accent", "toolbar", tip="Send (hold to talk)")
         self._send_btn.pressed.connect(self._send_pressed)
         self._send_btn.released.connect(self._send_released)
         layout.addWidget(self._send_btn)
@@ -160,12 +166,10 @@ class InputBar(QFrame):
         self._mic_mode = mode
         b = self._voice_btn
         if mode == "speaking":
-            b.setText("")
-            b.setIcon(_square_icon())
+            icons.put(b, "square", "bg", "toolbar")
             b.setToolTip("Stop talking (Esc)")
         else:
-            b.setIcon(QIcon())
-            b.setText("🎤")
+            icons.put(b, "mic", "on_danger" if mode == "listening" else "text_muted", "toolbar")
             b.setToolTip("Listening — talk, then pause. Click to end the voice conversation"
                          if mode == "listening" else
                          "Voice conversation: talk, it answers, then listens again.\n"
@@ -196,7 +200,7 @@ class InputBar(QFrame):
     def _start_talking(self):
         if self._send_btn.isDown() and not self._generating:
             self._talking = True
-            self._send_btn.setText("●")
+            icons.put(self._send_btn, "mic", "on_danger", "toolbar")
             self._send_btn.setToolTip("Listening — let go to send")
             self._send_btn.setProperty("talking", True)
             self._send_btn.style().unpolish(self._send_btn)
@@ -207,7 +211,7 @@ class InputBar(QFrame):
         self._hold_timer.stop()
         if self._talking:
             self._talking = False
-            self._send_btn.setText("➤")
+            icons.put(self._send_btn, "send-horizontal", "on_accent", "toolbar")
             self._send_btn.setToolTip("Send (hold to talk)")
             self._send_btn.setProperty("talking", False)
             self._send_btn.style().unpolish(self._send_btn)
@@ -257,16 +261,6 @@ class InputBar(QFrame):
         self._generating = generating
         self._text.setReadOnly(generating)
         self._send_btn.setEnabled(True)   # always enabled — stops generation when active
-        self._send_btn.setText("⏹" if generating else "➤")
-        self._send_btn.setToolTip("Stop generation" if generating else "Send")
-
-
-def _square_icon():
-    """A filled black square on the light 'speaking' button — the stop sign."""
-    from PySide6.QtGui import QPixmap, QPainter, QColor
-    pix = QPixmap(32, 32)
-    pix.fill(QColor(0, 0, 0, 0))
-    p = QPainter(pix)
-    p.fillRect(7, 7, 18, 18, QColor("#111111"))
-    p.end()
-    return QIcon(pix)
+        icons.put(self._send_btn, "square" if generating else "send-horizontal", "on_accent", "toolbar")
+        self._send_btn.setToolTip("Stop generation" if generating else "Send (hold to talk)")
+        self._send_btn.setAccessibleName("Stop" if generating else "Send")

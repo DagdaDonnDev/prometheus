@@ -1,36 +1,37 @@
 /* ============================================================
-   Prometheus — dark theme
-   ------------------------------------------------------------
-   Rules (owner's standing preferences):
-     - Text is always neutral (white / grey). Colour lives in
-       bars, borders and fills — never in text.
+   Prometheus — the look of every screen, dark and light.
+
+   This file is a template: ui/theme.py fills in
+     @<colour>   colour tokens (bg, card, text, accent …)
+     @f_<step>   font sizes   (caption small body reading title heading)
+     @r_<name>   corner radii (small field card round)
+   Write no colours or sizes here directly.
+
+   Rules (owner's standing preferences + the UI guidelines):
+     - Text is neutral (text / text_muted / text_faint). Colour lives in
+       bars, borders, fills and icons — never on text.
      - No pills or badges.
-     - Dark backgrounds everywhere, including dialogs.
-   Palette
-     window   #11131a   surface #161922   card   #1d212c
-     raised   #252a38   border  #2b3040   strong #3b4152
-     text     #eceef3   text-2  #a7adba   text-3 #727a8b
-     accent   #f0a500   (bars, borders, primary fill only)
+     - One card style; headings the same everywhere.
+     - Button heights are set in code (theme.fix_height), never here.
    ============================================================ */
 
 /* ── Base ─────────────────────────────────────────────────── */
 QMainWindow, QDialog {
-    background-color: #11131a;
+    background-color: @bg;
 }
 QWidget {
-    color: #eceef3;
-    font-family: "Segoe UI", "SF Pro Text", "Ubuntu", "Noto Sans", sans-serif;
-    font-size: 13px;
+    color: @text;
+    font-family: @font_family;
+    font-size: @f_body;
 }
-/* Labels never paint their own box (this caused the black
-   rectangles behind text on cards) */
+/* Labels never paint their own box (black rectangles behind text on cards) */
 QLabel {
     background: transparent;
 }
 QToolTip {
-    background-color: #252a38;
-    color: #eceef3;
-    border: 1px solid #3b4152;
+    background-color: @raised;
+    color: @text;
+    border: 1px solid @line_strong;
     padding: 4px 8px;
 }
 
@@ -44,11 +45,11 @@ QScrollBar:vertical {
     margin: 2px;
 }
 QScrollBar::handle:vertical {
-    background: #3b4152;
+    background: @line;
     border-radius: 3px;
     min-height: 30px;
 }
-QScrollBar::handle:vertical:hover { background: #4b5264; }
+QScrollBar::handle:vertical:hover { background: @line_strong; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QScrollBar:horizontal {
@@ -57,755 +58,604 @@ QScrollBar:horizontal {
     margin: 1px;
 }
 QScrollBar::handle:horizontal {
-    background: #3b4152;
+    background: @line;
     border-radius: 2px;
 }
 
+/* Pop-up menus: themed, a bar on the highlighted row */
 QMenu {
-    background-color: #1d212c;
-    border: 1px solid #3b4152;
+    background-color: @card;
+    border: 1px solid @line;
+    border-radius: @r_small;
     padding: 4px;
 }
 QMenu::item {
-    padding: 7px 24px 7px 12px;
+    padding: 8px 24px 8px 10px;
     border-left: 3px solid transparent;
+    border-radius: 4px;
 }
 QMenu::item:selected {
-    background-color: #252a38;
-    border-left: 3px solid #f0a500;
+    background-color: @raised;
+    border-left: 3px solid @accent;
 }
+QMenu::item:disabled { color: @text_faint; }
+QMenu::icon { padding-left: 8px; }
 QMenu::separator {
     height: 1px;
-    background: #2b3040;
+    background: @line;
     margin: 4px 6px;
 }
 
-/* ── Header ───────────────────────────────────────────────── */
-#header {
-    background-color: #11131a;
-    border-bottom: 1px solid #1f2330;
-}
-#headerTitle {
-    color: #eceef3;
-    font-size: 16px;
+/* ── Headings: the same everywhere ────────────────────────── */
+#headingText, #stageTitle {
+    color: @text;
+    font-size: @f_title;
     font-weight: 600;
 }
-#menuBtn {
-    background-color: transparent;
-    color: #a7adba;
-    border: 1px solid transparent;
-    border-radius: 8px;
-    font-size: 17px;
-    padding: 0;
+#screenHeading, #reviewTitle, #assessmentTitle, #resultsTitle {
+    color: @text;
+    font-size: @f_heading;
+    font-weight: 600;
 }
-#menuBtn:hover { background-color: #1d212c; color: #eceef3; }
-#menuBtn:checked { background-color: #1d212c; color: #eceef3; border-color: #2b3040; }
+/* Small group heading inside a panel (sidebar, settings groups) */
+#groupHeading, #sectionHeader, #navHeading, #wikiGroup {
+    color: @text_muted;
+    font-size: @f_small;
+    font-weight: 600;
+}
+#wikiGroup {
+    padding: 10px 10px 4px 10px;
+    border-bottom: 1px solid @line;
+}
+#navHeading { padding-left: 10px; }
+
+/* Secondary text */
+#hint, #noteLabel {
+    color: @text_muted;
+    font-size: @f_small;
+}
+
+/* ── One card style ───────────────────────────────────────── */
+#card, #checkCard, #priorityCard, #stageCard, #claimCard, #traceRow, #alertMessage,
+#infoRow, #skillCard, #skillCardDone, #skillCardLocked {
+    background-color: @card;
+    border: 1px solid @line;
+    border-radius: @r_card;
+}
+/* A card that matters now: an amber bar on its left */
+#checkCard, #priorityCard, #claimCard { border-left: 3px solid @accent; }
+#skillCardDone { border-left: 3px solid @confirm; }
+#stageCard[complete="true"] { border-left: 3px solid @confirm; }
+#skillCard, #skillCardDone, #skillCardLocked { border-radius: @r_small; }
+#alertMessage { border-left: 3px solid @danger; }
+#priorityCard:hover, #priorityCard:focus { background-color: @raised; }
+#priorityCard[urgent="true"] { border-left: 3px solid @danger; }
+#optionBtn[chosen="true"] { border-left: 3px solid @accent; background-color: @raised; }
+
+/* ── Header ───────────────────────────────────────────────── */
+#header {
+    background-color: @bg;
+    border-bottom: 1px solid @line;
+}
+#headerTitle {
+    color: @text;
+    font-size: @f_title;
+    font-weight: 600;
+}
 #headerDay {
-    color: #a7adba;
-    font-size: 12px;
+    color: @text_muted;
+    font-size: @f_small;
     padding-left: 14px;
 }
-#headerBtn {
+/* Icon buttons and labelled buttons in the header, same height */
+#menuBtn, #headerBtn {
     background-color: transparent;
-    color: #a7adba;
+    color: @text_muted;
     border: 1px solid transparent;
-    border-radius: 8px;
-    padding: 6px 12px;
+    border-radius: @r_field;
+    padding: 0 12px;
 }
-#headerBtn:hover {
-    background-color: #1d212c;
-    color: #eceef3;
-    border-color: #2b3040;
+#menuBtn { padding: 0; }
+#menuBtn:hover, #headerBtn:hover {
+    background-color: @card;
+    color: @text;
+    border-color: @line;
 }
-#headerBtn:checked {
-    color: #eceef3;
-    border-bottom: 2px solid #f0a500;
+#menuBtn:checked, #headerBtn:checked {
+    background-color: @card;
+    color: @text;
+    border-color: @line;
+    border-bottom: 2px solid @accent;
 }
 #headerBtn::menu-indicator { image: none; width: 0; }
 
-/* ── Tab bar ──────────────────────────────────────────────── */
-#tabBar {
-    background-color: #11131a;
-    border-bottom: 1px solid #2b3040;
-}
-#tabScroll, #tabContainer {
-    background-color: transparent;
-    border: none;
-}
-QScrollArea#tabScroll { border: none; background: transparent; }
-
-#tabBtn {
-    background-color: transparent;
-    color: #a7adba;
-    border: none;
-    border-bottom: 2px solid transparent;
-    border-radius: 0px;
-    padding: 4px 12px;
-    font-size: 13px;
-}
-#tabBtn:hover {
-    color: #eceef3;
-    border-bottom: 2px solid #3b4152;
-}
-#tabBtnActive, #tabBtn:checked {
-    background-color: transparent;
-    color: #eceef3;
-    border: none;
-    border-bottom: 2px solid #f0a500;
-    border-radius: 0px;
-    padding: 4px 12px;
-    font-size: 13px;
-    /* same weight as inactive tabs — bold text overflowed its measured width */
-}
-#addTabBtn, #quickAccessBtn {
-    background-color: transparent;
-    color: #a7adba;
-    border: 1px solid #2b3040;
-    border-radius: 6px;
-    font-size: 13px;
-    padding: 0px 10px;
-}
-#addTabBtn { padding: 0px; font-size: 16px; }
-#addTabBtn:hover, #quickAccessBtn:hover {
-    color: #eceef3;
-    border-color: #f0a500;
-}
-
 /* ── Chat ─────────────────────────────────────────────────── */
 #chatScroll, #messagesWidget {
-    background-color: #11131a;
+    background-color: @bg;
     border: none;
 }
 #tabInfo {
-    background-color: #11131a;
-    color: #727a8b;
-    font-size: 11px;
+    background-color: @bg;
+    color: @text_faint;
+    font-size: @f_caption;
 }
 #summaryBar {
-    background-color: #161922;
-    color: #a7adba;
+    background-color: @surface;
+    color: @text_muted;
     border: none;
-    border-bottom: 1px solid #2b3040;
+    border-bottom: 1px solid @line;
     text-align: left;
     padding-left: 16px;
-    font-size: 11px;
+    font-size: @f_small;
 }
 #summaryBar:hover {
-    color: #eceef3;
-    border-left: 3px solid #f0a500;
-}
-
-/* "Show earlier messages" at the top of a long chat */
-#earlierBtn {
-    background-color: transparent;
-    color: #a7adba;
-    border: 1px solid #2b3040;
-    border-radius: 8px;
-    padding: 6px 14px;
-    font-size: 12px;
-}
-#earlierBtn:hover {
-    color: #eceef3;
-    border-color: #f0a500;
+    color: @text;
+    border-left: 3px solid @accent;
 }
 
 #bubble_user, #bubble_assistant { background-color: transparent; }
 /* Yours: a soft bubble on the right. Replies: plain text, like a page */
 #bubble_user {
-    background-color: #232836;
-    border: 1px solid #2b3040;
-    border-radius: 16px;
+    background-color: @raised;
+    border: 1px solid @line;
+    border-radius: @r_round;
 }
-#bubble_user QLabel {
+#bubble_user QLabel, #bubble_assistant QLabel {
     background: transparent;
-    color: #eceef3;
+    color: @text;
     border: none;
     padding: 0;
-}
-#bubble_assistant QLabel {
-    background: transparent;
-    color: #e3e6ec;
-    border: none;
-    padding: 0;
-}
-#bubble_assistant #bubbleIcon {
-    background: transparent;
-    border: none;
-    padding: 0;
-    color: #727a8b;
+    font-size: @f_reading;
 }
 
 #timingStamp {
-    color: #727a8b;
-    font-size: 10px;
+    color: @text_faint;
+    font-size: @f_caption;
     padding: 0px 0px 2px 0px;
 }
+#sourceLine, #chatError {
+    color: @text_muted;
+    font-size: @f_small;
+}
 
-/* Welcome panel (empty tab) */
+/* Notes in the chat ("I haven't been trained on…"): a bar, not a box */
+#chatNote, #researchLine {
+    color: @text_muted;
+    font-size: @f_small;
+    border-left: 3px solid @accent;
+    padding-left: 10px;
+}
+
+/* Welcome panel (empty section) */
 #welcomePanel { background: transparent; }
 #welcomeTitle {
-    color: #eceef3;
-    font-size: 20px;
+    color: @text;
+    font-size: @f_heading;
     font-weight: 600;
 }
 #welcomeIntro {
-    color: #a7adba;
-    font-size: 13px;
+    color: @text_muted;
+    font-size: @f_body;
 }
 #welcomeHint {
-    color: #727a8b;
-    font-size: 11px;
-    letter-spacing: 1px;
+    color: @text_muted;
+    font-size: @f_small;
+    font-weight: 600;
 }
-#suggestionBtn {
-    background-color: #1a1d27;
-    color: #eceef3;
-    border: 1px solid #2b3040;
-    border-left: 3px solid #3b4152;
-    border-radius: 6px;
-    padding: 10px 14px;
+/* A whole-row choice: suggestions, situation-check answers */
+#suggestionBtn, #optionBtn {
+    background-color: @card;
+    color: @text;
+    border: 1px solid @line;
+    border-left: 3px solid @line;
+    border-radius: @r_field;
+    padding: 0 14px;
     text-align: left;
 }
-#suggestionBtn:hover {
-    background-color: #1f2330;
-    border-left: 3px solid #f0a500;
-}
-#checkCard {
-    background-color: #161922;
-    border: 1px solid #2b3040;
-    border-left: 3px solid #f0a500;
-    border-radius: 8px;
+#suggestionBtn:hover, #optionBtn:hover {
+    background-color: @raised;
+    border-left: 3px solid @accent;
 }
 
-/* ── Input bar ────────────────────────────────────────────── */
+/* "Show earlier messages" at the top of a long chat */
+#earlierBtn {
+    background-color: transparent;
+    color: @text_muted;
+    border: 1px solid @line;
+    border-radius: @r_field;
+    padding: 0 14px;
+    font-size: @f_small;
+}
+#earlierBtn:hover {
+    color: @text;
+    border-color: @accent;
+}
+
+/* ── Composer ─────────────────────────────────────────────── */
 #inputBar {
-    background-color: #11131a;
+    background-color: @bg;
     border: none;
 }
-/* The composer: one rounded box for the text, the mic and send */
 #composer {
-    background-color: #1a1d27;
-    border: 1px solid #2b3040;
-    border-radius: 18px;
+    background-color: @card;
+    border: 1px solid @line_strong;
+    border-radius: @r_round;
 }
 #composer QTextEdit {
     background: transparent;
     border: none;
-    padding: 8px 4px;
-    font-size: 14px;
+    padding: 4px 4px;
+    font-size: @f_reading;
 }
 #composer QTextEdit:focus { border: none; }
 QTextEdit, QPlainTextEdit {
-    background-color: #1a1d27;
-    color: #eceef3;
-    border: 1px solid #2b3040;
-    border-radius: 10px;
+    background-color: @card;
+    color: @text;
+    border: 1px solid @line_strong;
+    border-radius: @r_field;
     padding: 8px 10px;
-    selection-background-color: #f0a500;
-    selection-color: #000;
+    selection-background-color: @selection;
+    selection-color: @on_selection;
 }
-QTextEdit:focus { border: 1px solid #5a4a20; }
+QTextEdit:focus, QPlainTextEdit:focus { border: 1px solid @accent; }
 
+/* Send: the one filled button on the screen */
 #sendBtn {
-    background-color: #f0a500;
-    color: #10121a;
+    background-color: @accent_fill;
     border: none;
-    border-radius: 14px;
-    font-size: 16px;
-    font-weight: bold;
-}
-#sendBtn:hover { background-color: #ffb700; }
-#sendBtn:disabled { background-color: #2b3040; color: #727a8b; }
-
-#voiceBtn {
-    background-color: transparent;
-    color: #a7adba;
-    border: 1px solid transparent;
-    border-radius: 14px;
-    font-size: 17px;
+    border-radius: @r_round;
     padding: 0;
 }
-#voiceBtn:hover { color: #eceef3; border-color: #3b4152; }
-/* Voice conversation on: listening */
-#voiceBtn[mode="listening"] {
-    background-color: #5a0f0f;
-    color: #fff;
-    border: 1px solid #a22;
+#sendBtn:hover { background-color: @accent_hover; }
+#sendBtn:disabled { background-color: @line; }
+#voiceBtn {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: @r_round;
+    padding: 0;
 }
-/* The voice is talking: a black square on a light button — press to stop */
+#voiceBtn:hover { border-color: @line_strong; }
+/* Voice conversation on, or send held down to talk: a red fill */
+#voiceBtn[mode="listening"], #sendBtn[talking="true"] {
+    background-color: @danger_fill;
+    border: 1px solid @danger;
+}
+/* The voice is talking: a light button with a stop square — press to stop */
 #voiceBtn[mode="speaking"] {
-    background-color: #eceef3;
-    border: 1px solid #eceef3;
-}
-#voiceBtn[mode="speaking"]:hover { background-color: #ffffff; }
-/* Voice input not set up (stopping the voice still works) */
-#voiceBtn[off="true"][mode="idle"] { color: #454c5e; border-color: #212532; }
-/* Send button held down to talk */
-#sendBtn[talking="true"] {
-    background-color: #5a0f0f;
-    color: #fff;
-    border: 1px solid #a22;
+    background-color: @text;
+    border: 1px solid @text;
 }
 
-/* ── Sidebar ──────────────────────────────────────────────── */
+/* ── Info panel (right) ───────────────────────────────────── */
 #sidebar {
-    background-color: #141720;
-    border-left: 1px solid #2b3040;
+    background-color: @surface;
+    border-left: 1px solid @line;
 }
 #sidebarScroll { background-color: transparent; border: none; }
-#sectionHeader {
-    color: #a7adba;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 1px;
-    padding: 2px 0 2px 8px;
-    border-left: 3px solid #f0a500;
-}
-#infoRow {
-    background-color: #1a1d27;
-    border-radius: 4px;
-    border: 1px solid #232836;
-}
-#infoLabel { color: #727a8b; font-size: 11px; }
-#infoValue { color: #eceef3; font-size: 12px; }
-#progressLabel { color: #a7adba; font-size: 12px; padding: 4px 8px; }
-#smallBtn {
-    background-color: #1a1d27;
-    color: #a7adba;
-    border: 1px solid #2b3040;
-    border-radius: 4px;
-    padding: 0px;          /* small square buttons — global padding hid their text */
-}
-#smallBtn:hover { color: #eceef3; border-color: #f0a500; }
+#infoRow { border-radius: @r_small; }
+#infoRow[raised="true"] { border-left: 3px solid @warning; }
+#infoLabel { color: @text_muted; font-size: @f_caption; }
+#infoValue { color: @text; font-size: @f_small; }
+#progressLabel { color: @text_muted; font-size: @f_small; padding: 4px 8px; }
 
 /* ── Dialogs and form controls ────────────────────────────── */
-QDialog { color: #eceef3; }
+QDialog { color: @text; }
 
 QTabWidget::pane {
-    border: 1px solid #2b3040;
-    background-color: #141720;
-    border-radius: 6px;
+    border: 1px solid @line;
+    background-color: @surface;
+    border-radius: @r_small;
 }
 QTabBar::tab {
     background-color: transparent;
-    color: #a7adba;
-    padding: 8px 16px;
+    color: @text_muted;
+    padding: 0 12px;
+    min-height: 40px;
     border: none;
     border-bottom: 2px solid transparent;
 }
-QTabBar::tab:hover { color: #eceef3; }
+QTabBar::tab:hover { color: @text; }
 QTabBar::tab:selected {
-    color: #eceef3;
-    border-bottom: 2px solid #f0a500;
+    color: @text;
+    border-bottom: 2px solid @accent;
 }
-/* Scroll arrows when the tabs don't fit (phone) */
 QTabBar QToolButton {
-    background-color: #1a1d27;
-    border: 1px solid #2b3040;
+    background-color: @card;
+    border: 1px solid @line;
     padding: 0;
 }
 
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {
-    background-color: #1a1d27;
-    color: #eceef3;
-    border: 1px solid #2b3040;
-    border-radius: 6px;
-    padding: 6px 8px;
-    selection-background-color: #f0a500;
-    selection-color: #000;
+    background-color: @card;
+    color: @text;
+    border: 1px solid @line_strong;
+    border-radius: @r_field;
+    padding: 0 10px;
+    selection-background-color: @selection;
+    selection-color: @on_selection;
 }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {
-    border: 1px solid #5a4a20;
+    border: 1px solid @accent;
 }
-QComboBox::drop-down { border: none; border-left: 1px solid #2b3040; width: 22px; }
+QComboBox::drop-down { border: none; width: 28px; }
+QComboBox::down-arrow { image: url("@arrow_down"); width: 14px; height: 14px; }
 QComboBox QAbstractItemView {
-    background-color: #1d212c;
-    color: #eceef3;
-    border: 1px solid #3b4152;
-    selection-background-color: #2b3040;
-    selection-color: #eceef3;
+    background-color: @card;
+    color: @text;
+    border: 1px solid @line;
+    selection-background-color: @raised;
+    selection-color: @text;
+    outline: none;
 }
-/* Plain number fields: type or scroll (styled arrow buttons drew no arrows) */
+/* Plain number fields: type or scroll */
 QSpinBox::up-button, QSpinBox::down-button,
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { width: 0px; border: none; }
 
-QCheckBox { color: #eceef3; spacing: 8px; }
-QCheckBox::indicator {
-    width: 16px; height: 16px;
-    border: 1px solid #3b4152;
-    border-radius: 3px;
-    background-color: #1a1d27;
+QCheckBox, QRadioButton { color: @text; spacing: 8px; }
+QCheckBox::indicator, QRadioButton::indicator {
+    width: 18px; height: 18px;
+    border: 1px solid @line_strong;
+    background-color: @card;
 }
-QCheckBox::indicator:checked { background-color: #f0a500; border-color: #f0a500; }
+QCheckBox::indicator { border-radius: 4px; }
+QRadioButton::indicator { border-radius: 9px; }
+QCheckBox::indicator:checked, QRadioButton::indicator:checked {
+    background-color: @accent_fill;
+    border-color: @accent;
+}
+QCheckBox::indicator:checked { image: url("@check_mark"); }
+QCheckBox:disabled, QRadioButton:disabled { color: @text_faint; }
+QCheckBox::indicator:disabled { background-color: @surface; border-color: @line; image: none; }
 
 QPushButton {
-    background-color: #1d212c;
-    color: #eceef3;
-    border: 1px solid #2b3040;
-    border-radius: 6px;
-    padding: 6px 16px;
+    background-color: @card;
+    color: @text;
+    border: 1px solid @line;
+    border-radius: @r_field;
+    padding: 0 16px;
 }
-QPushButton:hover { background-color: #252a38; border-color: #3b4152; }
-QPushButton:disabled { color: #5a6173; }
+QPushButton:hover { background-color: @raised; border-color: @line_strong; }
+QPushButton:disabled { color: @text_faint; }
 
+/* The main action of a dialog: amber fill, dark text */
 #primaryBtn, #beginBtn {
-    background-color: #f0a500;
-    color: #10121a;
+    background-color: @accent_fill;
+    color: @on_accent;
     border: none;
-    font-weight: bold;
+    font-weight: 600;
 }
-#primaryBtn:hover, #beginBtn:hover { background-color: #ffb700; }
-#beginBtn { border-radius: 8px; font-size: 14px; }
+#primaryBtn:hover, #beginBtn:hover { background-color: @accent_hover; }
 
-#navBtn {
-    background-color: #1d212c;
-    color: #eceef3;
-    border: 1px solid #2b3040;
-    border-radius: 6px;
-    padding: 6px 16px;
+/* Quiet: a secondary action without a box (Cancel, Skip, Back) */
+#quietBtn, #navBtnSecondary, #smallBtn {
+    background: transparent;
+    color: @text_muted;
+    border: 1px solid transparent;
 }
-#navBtn:hover { border-color: #3b4152; background-color: #252a38; }
-#navBtnSecondary {
-    background-color: transparent;
-    color: #a7adba;
-    border: none;
-    padding: 6px 16px;
-}
-#navBtnSecondary:hover { color: #eceef3; }
+#quietBtn:hover, #navBtnSecondary:hover, #smallBtn:hover { color: @text; border-color: @line; }
+#navBtn { }
 
-/* Destructive action — warning shown by the bar, not the text */
+/* Destroys something: a red bar and a red icon — never red text */
 #dangerBtn {
-    background-color: #1d212c;
-    color: #eceef3;
-    border: 1px solid #2b3040;
-    border-left: 4px solid #d33;
-    border-radius: 6px;
-    padding: 6px 16px;
+    background-color: @card;
+    color: @text;
+    border: 1px solid @line;
+    border-left: 4px solid @danger;
+    border-radius: @r_field;
+    padding: 0 16px;
+    text-align: left;
 }
-#dangerBtn:hover { background-color: #2a1a1a; }
-
-#noteLabel {
-    color: #a7adba;
-    font-size: 11px;
-    padding: 8px 10px;
-    background-color: #161922;
-    border-radius: 6px;
-    border: 1px solid #2b3040;
-}
+#dangerBtn:hover { background-color: @danger_tint; }
 
 QStatusBar {
-    background-color: #0c0e14;
-    color: #a7adba;
-    font-size: 11px;
-    border-top: 1px solid #2b3040;
+    background-color: @shadow;
+    color: @text_muted;
+    font-size: @f_caption;
+    border-top: 1px solid @line;
 }
-QStatusBar QLabel { color: #a7adba; padding: 0 8px; }
-QSplitter::handle { background-color: #2b3040; }
+QStatusBar QLabel { color: @text_muted; padding: 0 8px; }
+QSplitter::handle { background-color: @line; }
 
 QListWidget, QTableWidget {
-    background-color: #141720;
-    border: 1px solid #2b3040;
-    color: #eceef3;
-    gridline-color: #232836;
+    background-color: @surface;
+    border: 1px solid @line;
+    border-radius: @r_small;
+    color: @text;
+    gridline-color: @line;
+    outline: none;
 }
 QHeaderView::section {
-    background-color: #1a1d27;
-    color: #a7adba;
+    background-color: @card;
+    color: @text_muted;
     border: none;
-    border-bottom: 1px solid #2b3040;
+    border-bottom: 1px solid @line;
     padding: 5px 8px;
 }
+QListWidget::item { border-left: 3px solid transparent; }
+QListWidget::item:hover { background-color: @card; }
 QListWidget::item:selected, QTableWidget::item:selected {
-    background-color: #252a38;
-    color: #eceef3;
+    background-color: @raised;
+    color: @text;
+    border-left: 3px solid @accent;
 }
+QProgressBar { background-color: @raised; border: none; border-radius: 3px; }
+QProgressBar::chunk { background-color: @accent; border-radius: 3px; }
 
 /* ── Documents ────────────────────────────────────────────── */
-#dropZone {
-    background-color: #161922;
-    border: 2px dashed #3b4152;
-    border-radius: 8px;
+#dropZone, #dropZoneActive {
+    background-color: @surface;
+    border: 2px dashed @line_strong;
+    border-radius: @r_card;
     margin: 8px 12px 0 12px;
 }
-#dropZoneActive {
-    background-color: #1c1a14;
-    border: 2px dashed #f0a500;
-    border-radius: 8px;
-    margin: 8px 12px 0 12px;
-}
-#dropZoneLabel { color: #a7adba; font-size: 13px; }
-#docList {
-    background-color: #141720;
-    border: 1px solid #2b3040;
-    color: #eceef3;
-    font-size: 12px;
-    padding: 4px;
-}
-#docList::item { padding: 6px 8px; border-left: 3px solid transparent; }
-#docList::item:selected {
-    background-color: #1f2330;
-    color: #eceef3;
-    border-left: 3px solid #f0a500;
-}
-#docList::item:hover { background-color: #1d212c; }
-#indexProgress { background-color: #1a1d27; border: none; }
-#indexProgress::chunk { background-color: #f0a500; }
+#dropZoneActive { background-color: @accent_tint; border-color: @accent; }
+#dropZoneLabel { color: @text_muted; }
+#docList { font-size: @f_small; padding: 4px; }
+#docList::item { padding: 6px 8px; }
 
-/* ── Situation check (assessment) ─────────────────────────── */
-#assessmentWidget { background-color: #11131a; }
+/* ── Situation check ──────────────────────────────────────── */
+#assessmentWidget, #assessmentScroll, #assessmentNav { background-color: @bg; border: none; }
 #assessmentHeader {
-    background-color: #0c0e14;
-    border-bottom: 1px solid #2b3040;
+    background-color: @surface;
+    border-bottom: 1px solid @line;
 }
-#assessmentTitle {
-    color: #eceef3;
-    letter-spacing: 1px;
-    border-left: 3px solid #f0a500;
-    padding-left: 10px;
-}
-#assessmentProgress { color: #727a8b; font-size: 12px; }
-#assessmentScroll, #assessmentNav { background-color: #11131a; border: none; }
-#assessmentNav { border-top: 1px solid #2b3040; }
-#progressBarBg { background-color: #212532; }
-#progressBarFill { background-color: #f0a500; }
-#questionText { color: #eceef3; }
-#questionSubtitle { color: #a7adba; font-size: 12px; }
-#optionBtn {
-    background-color: #1a1d27;
-    color: #eceef3;
-    border: 1px solid #2b3040;
-    border-left: 3px solid #2b3040;
-    border-radius: 8px;
-    padding: 8px 16px;
-    text-align: left;
-    font-size: 13px;
-}
-#optionBtn:hover {
-    background-color: #1f2330;
-    border-left: 3px solid #f0a500;
-}
-#resultsTitle { color: #eceef3; }
-#resultsSubtitle { color: #a7adba; font-size: 12px; }
-#priorityCard {
-    background-color: #1a1d27;
-    border: 1px solid #2b3040;
-    border-left: 3px solid #f0a500;
-    border-radius: 8px;
-}
-#priorityCard:hover { background-color: #1f2330; }
-/* Number shown plainly — no filled circle */
-#priorityNum {
-    background: transparent;
-    color: #a7adba;
-    font-weight: bold;
-    font-size: 15px;
-}
-#priorityTitle { color: #eceef3; }
-#priorityDetail { color: #a7adba; }
-#priorityArrow { color: #727a8b; }
+#assessmentNav { border-top: 1px solid @line; }
+#assessmentProgress { color: @text_muted; font-size: @f_small; }
+#progressBarBg { background-color: @raised; }
+#progressBarFill { background-color: @accent; }
+#questionText { color: @text; font-size: @f_title; font-weight: 600; }
+#questionSubtitle, #resultsSubtitle { color: @text_muted; font-size: @f_small; }
+#priorityNum { color: @text_muted; font-weight: 600; font-size: @f_title; }
+#priorityTitle { color: @text; font-weight: 600; }
+#priorityDetail { color: @text_muted; }
 
-/* ── Skill tree ───────────────────────────────────────────── */
-#stageCard {
-    background-color: #141720;
-    border: 1px solid #2b3040;
-    border-radius: 8px;
-}
-#stageTitle {
-    color: #eceef3;
+/* ── Skills ───────────────────────────────────────────────── */
+#stageCount { color: @text_muted; font-size: @f_small; }
+#skillName { color: @text; font-size: @f_small; }
+#skillNameLocked { color: @text_faint; font-size: @f_small; }
+#skillTab { color: @text_faint; font-size: @f_caption; }
+
+/* ── Quick help ───────────────────────────────────────────── */
+QToolButton#quickBtn {
+    background-color: @card;
+    color: @text;
+    border: 1px solid @line;
+    border-radius: @r_card;
+    padding: 0 14px;
     font-weight: 600;
-    padding-left: 8px;
 }
-#stageCount { color: #a7adba; font-size: 12px; }
-#skillCard, #skillCardDone, #skillCardLocked {
-    background-color: #1a1d27;
-    border: 1px solid #232836;
-    border-radius: 4px;
-}
-#skillCardDone { border-left: 3px solid #3c8c4c; }
-#skillName { color: #eceef3; font-size: 12px; }
-#skillNameLocked { color: #727a8b; font-size: 12px; }
-#skillTab { color: #727a8b; font-size: 10px; }
-
-/* ── Quick access ─────────────────────────────────────────── */
-#quickBtn {
-    background-color: #1a1d27;
-    border: 1px solid #2b3040;
-    border-radius: 8px;
-}
-#quickBtn:hover { background-color: #1f2330; border-color: #3b4152; }
-#quickLabel { color: #eceef3; font-size: 13px; font-weight: 600; }
+QToolButton#quickBtn:hover, QToolButton#quickBtn:focus { background-color: @raised; border-color: @line_strong; }
 
 /* ── Training Path verdict row ────────────────────────────── */
 #verdictBar {
     background: transparent;
-    border-left: 3px solid #f0a500;
+    border-left: 3px solid @accent;
     margin-left: 32px;
 }
 
-/* ── Dev panel trace rows ─────────────────────────────────── */
-#traceRow {
-    background-color: #1a1d27;
-    border: 1px solid #2b3040;
-    border-left: 4px solid #5a6173;
-    border-radius: 4px;
-}
-#traceRow QLabel { color: #eceef3; font-size: 11px; }
-#traceMeta { color: #a7adba; }
+/* ── Developer panel ──────────────────────────────────────── */
+#traceRow QLabel { color: @text; font-size: @f_caption; }
+#traceMeta { color: @text_muted; }
+#traceStrong { color: @text; font-weight: 600; }
+#traceRow { border-left: 1px solid @line; }
+#toneBar { border: none; border-radius: 2px; background: @line; }
+#toneBar[tone="confirm"] { background: @confirm; }
+#toneBar[tone="warning"] { background: @warning; }
+#toneBar[tone="danger"] { background: @danger; }
+#toneBar[tone="line_strong"] { background: @line_strong; }
 
-/* ── Messages (local network) ─────────────────────────────── */
-#alertMessage {
-    background-color: #1e1414;
-    border: 1px solid #3a2222;
-    border-left: 4px solid #d33;
-    border-radius: 8px;
-}
+/* Library mind map */
+#mindMap { background-color: @bg; border: none; }
+
+/* Map: the panel beside the map */
+#locationInfo { background-color: @surface; border-left: 1px solid @line; }
 
 /* Source page image under an answer */
 #imagePanel { background: transparent; }
 #sourceImage {
-    border: 1px solid #2b3040;
-    border-radius: 4px;
+    border: 1px solid @line;
+    border-radius: @r_small;
 }
 
-/* "Researching <topic>…" while the Training Path works */
-#researchLine {
-    color: #a7adba;
-    font-size: 12px;
-    border-left: 3px solid #f0a500;
-    padding-left: 10px;
-}
-
-/* ── Search tab (books, notes, Wikipedia) ── */
-#wikiSearch { font-size: 14px; padding: 8px 10px; }
+/* ── Search ───────────────────────────────────────────────── */
 #wikiResults {
-    background-color: #141720;
-    border: 1px solid #2b3040;
-    border-radius: 6px;
+    background-color: @surface;
+    border: 1px solid @line;
+    border-radius: @r_small;
 }
 #wikiResults::item { border-left: 3px solid transparent; }
 #wikiResults::item:selected, #wikiResults::item:hover {
-    background-color: #1d212c;
-    border-left: 3px solid #f0a500;
+    background-color: @card;
+    border-left: 3px solid @accent;
 }
-#wikiResultTitle { color: #eceef3; font-weight: 600; }
-#wikiResultSnippet { color: #a7adba; font-size: 11px; }
-#wikiResultWhere { color: #8b92a3; font-size: 11px; }
-#wikiGroup {
-    color: #a7adba;
-    font-size: 11px;
-    font-weight: 600;
-    padding: 10px 10px 4px 10px;
-    border-bottom: 1px solid #2b3040;
-}
+#wikiResultTitle { color: @text; font-weight: 600; }
+#wikiResultSnippet { color: @text_muted; font-size: @f_small; }
+#wikiResultWhere { color: @text_muted; font-size: @f_caption; }
 #wikiText {
-    background-color: #141720;
-    color: #eceef3;
-    border: 1px solid #2b3040;
-    border-radius: 6px;
+    background-color: @surface;
+    color: @text;
+    border: 1px solid @line;
+    border-radius: @r_small;
     padding: 10px 14px;
-    font-size: 14px;
+    font-size: @f_reading;
 }
 
-/* ── Message menu (⋯) and the editing banner ── */
-#bubbleMenuBtn {
+/* ── Message menu button and the editing banner ───────────── */
+#bubbleMenuBtn, #bubble_user #bubbleMenuBtn, #bubble_assistant #bubbleMenuBtn {
     background: transparent;
-    color: #727a8b;
-    border: none;
+    border: 1px solid transparent;
+    border-radius: @r_small;
     padding: 0px;
-    font-size: 16px;
 }
-#bubbleMenuBtn:hover { color: #eceef3; }
-#bubble_user #bubbleMenuBtn, #bubble_assistant #bubbleMenuBtn {
-    background: transparent; border: none; padding: 0px;
-}
+#bubbleMenuBtn:hover { border-color: @line; }
 #editBanner {
-    color: #a7adba;
-    font-size: 11px;
+    color: @text_muted;
+    font-size: @f_small;
     padding: 4px 12px;
-    border-left: 3px solid #f0a500;
-    background-color: #161922;
+    border-left: 3px solid @accent;
+    background-color: @surface;
 }
 
-/* ── Chats bar (left) ── */
+/* ── Left menu: sections, then that section's chats ───────── */
+#navPanel {
+    background-color: @surface;
+    border-right: 1px solid @line;
+}
 #chatsPanel {
     background-color: transparent;
     border: none;
-    border-top: 1px solid #1f2330;
+    border-top: 1px solid @line;
 }
-#chatList {
-    background: transparent;
-    border: none;
-}
-#chatList::item { border-left: 3px solid transparent; border-radius: 8px; margin: 1px 0; }
-#chatList::item:hover { background-color: #1a1d27; }
-#chatList::item:selected {
-    background-color: #1d212c;
-    border-left: 3px solid #f0a500;
-}
-#chatRowTitle { color: #dfe2e9; font-size: 13px; }
-#chatRowWhen  { color: #727a8b; font-size: 10px; }
-
-/* ── Review tab ─────────────────────────────────────────────── */
-#reviewPanel, #reviewBody, #reviewScroll { background-color: #10121a; }
-#reviewTitle { color: #eceef3; font-size: 20px; font-weight: 600; }
-#reviewIntro, #reviewEmpty { color: #9aa1b0; font-size: 13px; }
-#claimCard {
-    background-color: #181b25;
-    border: 1px solid #262b39;
-    border-left: 3px solid #f0a500;
-    border-radius: 10px;
-}
-#claimKind { color: #8b93a3; font-size: 11px; }
-#claimWhat { color: #eceef3; font-size: 15px; }
-#claimSaid { color: #9aa1b0; font-size: 12px; font-style: italic; }
-#quietBtn { background: transparent; border: 1px solid #2b3040; color: #b6bcc8; padding: 0 14px; }
-#quietBtn:hover { border-color: #3b4152; color: #eceef3; }
-
-
-/* ── Left menu: sections, then that section's chats ───────────── */
-#navPanel {
-    background-color: #0e1017;
-    border-right: 1px solid #1f2330;
-}
-#navHeading {
-    color: #727a8b;
-    font-size: 11px;
-    font-weight: 600;
-    padding-left: 10px;
-}
+/* A section, or a chat: the whole row is the button */
 #navItem {
     background-color: transparent;
-    color: #b6bcc8;
+    color: @text;
     border: none;
     border-left: 3px solid transparent;
-    border-radius: 8px;
+    border-radius: @r_field;
     padding: 0 10px;
     text-align: left;
-    font-size: 13px;
 }
-#navItem:hover { background-color: #181b25; color: #eceef3; }
+#navItem:hover { background-color: @card; }
 #navItem:checked {
-    background-color: #1d212c;
-    color: #eceef3;
-    border-left: 3px solid #f0a500;
+    background-color: @raised;
+    border-left: 3px solid @accent;
 }
 #navQuick {
-    background-color: #1a1d27;
-    color: #eceef3;
-    border: 1px solid #2b3040;
-    border-left: 3px solid #f0a500;
-    border-radius: 10px;
+    background-color: @card;
+    color: @text;
+    border: 1px solid @line;
+    border-left: 3px solid @danger;
+    border-radius: @r_field;
     text-align: left;
     padding: 0 12px;
     font-weight: 600;
 }
-#navQuick:hover { background-color: #1f2330; }
+#navQuick:hover { background-color: @raised; }
 #navAdd {
     background: transparent;
-    color: #727a8b;
-    border: none;
+    border: 1px solid transparent;
+    border-radius: @r_small;
     padding: 0;
-    font-size: 16px;
 }
-#navAdd:hover { color: #eceef3; }
+#navAdd:hover { border-color: @line; }
+#chatList {
+    background: transparent;
+    border: none;
+}
+#chatList::item { border-left: 3px solid transparent; border-radius: @r_field; margin: 1px 0; }
+#chatList::item:hover { background-color: @card; }
+#chatList::item:selected {
+    background-color: @raised;
+    border-left: 3px solid @accent;
+}
+#chatRowTitle { color: @text; }
+#chatRowWhen  { color: @text_faint; font-size: @f_caption; }
+
+/* ── Things to confirm (Review) ───────────────────────────── */
+#reviewPanel, #reviewBody, #reviewScroll { background-color: @bg; }
+#reviewIntro, #reviewEmpty { color: @text_muted; }
+#claimKind { color: @text_muted; font-size: @f_caption; }
+#claimWhat { color: @text; font-size: @f_reading; }
+#claimSaid { color: @text_muted; font-size: @f_small; font-style: italic; }
 #messagesColumn { background: transparent; }

@@ -237,7 +237,11 @@ class TestFromTheLog1110(unittest.TestCase):
                  "The story follows Master Chief fighting the Covenant."),
                 ("Titanfall_2", "Titanfall 2",
                  "Titanfall 2 is a 2016 first-person shooter by Respawn Entertainment. "
-                 "The rifleman Jack Cooper bonds with the Titan BT-7274.")]:
+                 "The rifleman Jack Cooper bonds with the Titan BT-7274."),
+                ("The_Game_album", "The Game (album)", "The Game is a 1980 album by the band Queen."),
+                ("The_Story", "The Story", "The Story is a 2001 short film about Bruce Lee."),
+                ("Alfeld", "Alfeld", "Alfeld is a town in Lower Saxony, Germany."),
+                ("Alfred_Hitchcock", "Alfred Hitchcock", "Alfred Hitchcock was an English film director.")]:
             (wiki / f"{stem}.txt").write_text(f"# {title}\n\n" + (body + " ") * 5)
         self.old = (w.WIKI_DIR, w.FULL_DB)
         w.WIKI_DIR, w.FULL_DB = wiki, wiki / "none.sqlite"
@@ -367,6 +371,20 @@ class TestFromTheLog1110(unittest.TestCase):
         out = self.prepare("what's the story of it?", tab)
         self.assertTrue(self.llm.calls and "BT-7274" in self.llm.calls[-1][2])
         self.assertIn("Wikipedia — Titanfall 2", out.sources)
+
+    def test_the_story_and_the_game_are_not_titles(self):
+        # Real-model comparison: "what's the story of it?" after Halo found the
+        # Queen album "The Game" and a film called "The Story" — Halo was gone
+        from core.library.wiki_lookup import find_articles
+        self.assertEqual([t for t, _ in find_articles("tell me about halo the game what's the story of it?")],
+                         ["Halo (series)"])
+        self.assertEqual([t for t, _ in find_articles('tell me about "the story"')], ["The Story"])
+
+    def test_a_real_name_is_not_a_misspelling(self):
+        # Owner: "Alfred" was said to be named after Alfeld, a town in Germany
+        from core.library.wiki_lookup import closest_article
+        self.assertIsNone(closest_article("Alfred"))
+        self.assertEqual(closest_article("confuscious")[0], "Confucius")          # still found
 
     def test_chat_tab_follow_up_keeps_the_article(self):
         tab = self.tabs.get_tab("prometheus")
@@ -534,6 +552,86 @@ class TestHeadingsInTheLibrarysPassages(unittest.TestCase):
             [{"content": text, "source": "emergency_procedures", "domain": "emergency_medicine",
               "confidence": {"level": "HIGH"}}], "he's not breathing what do i do", 90)
         self.assertIn("2 rescue breaths", out)            # within 90 words (low power)
+
+
+class TestThinkingOnlyModels(unittest.TestCase):
+    """Owner, with qwen3:4b as the speaker: the reply WAS its reasoning ("We are in a
+    conversation where Ethan asks 'who are you'…"), cut off before any answer."""
+
+    def _engine(self):
+        from core.ai.llm import LLMEngine
+        from core.app.config import Config
+        return LLMEngine(Config())
+
+    def test_reasoning_before_a_lone_closing_tag_is_dropped(self):
+        from core.ai.llm import strip_thinking
+        self.assertEqual(strip_thinking("Okay, the user wants OK.\n</think>\n\nOK"), "OK")
+        self.assertEqual(strip_thinking("<think>hmm</think> Hi"), "Hi")
+        self.assertEqual(strip_thinking("Just an answer."), "Just an answer.")
+
+    def test_the_startup_check_finds_it_and_says_what_to_use(self):
+        from unittest import mock
+        llm = self._engine()
+
+        class Resp:
+            def __init__(self, text): self.text = text
+            def json(self): return {"message": {"content": self.text}}
+        replies = {"qwen3:4b": "Hmm, the user asked me to reply with just the word OK. That's",
+                   "qwen3:4b-instruct": "OK", "qwen3:1.7b": "OK."}
+        with mock.patch("core.ai.llm.requests.post", lambda url, json=None, **k: Resp(replies[json["model"]])):
+            self.assertTrue(llm.probe_thinking("qwen3:4b"))
+            self.assertFalse(llm.probe_thinking("qwen3:4b-instruct"))
+            self.assertFalse(llm.probe_thinking("qwen3:1.7b"))
+            self.assertFalse(llm.probe_thinking("hf.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF:latest"))  # can't think
+        self.assertIn("qwen3:4b-instruct", llm.notice)
+        self.assertTrue(llm.thinks_anyway("qwen3:4b"))
+
+    def test_it_is_asked_to_think_so_the_reasoning_stays_out_of_the_reply(self):
+        import json
+        from unittest import mock
+        llm = self._engine()
+        llm._thinks_anyway = {"qwen3:4b"}
+        sent, done = [], []
+        lines = [json.dumps({"message": {"thinking": "Let me think…", "content": ""}, "done": False}),
+                 json.dumps({"message": {"content": "I'm Alfred."}, "done": False}),
+                 json.dumps({"message": {"content": ""}, "done": True})]
+
+        class Resp:
+            status_code = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def iter_lines(self): return [l.encode() for l in lines]
+
+        def post(url, json=None, **k):
+            sent.append(json)
+            return Resp()
+        with mock.patch("core.ai.llm.requests.post", post):
+            llm.stream([{"role": "user", "content": "who are you"}], "s", lambda t: None, done.append,
+                       lambda e: None, intent="chat_neutral", model="qwen3:4b")
+        self.assertIs(sent[0]["think"], True)
+        self.assertGreater(sent[0]["options"]["num_predict"], llm.reply_tokens("chat_neutral"))
+        self.assertEqual(done, ["I'm Alfred."])
+
+    def test_reasoning_that_slips_into_the_reply_is_cut_off(self):
+        import json
+        from unittest import mock
+        llm = self._engine()
+        done = []
+        chunks = ["We are in a conversation where Ethan asks who I am. ", "I should be brief.\n</think>",
+                  "\n\nI'm Alfred, an offline companion."]
+        lines = [json.dumps({"message": {"content": c}, "done": False}) for c in chunks]
+        lines.append(json.dumps({"message": {"content": ""}, "done": True}))
+
+        class Resp:
+            status_code = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def iter_lines(self): return [l.encode() for l in lines]
+        with mock.patch("core.ai.llm.requests.post", lambda *a, **k: Resp()):
+            llm.stream([{"role": "user", "content": "who are you"}], "s", lambda t: None, done.append,
+                       lambda e: None, intent="chat_neutral", model="qwen3:4b")
+        self.assertEqual(done, ["I'm Alfred, an offline companion."])
+        self.assertTrue(llm.thinks_anyway("qwen3:4b"))          # asked to think from now on
 
 if __name__ == "__main__":
     unittest.main()

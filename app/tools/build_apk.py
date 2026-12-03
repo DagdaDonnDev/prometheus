@@ -52,7 +52,7 @@ WHEEL_SEARCH_DIRS = [
 # The tool only packs .py/.qml/.js/images and only PySide6 + shiboken6.
 # Prometheus also needs its knowledge files, stylesheet and pure-Python deps.
 
-EXTRA_INCLUDE_EXTS = ["md", "txt", "json", "qss"]
+EXTRA_INCLUDE_EXTS = ["md", "txt", "json", "qss", "svg"]   # svg: the icons (assets/icons; QtSvg is picked up from ui/icons.py)
 
 EXTRA_REQUIREMENTS = [
     "requests", "urllib3", "idna", "certifi", "charset-normalizer",   # Ollama client

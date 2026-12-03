@@ -16,6 +16,7 @@ from PySide6.QtGui import QFont, QColor
 
 from core.app.p2p import P2PEngine, Message, NodeInfo, MsgType
 
+from ui import icons, theme
 
 # ── Node list item ─────────────────────────────────────────────────────────
 
@@ -26,15 +27,14 @@ class NodeItem(QListWidgetItem):
         self.update_from(node)
 
     def update_from(self, node: NodeInfo):
-        status = "●" if node.is_online() else "○"
-        trusted = " ✓" if node.trusted else ""
+        # Online or not: the icon's colour; the words stay neutral
+        self.setIcon(icons.icon("radio", "confirm" if node.is_online() else "text_faint"))
+        trusted = " (trusted)" if node.trusted else ""
         self.setText(
-            f"{status} {node.name}{trusted}\n"
+            f"{node.name}{trusted}\n"
             f"  {node.location or 'Unknown location'}  "
             f"Day {node.day}  {node.time_ago()}"
         )
-        color = QColor("#4a8a4a") if node.is_online() else QColor("#666")
-        self.setForeground(color)
 
 
 # ── Message bubble ─────────────────────────────────────────────────────────
@@ -107,12 +107,7 @@ class MessagesWidget(QWidget):
         hl = QHBoxLayout(header)
         hl.setContentsMargins(16, 0, 16, 0)
 
-        title = QLabel("📡 Network Messages")
-        title.setObjectName("headerTitle")
-        font = title.font()
-        font.setPointSize(13)
-        font.setBold(True)
-        title.setFont(font)
+        title = icons.heading("Messages", "radio")
 
         self._node_count = QLabel("Scanning...")
         self._node_count.setObjectName("assessmentProgress")
@@ -143,7 +138,7 @@ class MessagesWidget(QWidget):
         self._node_list.currentItemChanged.connect(self._on_node_selected)
 
         # "All / Broadcast" option at top
-        all_item = QListWidgetItem("📢 Broadcast (all nodes)")
+        all_item = QListWidgetItem(icons.icon("users"), "Broadcast (all nodes)")
         all_item.setData(Qt.UserRole, "")
         self._node_list.addItem(all_item)
 
@@ -156,22 +151,26 @@ class MessagesWidget(QWidget):
         actions_layout.setContentsMargins(8, 8, 8, 8)
         actions_layout.setSpacing(6)
 
-        alert_btn = QPushButton("⚠ Send Alert")
-        alert_btn.setObjectName("navBtn")
+        alert_btn = QPushButton("Send alert")
+        alert_btn.setObjectName("dangerBtn")
         alert_btn.clicked.connect(self._send_alert_dialog)
 
-        status_btn = QPushButton("📊 Share Status")
+        status_btn = QPushButton("Share status")
         status_btn.setObjectName("navBtn")
         status_btn.clicked.connect(self._send_status_dialog)
 
-        resource_btn = QPushButton("📦 Share Resources")
+        resource_btn = QPushButton("Share resources")
         resource_btn.setObjectName("navBtn")
         resource_btn.clicked.connect(self._send_resource_dialog)
 
-        discovery_btn = QPushButton("📍 Share Discovery")
+        discovery_btn = QPushButton("Share discovery")
         discovery_btn.setObjectName("navBtn")
         discovery_btn.clicked.connect(self._send_discovery_dialog)
 
+        for btn, ic, tone in ((alert_btn, "triangle-alert", "danger"), (status_btn, "activity", "text_muted"),
+                              (resource_btn, "package", "text_muted"), (discovery_btn, "map-pin", "text_muted")):
+            icons.put(btn, ic, tone)
+            theme.fix_height(btn, "action")
         for btn in (alert_btn, status_btn, resource_btn, discovery_btn):
             actions_layout.addWidget(btn)
 
@@ -185,7 +184,7 @@ class MessagesWidget(QWidget):
         right_layout.setSpacing(0)
 
         # Conversation header
-        self._conv_header = QLabel("  📢 Broadcast — all nodes")
+        self._conv_header = QLabel("  Broadcast — all nodes")
         self._conv_header.setObjectName("tabInfo")
         self._conv_header.setFixedHeight(32)
         right_layout.addWidget(self._conv_header)
@@ -218,9 +217,10 @@ class MessagesWidget(QWidget):
         self._input.setPlaceholderText("Type message...")
         self._input.returnPressed.connect(self._send_text)
 
-        send_btn = QPushButton("➤")
+        send_btn = QPushButton()
         send_btn.setObjectName("sendBtn")
-        send_btn.setFixedSize(44, 44)
+        theme.fix_square(send_btn, "action")
+        icons.put(send_btn, "send-horizontal", "on_accent", "toolbar", tip="Send")
         send_btn.clicked.connect(self._send_text)
 
         input_layout.addWidget(self._input)
@@ -270,10 +270,10 @@ class MessagesWidget(QWidget):
                 None
             )
             name = node.name if node else node_id
-            self._conv_header.setText(f"  💬 {name}")
+            self._conv_header.setText(f"  {name}")
             messages = self.p2p.store.messages_with(node_id)
         else:
-            self._conv_header.setText("  📢 Broadcast — all nodes")
+            self._conv_header.setText("  Broadcast — all nodes")
             messages = self.p2p.store.broadcasts()
 
         self._load_messages(messages)
@@ -360,8 +360,9 @@ class MessagesWidget(QWidget):
         btns = QHBoxLayout()
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(dialog.reject)
-        send = QPushButton("⚠ Send Alert")
+        send = QPushButton("Send alert")
         send.setObjectName("dangerBtn")
+        icons.put(send, "triangle-alert", "danger")
         send.clicked.connect(lambda: (
             self.p2p.send_alert(text_input.text()),
             dialog.accept()

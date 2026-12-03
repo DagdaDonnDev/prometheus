@@ -255,6 +255,24 @@ Piper TTS, Faster-Whisper STT. No network after setup.
 - steps_block: "Use only what is written below … never fill gaps from memory" (bench: invented bow
   drill steps, "coconut oil"); continue_note: say so instead of re-numbering. Bench `repeats_last`.
 
+## Speaker comparison + thinking-only models (owner, 2026-11-27: qwen3:4b speaker, qwen3:1.7b librarian)
+- Plain `qwen3:4b` (2507, context 262144) is THINKING-ONLY: think:false → reasoning in `content`
+  (no <think>, ends with a lone </think>); think:true → 300 tokens of thinking, no answer. Registry
+  has `qwen3:4b-instruct` (= 4b-instruct-2507-q4_K_M) — answers directly, think:false accepted.
+- `LLMEngine.probe_thinking(model)` (from warm_up; only `_thinking_off` families): "Reply with just
+  the word OK", think off, 24 tokens; >3 words or "</think>" → `_thinks_anyway` + `self.notice`
+  (suggests `<family>:<size>-instruct`) → window `_NoticeBridge` → chat note + status (once).
+  `thinks_anyway` → stream/complete send think:true + THINK_TOKENS. Stream: a lone "</think>" in
+  content → drop what came before (seen_lines/checked reset), mark the model. `strip_thinking` handles
+  a lone </think>. Reply tokens lstripped until the first word.
+- Real-model comparison (scratchpad/compare_speakers.py, seed 7, test library): 4b-instruct refused to
+  invent missing steps (1.7b: "1 cup vegetable oil, 140°F, 1/2 cup KOH"), better persona tone; ~½ the
+  writing speed (6.3 vs 12.3 tok/s on 4 CPU cores). README "Choosing the models" has the table.
+- Same run: "what's the story of it?" found "The Game (album)" + "The Story" (film) over Halo — n-grams
+  starting with an everyday word whose other words are MEDIA_HINTS/_STOP/`_TALK_WORDS` need a capital,
+  quotes or a lead-in now. `closest_article`: a word other titles start with (`_names_titles`, "Alfred
+  Hitchcock"…) is a real name → its "(name)" page or None, never difflib (Alfred → Alfeld).
+
 ## Top-1M Wikipedia, checked on the real dump (2026-11-13)
 - Session environment "prometheus" allows dumps.wikimedia.org (and online.fliphtml5.com). Dump 2026-11-07:
   27.0 GB, index 286 MB, 259,950 streams, 25.99M index lines. A 300 MB slice (268 streams) built with
@@ -313,6 +331,90 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
 - Anchors live in `knowledge_base/scientific_reference/`.
   If you add a concept, add matching text there and check `TestEngine.test_all_anchors_resolve`.
 
+## UI redesign to the owner's guidelines (2026-12-02)
+- `ui/theme.py` = every colour (THEMES dark/light tokens: bg surface card raised line line_strong text
+  text_muted text_faint accent accent_fill on_accent confirm warning danger …), HEIGHTS (chip 28, row 32,
+  action 40, search 42, foot 54; PHONE_HEIGHTS all ≥48), FONTS steps (caption 11 small 12 body 13 reading 15
+  title 16 heading 20; phone +2; × text_scale 100/115/130), ICONS (chip 14, button 18, toolbar 20), RADII,
+  MAP/MAP_CATEGORIES (map colours, `map_color`). `style.qss` is a template: `@token`, `@f_step`, `@h_kind`,
+  `@r_name`, `@arrow_down`/`@check_mark` (themed PNGs in tempdir); comments stripped before filling.
+  `theme.apply(app, config.theme, config.text_scale)` in main.py and after Settings; `state.changed` signal.
+- Heights in CODE only (`theme.fix_height/fix_square`, `fit_controls(dialog)` for fields + leftover buttons);
+  never min-height in QSS (QTabBar::tab min-height is the one exception).
+- `ui/icons.py`: Lucide SVGs in assets/icons (ISC LICENSE there; copy more from npm lucide-static).
+  `put(button, name, tone, kind, tip=)` (tip = tooltip + accessible name), `label`, `icon` (QIcon for menus,
+  tabs, list items), `heading(text, icon, step)` = icon + label row; WeakKeyDictionary registry redraws on
+  theme change. `SECTION_ICONS` by tab id; a custom section stores a Lucide name in `tab.icon` (old emoji →
+  folder). Assessment priority icon ending "!" = danger tone.
+- Config: `theme` auto|dark|light (default auto; old configs keep "dark"), `text_scale` (replaces unused
+  font_size). Settings → Appearance tab. Settings tabs scroll inside; Save default.
+- `layout_helpers`: `press_and_hold(widget, cb)` (phone only, 500 ms, cancels on move >12 px) for message and
+  chat menus (phone has no ⋯ button); `close_row(dialog)` (Close bottom right); `confirm_danger(parent, title,
+  text, action)` (named red action, Cancel default) — every delete/reset uses it, incl. "Clear this chat".
+- MainWindow: `StatusLine` replaces showMessage — `_say(text, ms)`; leading ✓ ⚠ ⏹ 💡 ⚕ 🚨 🛡 ❓ become an icon,
+  text elided. Phone header buttons icon-only. Window titles = the same names as buttons (Situation check,
+  Skills, Map, Quick help, Personal documents, Developer panel). "tab" → "section" in what users read.
+- Fixes on the way: user bubbles in a right-pushed row with fixed width (aligned item cut wrapped text);
+  load_tab used no fit_width; Skills updates cards in place (scroll kept), whole row ticks; Quick help tiles
+  are QToolButtons (keyboard); priority cards take Enter/Space; Search rows fit the list width
+  (`_fit_rows`), snippets `plain()` (markdown/table marks out, ≤220 chars), help text 27/15/45 GB; map info
+  panel under the map on phone; chat titles elided; phone sections in 2 columns.
+- `tests/test_theme.py`: contrast (text 4.5, marks 3 on every surface, both themes), template tokens, no
+  hex in ui strings, no emoji in ui strings (status marks excepted), every icon name exists, rendered
+  button heights (subprocess, offscreen) desktop dark/light + phone. Screenshot harness:
+  scratchpad/uishots/shoot.py <out> desktop|phone dark|light (also shoots a live theme switch).
+
+## Map data bootstrap (2026-12-02, owner: "prep the bootstrap with the map settings and sources")
+- `tools/bootstrap_map.py` rewritten: `MapSettings` → map/map_settings.json (card_gb, world_heights_level
+  None=auto 6 for ≤16 GB else 7, local_heights_level 12, area {name,lat,lon,radius_km}, countries,
+  local_osm, climate, all_places). Parts: world (Natural Earth GeoJSON pinned v5.1.2 from
+  raw.githubusercontent, jsDelivr mirror → map/vector/), places (GeoNames cities15000 + country files,
+  KEEP_FEATURES springs/wells/peaks/huts… → map/locations.db, same schema the MapEngine reads), heights
+  (terrarium tiles z0..level → map/heights.sqlite, 16 workers, resumable), local (area tiles to level 12
+  + Overpass → map/local.sqlite points/shapes, mirrors overpass-api.de / kumi), climate (figshare API
+  article 6396959 → keeps present_0p083.tif + legend). `check_card` uses make_portable.card_limit_gib vs
+  folder size + `estimate()`. Zips deleted after unpacking; CREDITS.txt written. `/map/` gitignored.
+- `core/app/map_heights.py`: decode_terrarium (QImage, no Pillow), pack/unpack (whole m, clip -450..9000,
+  row delta, zlib — lossless at 1 m; world level 7 ≈ 0.25 GB, 6 ≈ 0.12 GB measured on 80 tiles/level),
+  tile_of / tiles_for_box / box_around, open_store, height_at (closest zoom).
+- `assets/map/world_50m.json.gz` (0.22 MB, committed): 50m land/lakes/rivers/borders, 0.01° steps,
+  delta-coded rings — `--pack-builtin`. Checked by drawing it (scratchpad/builtin_world.png).
+- Sandbox reaches GitHub raw + s3.amazonaws.com (tested for real: z0–4 world + a 5 km close-up of
+  Snowdon, 48 MB); GeoNames, Overpass, figshare are blocked here → tested via a local server
+  (tests/test_bootstrap_map.py, 13 tests). Terrain data smooths peaks (Snowdon reads 1037–1040 m vs 1085).
+- NOT done yet: the map screen still draws the old shapefile path / rough continents — next step is the
+  renderer (built-in world first, then vectors/heights/local on a thread as you zoom).
+
+## Getting around, library mind map, globe, themes (2026-12-02, owner approved the mockups: "that is sick")
+- Info panel: `Sidebar.close_requested` (× in its "Your situation" heading), Ctrl+I → `_toggle_sidebar`;
+  `config.info_open` (None = open once there's data) saved on every desktop toggle.
+- Chats: `chats_panel._group` → Today/Yesterday/This week/Earlier heading rows (NoItemFlags, no UserRole;
+  `_menu` ignores them). `ui/chat/chat_switcher.ChatSwitcher` (Ctrl+K): every chat tab's `all_chats(query)`
+  (skips wikipedia/review/messages), newest first, ≤60, `_snippet` = matching line (not the title);
+  Up/Down/Enter via eventFilter on the box. `MainWindow._step_chat` (Alt+Up/Down), `_open_chat_in(tab, chat)`.
+- Answers save `history[-1]["sources"]` (titles + pages) in `_on_response_done`.
+- Library mind map: `core/library/library_map.py` (no Qt): `book_counts` (index `books` table — written
+  by `LibraryIndex.build` since today; old index → GROUP BY, 0.65 s at 25k), `build(tabs, counts,
+  title_for, notes, docs, wiki_articles, cross_tab)` → Node tree (folder named after a section goes there
+  first, then the first section in SECTION_ORDER reading it; CROSS_TAB → "Every section"; one-book folders
+  flattened; branch index per top branch), `chapters(texts)` via librarian._HEADING_MARK + `chapter_label`
+  (stops at running text / list numbers / "-" / "Label:"), `used_in(tab_manager, title)`.
+  `ui/panels/library_map.py`: `MindMap` (QGraphicsView, two-sided tree, cubic lines in `theme.branch(i)`,
+  `_Card` painted with `theme.qfont`), `LibraryMapPanel` (Find / zoom / fit / collapse + `_Details`).
+  `ui/panels/library_panel.LibraryPanel` = QTabBar Search | Mind map over WikiSearchWidget + map; it IS
+  `MainWindow._wiki_widget` (loaders `_library_tree/_library_chapters/_library_used`). Section still named
+  "Search" — owner hasn't decided on renaming it Library. 154 cards draw in ~45 ms.
+- Themes: THEMES + THEME_INFO {label, base (map colours), font SANS|MONO, retro}: dark, light,
+  contrast_dark, contrast_light, terminal, crt; `@font_family` in style.qss; BRANCHES per theme (≥3:1).
+  `ui/crt_overlay.CrtOverlay(main window)`: scan lines + darker corners when `theme.scanlines()` (retro
+  theme and `config.scanlines`). Curved glass was tried and removed (owner: "nah"). `_icon_file` returns ""
+  with no QGuiApplication (a test aborted making a QPixmap).
+- Globe: `ui/dialogs/globe_view.GlobeWidget` (orthographic, numpy; built-in world_50m; points behind pushed
+  to the rim; solid = gradient sea + land + shine, wireframe = graticule 15°, coasts accent, rivers branch(2),
+  borders dashed). MapWidget: QTabBar Flat map | Globe over a QStackedWidget; `config.globe_style`
+  (Settings → Appearance). Flat map still the old renderer (next step).
+- Tests: tests/test_navigation.py (9), test_theme sizes include the mind map and switcher.
+
 ## Conventions (owner's standing preferences)
 - Colour never on text — use left bars, borders, small bar widgets. No pills/badges.
 - Dark dialog backdrops; plain, short wording in the UI.
@@ -340,8 +442,9 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   `stop()` bumps a generation counter and terminates only our own player process.
 
 ## UI (redesigned 2026-11-09)
-- `ui/style.qss` is the single source of look: navy palette from the icon (#11131a window, #1d212c card,
-  #2b3040 border), neutral text, amber #f0a500 only in bars/borders/fills.
+- `ui/theme.py` + the `ui/style.qss` template are the single source of look (see "UI redesign to the
+  owner's guidelines" above): navy dark theme from the icon plus a light one, neutral text, amber only in
+  bars/borders/fills.
   `QLabel { background: transparent }`. Small square buttons need `padding: 0`.
 - Layout: header (☰ `_chats_btn` → `_toggle_chats`, logo, name, day; Situation check, Skills, Map,
   Info, Settings, More ▾) / splitter: `NavPanel` (ui/chat/nav_panel.py: Quick help, Sections list, then the

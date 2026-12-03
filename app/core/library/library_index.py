@@ -108,9 +108,12 @@ class LibraryIndex:
                    "tokenize='porter unicode61')")
         n = 0
         batch = []
+        books: Dict[tuple, int] = {}            # (folder, source) → passages, for the mind map
         for c in chunks:
             if c.get("domain") in SKIP or not c.get("content"):
                 continue
+            key = (c.get("domain", ""), c.get("source", ""))
+            books[key] = books.get(key, 0) + 1
             batch.append((c["content"], c.get("domain", ""), c.get("source", ""),
                           int(c.get("page_num", 0) or 0)))
             if len(batch) >= 2000:
@@ -123,6 +126,10 @@ class LibraryIndex:
             db.executemany("INSERT INTO passages VALUES (?,?,?,?)", batch)
             n += len(batch)
         db.execute("INSERT INTO passages(passages) VALUES('optimize')")
+        # Each book's passage count, kept beside the index: the library mind map
+        # opens instantly instead of counting 25,000+ passages (0.65 s) each time
+        db.execute("CREATE TABLE books (domain TEXT, source TEXT, n INTEGER)")
+        db.executemany("INSERT INTO books VALUES (?,?,?)", [(d, s_, k) for (d, s_), k in books.items()])
         db.execute("INSERT INTO meta VALUES ('signature', ?)", (signature or f"built:{int(time.time())}",))
         db.execute("INSERT INTO meta VALUES ('count', ?)", (str(n),))
         db.commit()

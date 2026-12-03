@@ -62,8 +62,9 @@ def main():
     # Load config
     config = Config.load()      # what was chosen in Settings last time
 
-    # Apply global stylesheet
-    app.setStyleSheet(load_stylesheet())
+    # The look: dark or light (Settings → Appearance), text size, then the style sheet
+    from ui import theme
+    theme.apply(app, config.theme, config.text_scale, config.scanlines)
 
     # Create and show main window
     window = MainWindow(config)
@@ -73,14 +74,6 @@ def main():
 
 
 APP_ICON = os.path.join("assets", "icon.png")
-
-
-def load_stylesheet():
-    style_path = os.path.join("ui", "style.qss")
-    if os.path.exists(style_path):
-        with open(style_path, "r") as f:
-            return f.read()
-    return ""
 
 
 if __name__ == "__main__":

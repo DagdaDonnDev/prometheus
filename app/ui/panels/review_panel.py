@@ -16,6 +16,7 @@ from PySide6.QtCore import Qt, Signal
 
 from core.you import claims
 from core.app.platform_info import PHONE_LAYOUT
+from ui import icons, theme
 
 _SURE = ((0.8, "sure"), (0.65, "fairly sure"), (0.0, "not sure"))
 
@@ -55,6 +56,7 @@ class _ClaimCard(QFrame):
         self._edit = QLineEdit(claim.value)
         self._edit.setObjectName("claimEdit")
         self._edit.returnPressed.connect(self._save_edit)
+        theme.fix_height(self._edit, "row")
         self._edit.hide()
         lay.addWidget(self._edit)
 
@@ -64,14 +66,17 @@ class _ClaimCard(QFrame):
         self._accept = QPushButton("Accept")
         self._accept.setObjectName("primaryBtn")
         self._accept.clicked.connect(self._do_accept)
+        icons.put(self._accept, "check", "on_accent")
         self._editbtn = QPushButton("Edit")
+        icons.put(self._editbtn, "pencil")
         self._editbtn.clicked.connect(self._start_edit)
         reject = QPushButton("Reject")
         reject.setObjectName("quietBtn")
         reject.clicked.connect(self._do_reject)
+        icons.put(reject, "x")
         for b in (self._accept, self._editbtn, reject):
             b.setCursor(Qt.PointingHandCursor)
-            b.setFixedHeight(34)
+            theme.fix_height(b, "row")
             row.addWidget(b)
         row.addStretch()
         lay.addLayout(row)
@@ -122,10 +127,9 @@ class ReviewPanel(QWidget):
         self._lay.setContentsMargins(m, 24, m, 24)
         self._lay.setSpacing(12)
 
-        title = QLabel("Things to confirm")
-        title.setObjectName("reviewTitle")
-        self._lay.addWidget(title)
-        intro = QLabel("What you've said about yourself, waiting for you. "
+        # Same name as in the menu
+        self._lay.addWidget(icons.heading("Review", "list-checks", step="heading"))
+        intro = QLabel("Things to confirm: what you've said about yourself, waiting for you. "
                        "Nothing here is used until you accept it.")
         intro.setObjectName("reviewIntro")
         intro.setWordWrap(True)
@@ -145,7 +149,8 @@ class ReviewPanel(QWidget):
         self._accept_all = QPushButton("Accept all")
         self._accept_all.setObjectName("quietBtn")
         self._accept_all.setCursor(Qt.PointingHandCursor)
-        self._accept_all.setFixedHeight(34)
+        theme.fix_height(self._accept_all, "row")
+        icons.put(self._accept_all, "list-checks")
         self._accept_all.clicked.connect(self._do_accept_all)
         self._lay.addWidget(self._accept_all, 0, Qt.AlignLeft)
         self._lay.addStretch()

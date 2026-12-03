@@ -556,6 +556,11 @@ def note_count() -> int:
     return len(_own_notes())
 
 
+def note_titles() -> List[str]:
+    """Your own notes' titles, A to Z (the library mind map lists them)."""
+    return sorted((title for _, title, _ in _own_notes().values()), key=str.lower)
+
+
 _WORD = re.compile(r"[a-z0-9']{3,}")
 
 
