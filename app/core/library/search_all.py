@@ -77,6 +77,7 @@ def search_books(query: str, knowledge, n: int = 10) -> List[Dict]:
             "snippet": _snippet(c.get("content", ""), query),
             "content": c.get("content", ""),
             "domain": domain,
+            "key": source,
             "page": page,
             "image": page_image(domain, source, page),
             "path": str(f) if f else "",

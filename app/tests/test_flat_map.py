@@ -183,3 +183,66 @@ class TestDrawing(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestReliefDetail(unittest.TestCase):
+    """Owner, 2026-12-03: "missing so much details on height map wise, like ireland just looks flat"."""
+
+    def test_coarse_heights_are_enlarged_smoothly_not_in_blocks(self):
+        from core.app.map_layers import enlarge
+        piece = np.array([[0.0, 100.0], [100.0, 200.0]])
+        big = enlarge(piece, 4)
+        self.assertEqual(big.shape, (8, 8))
+        self.assertEqual(big[0, 0], 0.0)
+        self.assertEqual(big[-1, -1], 200.0)
+        steps = np.diff(big[3])                           # along a row: a slope, not one jump
+        self.assertTrue((steps >= 0).all())
+        self.assertGreater((steps > 0).sum(), 2)
+
+    def test_low_hills_get_their_own_colours(self):
+        from core.app.map_layers import height_tint
+        t = height_tint(np.array([0.0, 100.0, 300.0, 1000.0, 3000.0]))
+        self.assertEqual(t[0], 0.0)
+        self.assertGreater(t[1], 0.25)                    # 100 m is already well on the way
+        self.assertGreater(t[2] - t[1], 0.15)             # 100 → 300 m reads as a change
+        self.assertAlmostEqual(float(t[-1]), 1.0, places=5)
+
+
+class TestGlobe(unittest.TestCase):
+    """Owner: "left clicking doesnt work for the globe", "the globe is laggy"."""
+
+    def test_clicking_the_globe_finds_the_spot(self):
+        _app()
+        from ui.dialogs.globe_view import GlobeWidget
+        g = GlobeWidget()
+        g.resize(800, 600)
+        g.face(53.0, -8.0)
+        self.assertEqual(g.lat_lon_at(400, 300), (53.0, -8.0))
+        self.assertIsNone(g.lat_lon_at(5, 5))             # off the ball
+        lat, lon = g.lat_lon_at(400, 250)                 # above the centre: further north
+        self.assertGreater(lat, 53.0)
+        got = []
+        g.location_clicked.connect(lambda a, b: got.append((a, b)))
+        from PySide6.QtCore import QEvent, QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        at = QPointF(400, 300)
+        g.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, at, at, Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+        g.mouseReleaseEvent(QMouseEvent(QEvent.MouseButtonRelease, at, at, Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+        self.assertEqual(got, [(53.0, -8.0)])
+        self.assertEqual(g.marker, (53.0, -8.0))
+
+    def test_paths_are_built_in_one_go(self):
+        _app()
+        import time
+        from ui.dialogs.globe_view import GlobeWidget, path_from
+        p = path_from(np.array([0.0, 10, 10]), np.array([0.0, 0, 10]), np.array([True, False, False]))
+        self.assertEqual(p.elementCount(), 3)
+        g = GlobeWidget()
+        g.resize(800, 600)
+        g.show()
+        g.repaint()
+        t = time.perf_counter()
+        for _ in range(5):
+            g.lon0 += 10
+            g.repaint()
+        self.assertLess((time.perf_counter() - t) / 5, 0.1)      # was ~0.12 s a frame point by point

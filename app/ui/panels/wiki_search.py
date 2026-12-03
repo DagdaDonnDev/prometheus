@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
     QFrame,
 )
 from PySide6.QtCore import Qt, QThread, Signal, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices
 
 from core.app.platform_info import PHONE_LAYOUT
 from core.library import wiki_lookup
@@ -101,6 +100,7 @@ class _GroupHeader(QLabel):
 class WikiSearchWidget(QWidget):
     ask_about = Signal(str)       # a subject → ask the chat tab about it
     ask_in = Signal(str, str)     # (book folder, subject) → ask the section that reads that folder
+    read_book = Signal(str, str, str, str, int)   # file, title, folder, source key, page → the reader
 
     def __init__(self, knowledge=None, parent=None):
         super().__init__(parent)
@@ -163,13 +163,12 @@ class WikiSearchWidget(QWidget):
             back.clicked.connect(lambda: self._stack.setCurrentIndex(0))
             bar.addWidget(back)
         bar.addStretch()
-        self._open_book = QPushButton("Open the book")
+        self._open_book = QPushButton("Read the book")
         self._open_book.setObjectName("navBtn")
-        icons.put(self._open_book, "external-link")
+        icons.put(self._open_book, "book-open")
         theme.fix_height(self._open_book, "action")
         self._open_book.hide()
-        self._open_book.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self._current_file)))
+        self._open_book.clicked.connect(lambda: self.read_book.emit(*self._current_book))
         bar.addWidget(self._open_book)
         self._ask = QPushButton("Ask about this")
         self._ask.setObjectName("primaryBtn")
@@ -348,5 +347,8 @@ class WikiSearchWidget(QWidget):
         self._current_title = self._box.text().strip() or r["title"]
         self._current_file = r.get("path", "")
         self._current_domain = r.get("domain", "") if r.get("kind") == "book" else ""
-        self._open_book.setVisible(bool(self._current_file) and not PHONE_LAYOUT)
+        # The book opens in the reader (in the app, at this page) — phone too
+        self._current_book = (self._current_file, r.get("book_title") or r.get("title", ""),
+                              self._current_domain, r.get("key", ""), int(r.get("page") or 0))
+        self._open_book.setVisible(r.get("kind") == "book" and bool(self._current_file or r.get("key")))
         self._ask.setEnabled(True)

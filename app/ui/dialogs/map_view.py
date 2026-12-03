@@ -276,6 +276,7 @@ class MapWidget(QWidget):
         from PySide6.QtWidgets import QStackedWidget
         from ui.dialogs.globe_view import GlobeWidget
         self.globe = GlobeWidget(self.globe_style)
+        self.globe.location_clicked.connect(self._on_globe_clicked)
         self.views = QStackedWidget()
         self.views.addWidget(self.canvas)
         self.views.addWidget(self.globe)
@@ -374,6 +375,13 @@ class MapWidget(QWidget):
         self.globe.update()
 
     def _on_location_clicked(self, lat: float, lon: float):
+        self.globe.set_marker(lat, lon)
+        self.info_panel.update_location(lat, lon)
+
+    def _on_globe_clicked(self, lat: float, lon: float):
+        """A spot clicked on the globe: the same panel, and the flat map marks it too."""
+        self.canvas.set_marker(lat, lon)
+        self.canvas.go_to(lat, lon)
         self.info_panel.update_location(lat, lon)
 
     def _toggle_grid(self):

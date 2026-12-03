@@ -240,14 +240,19 @@ class NavPanel(QFrame):
         tab = self.tab_manager.get_tab(tab_id) if hasattr(self.tab_manager, "get_tab") else \
             next((t for t in self.tab_manager.tabs if t.id == tab_id), None)
         chat_section = tab is not None and tab_id not in NOT_CHATS
+        if not PHONE_LAYOUT and not chat_section and not self.column.isHidden() \
+                and self.width() > self._rail.width() + 100:
+            self._open_width = self.width()                       # back to this width afterwards
         self.column.setVisible(chat_section)
         # Desktop: just the rail when there's no chat list, so the screen beside gets the room
         if not PHONE_LAYOUT:
             if chat_section:
                 self.setMinimumWidth(56 + 240)
                 self.setMaximumWidth(56 + 300)
+                self._fit_splitter(getattr(self, "_open_width", 310))
             else:
                 self.setFixedWidth(self._rail.width())
+                self._fit_splitter(self._rail.width())
         if not chat_section:
             self._showing = None
             return
@@ -257,6 +262,39 @@ class NavPanel(QFrame):
         words = blurb(tab)
         self._head_blurb.setText(words)
         self._head_blurb.setVisible(bool(words))
+
+    def _fit_splitter(self, width: int):
+        """The window's splitter keeps a slot per pane: resize ours, and give
+        (or take) the difference to the widest pane showing — otherwise a
+        blank strip was left where the chat column had been. Done once the
+        window has finished swapping screens (the map or the chat), so the
+        room goes to the one that's actually showing."""
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QSplitter
+
+        def fit():
+            sp = self.parentWidget()
+            if not isinstance(sp, QSplitter):
+                return
+            sizes = sp.sizes()
+            i = sp.indexOf(self)
+            if i < 0 or sizes[i] == width:
+                return
+            others = [j for j in range(len(sizes)) if j != i and not sp.widget(j).isHidden()]
+            if not others:
+                return
+            widest = max(others, key=lambda j: sizes[j])
+            total = sum(sizes[j] for j in others) + sizes[i]
+            sizes[i] = width
+            for j in others:
+                if j != widest:
+                    sizes[j] = max(sizes[j], sp.widget(j).minimumWidth())
+            sizes[widest] = max(0, total - width - sum(sizes[j] for j in others if j != widest))
+            for j in range(len(sizes)):
+                if j != i and sp.widget(j).isHidden():
+                    sizes[j] = 0
+            sp.setSizes(sizes)
+        QTimer.singleShot(0, fit)
 
     # ── Same API as the old TabBar ─────────────────────────────────────────
 

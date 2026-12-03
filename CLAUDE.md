@@ -477,6 +477,33 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   PowerShell and voice_manager's Piper now quiet too. Test scans core/ui for unquiet subprocess calls.
   Not checked on real Windows here.
 
+## Reader, map in the window, globe, relief (2026-12-03, owner: "a pdf viewer in the app", "like a book",
+## "globe is laggy, why a whole new window", "left click doesn't work on the globe", "Ireland looks flat")
+- `core/library/book_pages.py`: `open_book(path, domain, source)` → PdfPages (PyMuPDF, per-thread doc,
+  render(i, width_px) → QImage, find → page-fraction boxes) | ImagePages (ingest's `_images/<source>_pNNN.jpg`,
+  numeric order) | TextPages (QTextDocument A5 pages, UI thread). `last_page/remember_page` memory/reading.json.
+- `ui/panels/book_reader.BookReader`: `_Painter` QThread (LifoQueue) + LRU 12; `_Spread` paints 1 or 2 pages
+  (two_up: desktop, not zoomed, room; spreads [None,0], [1,2], …), shadow, fold, highlights (Multiply),
+  page numbers; click halves / swipe / wheel / keys turn; find scans 25 pages per tick. Opened inside
+  `LibraryPanel.open_book` (stack page, views hidden, `back=close_book`, Esc). Search "Read the book" →
+  `WikiSearchWidget.read_book(file, title, domain, key, page)`; search_all results carry "key".
+  `theme.PAPER` + `paper_color` (#rrggbbaa → QColor order; plain QColor("#rrggbbaa") read it as ARGB).
+- Map inside the window: `MainWindow._show_map` (created once at splitter index 1, `_hide_map_panel` from
+  _load_tab / wiki / review; Map header button checkable). NavPanel `show_section(None)` hides the column
+  and `_fit_splitter(width)` (deferred, gives/takes from the widest visible pane, hidden panes 0) — the
+  splitter kept the old 310 px slot as a blank strip. `_open_width` remembered before hiding.
+- Globe: `joined_layer(name)` (rings end to end + starts mask, "grid" too), `path_from(xs, ys, move)` builds a
+  QPainterPath from bytes via QDataStream (keep the QByteArray alive — a temporary segfaulted); lines =
+  front points, new stroke at starts/after hidden; areas = rings with any front point, OddEven; points
+  rounded to 1 px (2 px while dragging) and repeats dropped. 127 → 39 ms solid, 107 → 13 ms wireframe.
+  `lat_lon_at` (inverse orthographic) → `location_clicked` → MapWidget `_on_globe_clicked`; `marker`.
+- Relief: `map_layers.enlarge` (bilinear; np.repeat blocks made flat terraces), `height_tint` (log1p(h/40)
+  over 3000 m), hillshade exaggeration max(2, 36/(1+z)); `_relief` 3 stops land → upland → highland
+  (MAP "upland" added), lit = base × (1 + k·(shade − sin 45°)).
+- Message ⋯ hover button removed (showing it narrowed the bubble → text re-wrapped under the pointer).
+- Owner's 44 s reply (2026-12-03 tooltip): prep 83 ms, load 53 ms, reading 1,235 tokens 20.6 s (~60 tok/s =
+  CPU, not the RTX 5070), writing 452 tokens 26 s for a ~40-word reply (hidden thinking: plain qwen3:4b).
+
 ## Conventions (owner's standing preferences)
 - Colour never on text — use left bars, borders, small bar widgets. No pills/badges.
 - Selected / checked / chosen = `@raised` fill + amber icon (owner's option 4 of 4, 2026-12-03), never

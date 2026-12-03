@@ -165,35 +165,48 @@ class MainWindow(QMainWindow):
             self._say(f"PDF generation failed: {e}", 5000)
 
     def _show_map(self):
-        """Show the world map in a dialog."""
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Map")
-        size_dialog(dialog, 900, 600, 1100, 700)
+        """
+        The Map, inside the window in place of the conversation (it used to
+        open a window of its own). The Map button again, or any section in
+        the rail, goes back.
+        """
+        if getattr(self, "_map_widget", None) is not None and self._map_widget.isVisible():
+            self._load_tab(self.tab_manager.active_tab_id)        # the Map button again: back
+            return
+        if PHONE_LAYOUT and self.nav.isVisible():
+            self.nav.hide()
+            self._chats_btn.setChecked(False)
+        self._hide_messages_panel()
+        self._hide_wiki_panel()
+        self._hide_review_panel()
+        first = getattr(self, "_map_widget", None) is None
+        if first:
+            self._map_widget = MapWidget(self.map_engine, self, globe_style=self.config.globe_style,
+                                         grid=self.config.map_grid)
+            self._map_widget.navigate_to_tab.connect(
+                lambda tab_id, query: (self._load_tab(tab_id), self._on_send(query)))
+            self._map_widget.location_set.connect(self._set_my_location)
+            self._map_widget.grid_changed.connect(self._remember_grid)
+            self.splitter.insertWidget(1, self._map_widget)
+        self._map_widget.globe.style_name = self.config.globe_style       # Settings may have changed it
+        self._chat_pane.hide()
+        self.input_bar.hide()
+        self.nav.show_section(None)                                       # no chat list beside the map
+        self._map_widget.show()
+        if first:
+            # Centre on where they are: the spot they set on the map, else the place they named
+            here = self._my_point()
+            if here:
+                self._map_widget.go_to_location(*here)
+        if getattr(self, "_map_btn", None):
+            self._map_btn.setChecked(True)
+        self.setWindowTitle(f"{self.config.assistant_name or 'Prometheus'} — Map")
 
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(0, 0, 0, 0)
-
-        map_widget = MapWidget(self.map_engine, dialog, globe_style=self.config.globe_style,
-                               grid=self.config.map_grid)
-        map_widget.navigate_to_tab.connect(
-            lambda tab_id, query: (
-                dialog.accept(),
-                self._load_tab(tab_id),
-                self._on_send(query)
-            )
-        )
-        map_widget.location_set.connect(self._set_my_location)
-        map_widget.grid_changed.connect(self._remember_grid)
-
-        # Centre on where they are: the spot they set on the map, else the place they named
-        here = self._my_point()
-        if here:
-            map_widget.go_to_location(*here)
-
-        layout.addWidget(map_widget)
-        from ui.layout_helpers import close_row
-        layout.addWidget(close_row(dialog))
-        dialog.exec()
+    def _hide_map_panel(self):
+        if getattr(self, "_map_widget", None) is not None:
+            self._map_widget.hide()
+        if getattr(self, "_map_btn", None):
+            self._map_btn.setChecked(False)
 
     def _my_point(self):
         """(lat, lon) of where they are: set on the Map, else the place they named, else None."""
@@ -458,7 +471,8 @@ class MainWindow(QMainWindow):
                           self._show_assessment, icon="clipboard-check")
             header_button("Skills", f"Rebuild progress — {self._skill_count()} skills",
                           self._show_skill_tree, icon="layers")
-            header_button("Map", "Offline world map", self._show_map, icon="map")
+            self._map_btn = header_button("Map", "Offline world map", self._show_map, checkable=True,
+                                          icon="map")
         self._sidebar_btn = header_button("Info", "Show or hide your situation panel (Ctrl+I)",
                                           self._toggle_sidebar, checkable=True, icon="panel-right")
         header_button("Settings", "Name, model, voice", self._show_settings, icon="settings")
@@ -743,6 +757,7 @@ class MainWindow(QMainWindow):
         self._hide_messages_panel()
         self._hide_wiki_panel()
         self._hide_review_panel()
+        self._hide_map_panel()
         self.chat_view.load_tab(tab)
         self._stop_editing()
         self.chats_panel.show()               # chat sections list their chats in the menu
@@ -819,7 +834,7 @@ class MainWindow(QMainWindow):
         opening = self.nav.isHidden()
         if PHONE_LAYOUT:
             if opening:
-                for w in (self._chat_pane, self.sidebar,
+                for w in (self._chat_pane, self.sidebar, getattr(self, "_map_widget", None),
                           getattr(self, "_wiki_widget", None), getattr(self, "_review_widget", None)):
                     if w is not None:
                         w.hide()
@@ -894,6 +909,7 @@ class MainWindow(QMainWindow):
         from ui.panels.library_panel import LibraryPanel
         self._hide_messages_panel()
         self._hide_review_panel()
+        self._hide_map_panel()
         if not hasattr(self, "_wiki_widget"):
             self._wiki_widget = LibraryPanel(self.knowledge, self._library_tree,
                                              self._library_chapters, self._library_used)
@@ -956,6 +972,7 @@ class MainWindow(QMainWindow):
         from ui.panels.review_panel import ReviewPanel
         self._hide_messages_panel()
         self._hide_wiki_panel()
+        self._hide_map_panel()
         if not hasattr(self, "_review_widget"):
             self._review_widget = ReviewPanel(self.memory)
             self._review_widget.changed.connect(self._on_review_changed)

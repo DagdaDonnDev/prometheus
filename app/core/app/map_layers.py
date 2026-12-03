@@ -222,8 +222,7 @@ class Layers:
                     return None
                 ox, oy = (x - ((x >> shift) << shift)) * size, (y - ((y >> shift) << shift)) * size
                 piece = h[oy:oy + size, ox:ox + size]
-                rep = 256 // size
-                return np.repeat(np.repeat(piece, rep, axis=0), rep, axis=1)
+                return enlarge(piece, 256 // size)
             return None
         finally:
             db.close()
@@ -351,11 +350,34 @@ def summary(map_dir: Path = MAP_DIR) -> str:
 
 # ── Shaded relief ──────────────────────────────────────────────────────────
 
+def enlarge(piece: np.ndarray, rep: int) -> np.ndarray:
+    """A coarse piece of heights blown up smoothly (bilinear). Copying each
+    value into a block (as it used to) made hills into flat terraces with
+    sharp steps — the shading saw no slope inside each block, so a zoomed-in
+    Ireland looked flat."""
+    n = piece.shape[0]
+    pos = np.clip((np.arange(n * rep) + 0.5) / rep - 0.5, 0, n - 1)
+    i0 = np.floor(pos).astype(int)
+    i1 = np.minimum(i0 + 1, n - 1)
+    f = (pos - i0)[:, None]
+    rows = piece[i0] * (1 - f) + piece[i1] * f                 # down
+    g = (pos - i0)[None, :]
+    return rows[:, i0] * (1 - g) + rows[:, i1] * g              # across
+
+
+def height_tint(h: np.ndarray) -> np.ndarray:
+    """0 (sea level) … 1 (3,000 m+), spread so the first few hundred metres
+    count most: 100 m ≈ 0.3, 300 m ≈ 0.5, 1,000 m ≈ 0.75. (A straight 0–2,500 m
+    scale gave almost all of Ireland and Britain the same colour.)"""
+    return np.clip(np.log1p(np.maximum(h, 0) / 40.0) / math.log1p(3000 / 40.0), 0, 1)
+
+
 def hillshade(h: np.ndarray, z: int, lat: float, azimuth: float = 315.0, altitude: float = 45.0) -> np.ndarray:
     """Light from the north-west on the heights: 0 (dark) … 1 (lit), 0.7 ≈ flat.
-    Zoomed out, slopes are exaggerated so mountain ranges still show."""
+    Slopes are exaggerated — a lot zoomed out, less close in — so hill country
+    like Wicklow or Kerry shows, not just the Alps."""
     metres_per_px = 40075016.0 * max(0.05, math.cos(math.radians(lat))) / (256 * 2 ** z)
-    exaggerate = max(1.0, 12.0 / (1 + z))
+    exaggerate = max(2.0, 36.0 / (1 + z))
     # (the usual hillshade: rows run south, columns east)
     d_row, d_col = np.gradient(h.astype(np.float32) * exaggerate, metres_per_px)
     slope = math.pi / 2 - np.arctan(np.hypot(d_row, d_col))

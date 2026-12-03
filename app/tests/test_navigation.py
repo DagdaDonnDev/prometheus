@@ -197,10 +197,11 @@ if __name__ == "__main__":
 class TestReadIt(unittest.TestCase):
     """Owner, 2026-12-03: "on the library clicking read it should just open the pure pdf"."""
 
-    def test_read_it_opens_the_book_file_itself(self):
+    def test_read_it_opens_the_book_in_the_reader_here(self):
+        """Owner, 2026-12-03: "install a pdf viewer onto the app itself" — "like a book"."""
         _app()
         from pathlib import Path
-        from unittest import mock
+        import pymupdf
         from core.library import search_all
         from ui.panels.library_panel import LibraryPanel
         old = os.getcwd()
@@ -209,22 +210,74 @@ class TestReadIt(unittest.TestCase):
         search_all._files.clear()
         try:
             Path("knowledge_base/survival").mkdir(parents=True)
-            Path("knowledge_base/survival/Bushcraft Basics.pdf").write_bytes(b"%PDF-1.4")
+            doc = pymupdf.open()
+            for i in range(9):
+                doc.new_page().insert_text((72, 72), f"Page {i + 1}: a tourniquet stops bleeding" if i == 6
+                                           else f"Page {i + 1}")
+            doc.save("knowledge_base/survival/Bushcraft Basics.pdf")
             panel = LibraryPanel(None, lambda: None, lambda *a: [], lambda *a: [])
-            opened = []
-            with mock.patch("PySide6.QtGui.QDesktopServices.openUrl",
-                            side_effect=lambda url: opened.append(url.toLocalFile()) or True):
-                panel._read("b:survival/bushcraft_basics", "Bushcraft Basics")
-                self.assertEqual([Path(p).name for p in opened], ["Bushcraft Basics.pdf"])
-                # No file for it (a note): the Search view looks it up instead
-                panel.views.setCurrentIndex(1)
-                panel._read("n:Water notes", "Water notes")
-                self.assertEqual(len(opened), 1)
-                self.assertEqual(panel.views.currentIndex(), 0)
-                self.assertEqual(panel.search._box.text(), "Water notes")
+            panel.resize(1200, 800)
+            panel._read("b:survival/bushcraft_basics", "Bushcraft Basics")
+            r = panel.reader
+            self.assertIsNotNone(r)
+            self.assertIs(panel.stack.currentWidget(), r)
+            self.assertTrue(panel.views.isHidden())
+            self.assertEqual(r.pages.count, 9)
+            self.assertEqual(r.spread(), [None, 0])              # an open book: page 1 alone on the right
+            r.turn(1)
+            self.assertEqual(r.spread(), [1, 2])
+            r.turn(-1)
+            self.assertEqual(r.spread(), [None, 0])
+            r._find.setText("tourniquet")
+            r._find_next(1)
+            for _ in range(20):
+                QApplication_process()
+            self.assertEqual(r._found, [6])
+            self.assertIn(6, r.spread())
+            self.assertTrue(r.hits[6])
+            panel.close_book()                                   # ‹ Library
+            self.assertIsNone(panel.reader)
+            self.assertFalse(panel.views.isHidden())
+            # It remembers where you were
+            from core.library import book_pages
+            self.assertEqual(book_pages.last_page(str(Path("knowledge_base/survival/Bushcraft Basics.pdf"))), 6)
+            # No file for it (a note): the Search view looks it up instead
+            panel.views.setCurrentIndex(1)
+            panel._read("n:Water notes", "Water notes")
+            self.assertIsNone(panel.reader)
+            self.assertEqual(panel.views.currentIndex(), 0)
+            self.assertEqual(panel.search._box.text(), "Water notes")
         finally:
             os.chdir(old)
             search_all._files.clear()
+
+    def test_text_guides_and_page_pictures_open_as_pages_too(self):
+        _app()
+        from pathlib import Path
+        from core.library import book_pages
+        tmp = Path(tempfile.mkdtemp())
+        guide = tmp / "soap.md"
+        guide.write_text("# Soap\n\n" + "Mix the lye into the water, never the other way round. " * 400)
+        pages = book_pages.open_book(str(guide))
+        self.assertIsInstance(pages, book_pages.TextPages)
+        self.assertGreater(pages.count, 2)
+        self.assertFalse(pages.render(0, 400).isNull())
+        self.assertTrue(any(pages.find(i, "lye") for i in range(pages.count)))
+        # No PDF reader on this device (the phone): the page pictures ingest saved
+        imgs = tmp / "kb" / "survival" / "_images"
+        imgs.mkdir(parents=True)
+        from PySide6.QtGui import QImage, QColor
+        for n in (1, 2, 10):
+            im = QImage(60, 80, QImage.Format_RGB32)
+            im.fill(QColor("white"))
+            im.save(str(imgs / f"sas_p{n:03d}.jpg"))
+        found = book_pages.page_pictures("survival", "sas", kb=tmp / "kb")
+        self.assertEqual([f.name for f in found], ["sas_p001.jpg", "sas_p002.jpg", "sas_p010.jpg"])
+
+
+def QApplication_process():
+    from PySide6.QtWidgets import QApplication
+    QApplication.processEvents()
 
 
 class TestRemovingSections(unittest.TestCase):

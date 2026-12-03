@@ -40,7 +40,7 @@ CACHE_TILES = 160            # ~40 MB of finished tiles kept
 def _colours() -> dict:
     """The theme's map colours, read once per tile batch (on the UI thread)."""
     base = theme.THEME_INFO[theme.state.name]["base"]
-    c = {k: theme.map_color(k) for k in ("ocean", "land", "river", "lake", "border", "text", "highland",
+    c = {k: theme.map_color(k) for k in ("ocean", "land", "river", "lake", "border", "text", "highland", "upland",
                                           "ice", "wood", "road", "road_edge", "track")}
     c["water_point"] = QColor(theme.branch(2))
     c["shelter"] = QColor(theme.color("accent"))
@@ -146,13 +146,18 @@ def _pen(colour, width: float) -> QPen:
 
 
 def _relief(h: np.ndarray, z: int, lat: float, c: dict) -> QImage:
-    """Heights → land coloured lowland-to-highland, with light from the north-west."""
-    low, high = c["land"], c["highland"]
-    t = np.clip(h / 2500.0, 0, 1)[..., None]
-    base = (np.array([low.red(), low.green(), low.blue()]) * (1 - t) +
-            np.array([high.red(), high.green(), high.blue()]) * t)
+    """Heights → land coloured lowland → upland → highland (spread so low hills
+    show), then lit from the north-west: slopes facing the light brighter,
+    the far sides darker, flat ground as it is."""
+    stops = [np.array([k.red(), k.green(), k.blue()], dtype=np.float32)
+             for k in (c["land"], c["upland"], c["highland"])]
+    t = map_layers.height_tint(h)[..., None]
+    lower = stops[0] * (1 - np.minimum(t * 2, 1)) + stops[1] * np.minimum(t * 2, 1)
+    upper = stops[1] * (1 - np.maximum(t * 2 - 1, 0)) + stops[2] * np.maximum(t * 2 - 1, 0)
+    base = np.where(t < 0.5, lower, upper)
     shade = map_layers.hillshade(h, z, lat)[..., None]
-    lit = base * (0.55 + 0.75 * shade) if c["dark"] else base * (0.45 + 0.75 * shade)
+    flat = math.sin(math.radians(45))
+    lit = base * (1.0 + (1.5 if c["dark"] else 1.2) * (shade - flat))
     rgb = np.clip(lit, 0, 255).astype(np.uint8)
     argb = np.empty((TILE, TILE, 4), np.uint8)
     argb[..., 0], argb[..., 1], argb[..., 2], argb[..., 3] = rgb[..., 2], rgb[..., 1], rgb[..., 0], 255

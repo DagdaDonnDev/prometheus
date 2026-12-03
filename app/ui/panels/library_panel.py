@@ -2,6 +2,8 @@
 The Library section: two views of your library, switched at the top.
   Search     type and find (ui/panels/wiki_search.py — unchanged)
   Mind map   everything at a glance, branch by branch (ui/panels/library_map.py)
+And the book reader (ui/panels/book_reader.py), which opens right here in
+place of both — pages like a book — with "‹ Library" to go back.
 """
 
 from PySide6.QtCore import Signal
@@ -44,20 +46,48 @@ class LibraryPanel(QWidget):
         self.mind_map.ask.connect(self.ask_about)
         self.mind_map.open_chat.connect(self.open_chat)
         self.mind_map.read.connect(self._read)
+        self.search.read_book.connect(self.open_book)
+        self.reader = None
+
+    def open_book(self, path: str, title: str, domain: str = "", source: str = "", page: int = 0) -> bool:
+        """The book in the reader, here in the Library (page is 1-based; 0 =
+        where you left off). False when there's nothing that can be shown."""
+        from core.library import book_pages
+        from ui.panels.book_reader import BookReader
+        pages = book_pages.open_book(path, domain, source)
+        if pages is None:
+            return False
+        self.close_book()
+        self.reader = BookReader(pages, title, path, domain, start=(page - 1) if page else None,
+                                 key=path or f"{domain}/{source}", back=self.close_book)
+        self.reader.ask_about.connect(lambda d, t: self.ask_in.emit(d, t))
+        self.stack.addWidget(self.reader)
+        self.stack.setCurrentWidget(self.reader)
+        self.views.hide()
+        self.reader.view.setFocus()
+        return True
+
+    def close_book(self):
+        """‹ Library: back to the view you came from."""
+        if self.reader is not None:
+            self.reader.close_reader()
+            self.stack.removeWidget(self.reader)
+            self.reader.deleteLater()
+            self.reader = None
+        self.views.show()
+        self.stack.setCurrentIndex(self.views.currentIndex())
 
     def _read(self, node_id: str, title: str):
         """
-        'Read it' on the map → the book itself (the PDF, in whatever opens
-        PDFs on this computer). Only if there's no file to open (a note,
-        a document, a book whose file has moved) → the Search view instead.
+        'Read it' on the map → the book itself, as pages, right here. Only if
+        there's nothing to show (a note, a document, a book whose file has
+        moved) → the Search view instead, looking it up.
         """
         if node_id.startswith("b:") and "/" in node_id:
-            from PySide6.QtCore import QUrl
-            from PySide6.QtGui import QDesktopServices
             from core.library.search_all import book_file
             domain, source = node_id[2:].rsplit("/", 1)
             path = book_file(domain, source)
-            if path and path.exists() and QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.resolve()))):
+            if self.open_book(str(path) if path else "", title, domain, source):
                 return
         self.views.setCurrentIndex(0)
         self.search._box.setText(title)

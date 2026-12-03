@@ -123,10 +123,10 @@ class ImagePanel(QFrame):
 
 class MessageBubble(QFrame):
     """
-    One message. Right-click it (press and hold on a phone), or use its
-    menu button on a computer, for:
+    One message. Right-click it (press and hold on a phone) for:
       Copy · Edit (your messages) · Retry (the last reply) · Delete
-    The menu button shows on hover on a computer; a phone has none.
+    (There used to be a ⋯ button that appeared on hover — showing it narrowed
+    the message, so the text re-wrapped under the pointer. Owner: "not a fan".)
     """
     action = Signal(str, object)          # ("copy"|"edit"|"retry"|"delete", message dict)
 
@@ -147,15 +147,6 @@ class MessageBubble(QFrame):
         )
         self._label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         self._label.setContextMenuPolicy(Qt.NoContextMenu)   # right-click → our menu
-        self._menu_btn = QPushButton()
-        self._menu_btn.setObjectName("bubbleMenuBtn")
-        theme.fix_square(self._menu_btn, "row")
-        self._menu_btn.setCursor(Qt.PointingHandCursor)
-        icons.put(self._menu_btn, "ellipsis", tip="Copy, edit, retry or delete")
-        self._menu_btn.clicked.connect(
-            lambda: self._show_menu(self._menu_btn.mapToGlobal(self._menu_btn.rect().bottomLeft())))
-        self._menu_btn.setVisible(False)              # computer: appears on hover
-
         # Phone: press and hold the message for the menu
         from ui.layout_helpers import press_and_hold
         press_and_hold(self._label, self._show_menu)
@@ -170,24 +161,12 @@ class MessageBubble(QFrame):
         if role == "user":
             layout.setContentsMargins(14, 10, 14, 10)
             self._label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
-            layout.addWidget(self._menu_btn, 0, Qt.AlignTop)
             layout.addWidget(self._label)
         else:
             layout.setContentsMargins(2, 4, 2, 4)
             layout.addWidget(self._label)
-            layout.addWidget(self._menu_btn, 0, Qt.AlignTop)
 
     # ── Actions ────────────────────────────────────────────────────────────
-
-    def enterEvent(self, event):
-        if not PHONE_LAYOUT:
-            self._menu_btn.setVisible(True)
-        super().enterEvent(event)
-
-    def leaveEvent(self, event):
-        if not PHONE_LAYOUT:
-            self._menu_btn.setVisible(False)
-        super().leaveEvent(event)
 
     def contextMenuEvent(self, event):
         self._show_menu(event.globalPos())

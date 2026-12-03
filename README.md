@@ -462,14 +462,19 @@ and how big; `--check` shows what's already here.
   0.6 MB of 1° climate normals (`assets/map/climate_1deg.npz`), so the weather
   below works everywhere from the start. Developers rebuild both with `--pack-builtin`.
 
-The Map screen has a **Flat map / Globe** switch. The globe (solid, or
-wireframe — Settings → Appearance) is drawn from the built-in world, so it
-works before anything is downloaded.
+**Map** (header) opens the map inside the window, in place of the
+conversation; the Map button again, or any section in the rail, goes back.
+It has a **Flat map / Globe** switch. The globe (solid, or wireframe —
+Settings → Appearance) is drawn from the built-in world, so it works before
+anything is downloaded; drag to turn it, **click a spot** for the same panel
+as the flat map (the flat map marks it too).
 
 **The flat map** draws whatever has been downloaded, and the built-in world
 until then:
-- **Land** coloured by height (lowland → highland) and shaded with light from
-  the north-west, so hills and mountain ranges stand out; sea, lakes, rivers,
+- **Land** coloured by height (lowland → upland → highland, spread so the
+  first few hundred metres count most — Wicklow and Kerry show, not just the
+  Alps) and shaded with light from the north-west; zoomed in past the
+  downloaded detail, heights are blended smoothly rather than in blocks; sea, lakes, rivers,
   ice and borders. The fine 1:10m outlines take over from zoom 5.
 - **Place names** — GeoNames once downloaded (springs, wells, peaks and huts
   appear close in), else Natural Earth's towns; bigger places first, never
@@ -494,6 +499,26 @@ until then:
   line under the map says what's downloaded and what's missing.
 - It's drawn in 256 px tiles on background threads, each in 7–50 ms, so
   moving around never waits — a tile not ready yet shows a coarser one.
+
+### The book reader
+Books open inside the app, as pages, like a book: on a computer two pages
+side by side (the first page on its own on the right, like a cover), on a
+phone one at a time. *Read it* (mind map) and *Read the book* (a book result in
+Search, at that page) open it right in the Library; **‹ Library** (or Esc)
+goes back.
+- Turn pages with ← / →, Page Up / Down, Space, the ‹ › buttons, clicking the
+  left or right page, the wheel, or a swipe on a phone. Home / End: first /
+  last page. Type a page number to jump.
+- **Find in this book**: Enter goes to the next page with the words (they're
+  highlighted like a highlighter pen), Shift+Enter the one before; it says
+  how many pages have them.
+- Ctrl+wheel or − / + to zoom, **Fit** for whole pages again. It opens where
+  you left off (memory/reading.json). *Ask about this* asks the section that
+  reads the book; the small arrow opens it in another app (computer only).
+- PDFs are drawn by PyMuPDF (already used to import books), page by page on a
+  background thread, the next pages ahead. Where PyMuPDF isn't available (the
+  phone), the page pictures the import saved are shown instead (no text
+  search there); .md and .txt guides are set as pages too.
 
 ### Weather — offline
 There's no forecast without the internet, so Prometheus works from what it
@@ -729,8 +754,7 @@ Every section keeps its own chats, listed beside the rail, grouped
 ### Messages
 - **Up** in an empty message box brings back what you sent before (Down goes
   forward again) — edit it or just press Enter to send it again.
-- Hover a message (phone: always shown) for **⋯**, or right-click it:
-  **Copy**, **Edit** (your messages — sending replaces it and everything after
+- Right-click a message (phone: press and hold) for **Copy**, **Edit** (your messages — sending replaces it and everything after
   it; Esc cancels), **Retry** (the last reply) and **Delete**.
 
 Anything about suicide or self-harm, in any tab, switches to a calm, direct
@@ -868,8 +892,8 @@ and find) and **Mind map** — the whole library at a glance.
 - **Click** a card: on the right (phone: underneath) — where it is, how many
   passages, its chapters, and **which of your chats drew on it** (answers
   save the books they used, from 2026-12-02 on), with *Read it* (opens the
-  book's own PDF in your PDF reader; notes and documents are looked up in
-  Search instead) and *Ask about it*. **Double-click** (or Enter) opens or closes a branch.
+  book in the reader, below; notes and documents are looked up in Search
+  instead) and *Ask about it*. **Double-click** (or Enter) opens or closes a branch.
 - Drag to move around, the wheel or + / − to zoom, the fit button to see
   everything, and **Find in the map** opens the branches that lead to what
   matches and marks it.
