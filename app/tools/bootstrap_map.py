@@ -4,30 +4,35 @@ tools/bootstrap_map.py — downloads everything the offline map uses, once.
 Run it on a computer with internet; afterwards the map needs none. Safe to
 re-run: finished parts are skipped and an interrupted download carries on.
 
+By default the whole world gets the same, middling detail — usable anywhere
+rather than sharp in one place (owner, 2026-12-03). A close-up of one area
+is optional (--area).
+
 What it fetches (each part can be run on its own with --only):
   world    Natural Earth outlines (public domain): land, lakes, rivers,
            borders, ice — medium detail (1:50m) and fine detail (1:10m)
-  places   GeoNames (CC BY 4.0): towns of 15,000+ worldwide, plus every named
-           place in your area's country — springs, wells, streams, peaks,
-           passes… → map/locations.db
+  places   GeoNames (CC BY 4.0): every town of 1,000+ people worldwide; with
+           --countries, every named place in those countries too — springs,
+           wells, streams, peaks, passes… → map/locations.db
   heights  how high the ground is (AWS Terrain Tiles, from SRTM, GMTED,
-           ETOPO1 …): the whole world to a middle zoom, packed →
-           map/heights.sqlite
-  local    your area close up: finer heights, and from OpenStreetMap (ODbL)
-           water points, springs, wells, shelters, medical places, streams,
-           rivers, roads, tracks, paths, woods → map/local.sqlite
+           ETOPO1 …), the whole world, as fine as the card allows: level 8
+           (~600 m, ~1.8 GB) or 7 (~1.2 km, ~0.4 GB) → map/heights.sqlite
+  local    optional, only with --area: that area close up — finer heights,
+           and from OpenStreetMap (ODbL) water points, springs, wells,
+           shelters, medical places, streams, roads, tracks, woods →
+           map/local.sqlite
   climate  normal weather by month (WorldClim 2.1, CC BY 4.0): average lows,
            highs and rain at 10′ (~18 km) → map/climate.sqlite. The app has
            a 1° copy built in; this is the finer one. Climate zones are
            worked out from it (core/app/climate.py)
 
 Settings (saved in map/map_settings.json, so a re-run remembers them):
-  --card 16|32|64|128    the SD card / USB stick it must fit on (default 16).
-                         Chooses the world heights detail: 16 GB → level 6
-                         (2.4 km), bigger → level 7 (1.2 km). Before anything
-                         is downloaded the whole folder is checked against it.
-  --area PLACE|LAT,LON   your area for the close-up (e.g. --area "Macroom" or
-                         --area 51.9,-9.0)
+  --card 16|32|64|128    the SD card / USB stick it must fit on (default 64).
+                         The world heights are the finest level that still
+                         fits (8, else 7, else 6). Before anything is
+                         downloaded the whole folder is checked against it.
+  --area PLACE|LAT,LON   optional: one area to get close up as well (e.g.
+                         --area "Macroom" or --area 51.9,-9.0)
   --radius KM            how far around it (default 40)
   --world-heights N      override the world heights level (5–8)
   --local-heights N      close-up heights level (default 12, about 30 m)
@@ -84,7 +89,8 @@ CHUNK = 1 << 16
 
 @dataclass
 class MapSettings:
-    card_gb: int = 16
+    card_gb: int = 64                              # owner's card since 2026-12-03 (Wikipedia alone ~25 GB)
+    card_chosen: bool = False                      # set with --card (else the default above applies)
     world_heights_level: Optional[int] = None      # None = chosen from the card
     local_heights_level: int = 12
     area: Optional[Dict] = None                    # {"name", "lat", "lon", "radius_km"}
@@ -93,16 +99,26 @@ class MapSettings:
     climate: bool = True
     all_places: bool = False
 
+    auto_level: Optional[int] = None               # the finest level that fits (worked out in main)
+
     def world_level(self) -> int:
-        """World heights detail: 16 GB card → 6 (2.4 km at the equator), bigger → 7 (1.2 km)."""
+        """World heights detail: as asked, else the finest that fits the card
+        (best_world_level), else 7 (~1.2 km at the equator) for a 16 GB card, 8 bigger."""
         if self.world_heights_level is not None:
             return self.world_heights_level
-        return 6 if self.card_gb <= 16 else 7
+        if self.auto_level is not None:
+            return self.auto_level
+        return 7 if self.card_gb <= 16 else 8
 
     @classmethod
     def load(cls) -> "MapSettings":
         try:
             data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+            # A card size saved by an older run (when 16 GB was the default) isn't
+            # a choice — it kept the world heights at level 6 on the owner's 64 GB
+            # card. Only a size given with --card is remembered.
+            if not data.get("card_chosen"):
+                data.pop("card_gb", None)
             return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
         except (OSError, ValueError, TypeError):
             return cls()
@@ -140,7 +156,7 @@ BUILTIN_LAYERS = ["ne_50m_land", "ne_50m_lakes", "ne_50m_rivers_lake_centerlines
 GEONAMES = "https://download.geonames.org/export/dump/"
 GEONAMES_FILES = [
     # (file, what, estimated size in bytes)
-    ("cities15000.zip", "towns of 15,000+ people, worldwide", 3_500_000),
+    ("cities1000.zip", "towns of 1,000+ people, worldwide (~150,000)", 9_700_000),
     ("countryInfo.txt", "countries", 32_000),
     ("featureCodes_en.txt", "what each kind of place is called", 60_000),
 ]
@@ -148,10 +164,13 @@ COUNTRY_FILE_ESTIMATE = 15_000_000                 # a country's own list, zippe
 ALL_PLACES = ("allCountries.zip", 400_000_000)     # ~1.5 GB unpacked; only with --all-places
 
 TERRAIN_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
-# Packed size per stored tile (bytes), measured on 80 random tiles per level, 2026-12-02
-# (ocean tiles are tiny, so a level's average falls as land gets a smaller share)
-# Whole world: level 6 ≈ 0.12 GB, level 7 ≈ 0.25 GB; level 8 is a rough guess (~2 GB).
-PACKED_TILE = {4: 28_000, 5: 28_000, 6: 28_000, 7: 15_000, 8: 30_000}
+# Only tiles that touch land are fetched (land_check): how many per level, on
+# the 10m outlines (measured 2026-12-03; 87,381 → 42,286 tiles to level 8).
+LAND_TILES = {0: 1, 1: 4, 2: 16, 3: 61, 4: 214, 5: 700, 6: 2353, 7: 8312, 8: 30625}
+# Packed size of a land tile (bytes), measured on 100–200 random land tiles per
+# level (2026-12-03). Whole world: level 6 ≈ 0.12 GB, 7 ≈ 0.41 GB, 8 ≈ 1.25 GB
+# (each level also needs the coarser ones under it).
+PACKED_TILE = {4: 35_000, 5: 35_000, 6: 35_000, 7: 35_000, 8: 27_500}
 LOCAL_TILE = 60_000                                 # land tiles close up (no ocean to squash)
 
 OVERPASS_URLS = ["https://overpass-api.de/api/interpreter",
@@ -367,7 +386,7 @@ def _unpack(zip_or_file: Path, folder: Path, only=()):
 def build_locations_db(folder: Path = MAP_DIR / "geonames", db_path: Path = MAP_DIR / "locations.db"):
     """
     Every GeoNames file present → map/locations.db (the table the app's map
-    engine reads). Towns from cities15000 everywhere; from a country file,
+    engine reads). Towns from cities1000 everywhere; from a country file,
     the kinds of place in KEEP_FEATURES (springs, wells, peaks, huts…).
     Rebuilt only when a source file is newer than the database.
     """
@@ -461,31 +480,145 @@ def area_tiles(area: Dict, from_level: int, to_level: int):
     return [t for z in range(from_level, to_level + 1) for t in map_heights.tiles_for_box(*box, z)]
 
 
-def get_heights(tiles, label: str, workers: int = 16, url: str = None) -> int:
+class _KeptConnections:
+    """
+    One open connection per download thread, used for tile after tile.
+    Measured on the terrain tile server (2026-12-03, 16 threads): a new
+    connection per tile 66 tiles/s, kept connections 136 tiles/s — each new
+    connection spends round trips on its handshake before the tile.
+    Any trouble → that thread's connection is dropped and fetch() is used.
+    """
+
+    def __init__(self):
+        import threading
+        self._local = threading.local()
+
+    def _connection(self, parts):
+        import http.client
+        key = (parts.scheme, parts.hostname, parts.port)
+        conn = getattr(self._local, "conn", None)
+        if conn is not None and self._local.key == key:
+            return conn
+        # Step 1: through the computer's proxy when there is one
+        proxy = urllib.request.getproxies().get(parts.scheme)
+        if proxy and urllib.request.proxy_bypass(parts.hostname):
+            proxy = None
+        https = parts.scheme == "https"
+        cls = http.client.HTTPSConnection if https else http.client.HTTPConnection
+        port = parts.port or (443 if https else 80)
+        if proxy:
+            pp = urllib.parse.urlparse(proxy if "//" in proxy else "http://" + proxy)
+            conn = cls(pp.hostname, pp.port or 8080, timeout=60)
+            conn.set_tunnel(parts.hostname, port)
+        else:
+            conn = cls(parts.hostname, port, timeout=60)
+        self._local.conn, self._local.key = conn, key
+        return conn
+
+    def drop(self):
+        conn = getattr(self._local, "conn", None)
+        if conn is not None:
+            conn.close()
+        self._local.conn = None
+
+    def get(self, url: str) -> bytes:
+        parts = urllib.parse.urlparse(url)
+        try:
+            conn = self._connection(parts)
+            path = parts.path + (f"?{parts.query}" if parts.query else "")
+            conn.request("GET", path, headers={"User-Agent": USER_AGENT})
+            resp = conn.getresponse()
+            body = resp.read()
+            if resp.status == 200:
+                return body
+        except Exception:
+            pass
+        # Step 2: anything else (a closed connection, an error page) → plain fetch with retries
+        self.drop()
+        return fetch(url, tries=4, timeout=60)
+
+
+def land_check(level: int):
+    """
+    A test for "does this tile touch land?", for every zoom up to level.
+    The map colours heights only inside the land outlines, so a tile that's
+    all sea is never seen — it isn't fetched. Measured 2026-12-03 on the
+    10m outlines: 47 % of level-8 tiles touch land (30,625 of 65,536).
+    Step 1: the land outlines (map/vector 10m if fetched, else the built-in 50m)
+    Step 2: painted onto a grid 4 cells per finest tile, every corner point
+            marked too (an island smaller than a cell still counts), then grown
+            one cell so a coast just crossing a tile's edge keeps it
+    Step 3: a tile touches land if any of its cells does
+    Returns None (fetch everything) if the outlines can't be read.
+    """
+    try:
+        from core.app import map_layers
+        from PySide6.QtCore import QPointF, Qt
+        from PySide6.QtGui import QColor, QImage, QPainter, QPolygonF
+        fine = MAP_DIR / "vector" / "ne_10m_land.geojson"
+        land = map_layers.load_geojson(fine) if fine.exists() else map_layers.load_builtin()["land"]
+        if not land.parts:
+            return None
+        n = (2 ** level) * 4
+        image = QImage(n, n, QImage.Format_Grayscale8)
+        image.fill(0)
+        painter = QPainter(image)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(255, 255, 255))
+        for ring in land.parts:
+            painter.drawPolygon(QPolygonF([QPointF(x * n, y * n) for x, y in ring]), Qt.WindingFill)
+        painter.end()
+        grid = np.frombuffer(image.constBits(), np.uint8).reshape(n, image.bytesPerLine())[:, :n] > 0
+        for ring in land.parts:
+            cells = np.clip((ring * n).astype(int), 0, n - 1)
+            grid[cells[:, 1], cells[:, 0]] = True
+        grown = grid.copy()
+        grown[1:] |= grid[:-1]
+        grown[:-1] |= grid[1:]
+        grid = grown.copy()
+        grid[:, 1:] |= grown[:, :-1]
+        grid[:, :-1] |= grown[:, 1:]
+    except Exception as e:
+        print(f"  (couldn't read the land outlines: {e} — fetching sea tiles too)")
+        return None
+    by_zoom = {}
+    for z in range(level + 1):
+        k = n >> z
+        by_zoom[z] = grid.reshape(2 ** z, k, 2 ** z, k).any(axis=(1, 3))     # [y, x]
+    return lambda t: bool(by_zoom[t[0]][t[2], t[1]]) if t[0] in by_zoom else True
+
+
+def get_heights(tiles, label: str, workers: int = 16, url: str = None, keep=None) -> int:
     """
     Height tiles → map/heights.sqlite, packed (core/app/map_heights.pack).
-    Tiles already stored are skipped, so an interrupted run carries on.
-    Returns how many couldn't be fetched.
+    Tiles already stored are skipped, so an interrupted run carries on; with
+    keep (land_check), so are tiles it says no to. Coarsest first, on kept
+    connections. Returns how many couldn't be fetched.
     """
     url = url or TERRAIN_URL
     MAP_DIR.mkdir(parents=True, exist_ok=True)
     db = map_heights.open_store(MAP_DIR / "heights.sqlite")
     have = set(db.execute("SELECT z, x, y FROM tiles").fetchall())
-    todo = [t for t in tiles if t not in have]
+    wanted = [t for t in tiles if keep is None or keep(t)]
+    sea = len(tiles) - len(wanted)
+    todo = sorted((t for t in wanted if t not in have), key=lambda t: t[0])
     if not todo:
-        print(f"  {label}: all {len(tiles):,} tiles already here")
+        print(f"  {label}: all {len(wanted):,} tiles already here")
+        db.close()
         return 0
-    print(f"  {label}: {len(todo):,} of {len(tiles):,} tiles to fetch")
+    print(f"  {label}: {len(todo):,} of {len(wanted):,} tiles to fetch"
+          + (f" ({sea:,} all-sea tiles left out)" if sea else ""))
+
+    getter = _KeptConnections()
 
     def one(tile):
         z, x, y = tile
-        png = fetch(url.format(z=z, x=x, y=y), tries=4, timeout=60)
+        png = getter.get(url.format(z=z, x=x, y=y))
         return tile, map_heights.pack(map_heights.decode_terrarium(png))
 
     failed, done, batch = 0, 0, []
     with concurrent.futures.ThreadPoolExecutor(workers) as pool:
-        futures = [pool.submit(one, t) for t in todo]
-        for fut in concurrent.futures.as_completed(futures):
+        for fut in concurrent.futures.as_completed([pool.submit(one, t) for t in todo]):
             try:
                 (z, x, y), blob = fut.result()
                 batch.append((z, x, y, blob))
@@ -496,14 +629,17 @@ def get_heights(tiles, label: str, workers: int = 16, url: str = None) -> int:
                 db.executemany("INSERT OR REPLACE INTO tiles VALUES (?,?,?,?)", batch)
                 db.commit()
                 batch = []
-                print(f"\r    {done:,} / {len(todo):,}" + (f"  ({failed} failed)" if failed else ""),
-                      end="", flush=True)
+                _tile_progress(done, len(todo), failed)
     print()
     db.execute("INSERT OR REPLACE INTO meta VALUES ('source', ?)", (url.split("{")[0],))
     db.execute("INSERT OR REPLACE INTO meta VALUES ('sea_floor', ?)", (str(map_heights.SEA_FLOOR),))
     db.commit()
     db.close()
     return failed
+
+
+def _tile_progress(done: int, total: int, failed: int):
+    print(f"\r    {done:,} / {total:,}" + (f"  ({failed} failed)" if failed else ""), end="", flush=True)
 
 
 # ── Part 4: local detail from OpenStreetMap ────────────────────────────────
@@ -878,7 +1014,7 @@ def estimate(settings: MapSettings) -> List[tuple]:
         places += ALL_PLACES[1] * 4
     parts.append(("Places", places))
     level = settings.world_level()
-    world = sum(4 ** z * PACKED_TILE.get(z, 15_000) for z in range(level + 1))
+    world = sum(LAND_TILES.get(z, 4 ** z) * PACKED_TILE.get(z, 30_000) for z in range(level + 1))
     parts.append((f"World heights (level {level})", world))
     if settings.area:
         tiles = area_tiles(settings.area, level + 1, settings.local_heights_level)
@@ -895,7 +1031,17 @@ def folder_size(path: Path) -> int:
     return sum(p.stat().st_size for p in Path(path).rglob("*") if p.is_file())
 
 
-def check_card(settings: MapSettings, force: bool = False) -> bool:
+def best_world_level(settings: MapSettings) -> int:
+    """The finest world heights level (8, 7, then 6) whose map still fits the
+    card with everything else in the folder."""
+    for level in (8, 7, 6):
+        settings.auto_level = level
+        if check_card(settings, quiet=True):
+            return level
+    return 6
+
+
+def check_card(settings: MapSettings, force: bool = False, quiet: bool = False) -> bool:
     """Will the whole portable folder still fit the card once the map is in?"""
     from tools.make_portable import card_limit_gib
     limit = card_limit_gib(settings.card_gb) * 2 ** 30
@@ -903,6 +1049,8 @@ def check_card(settings: MapSettings, force: bool = False) -> bool:
     others = folder_size(ROOT_DIR) - have_map
     planned = sum(size for _, size in estimate(settings))
     total = others + max(planned, have_map)
+    if quiet:
+        return total <= limit
     print(f"  Folder without the map: {others / 2**30:.2f} GB · map: ~{planned / 2**30:.2f} GB"
           f" · card holds {limit / 2**30:.0f} GB")
     if total <= limit:
@@ -919,13 +1067,16 @@ PARTS = ("world", "places", "heights", "local", "climate")
 
 def describe(settings: MapSettings):
     print("Settings (map/map_settings.json):")
-    print(f"  card {settings.card_gb} GB · world heights level {settings.world_level()}"
+    why = ("as set with --world-heights" if settings.world_heights_level is not None
+           else "the finest that fits the card")
+    print(f"  card {settings.card_gb} GB ({'--card' if settings.card_chosen else 'the default; --card to change'})"
+          f" · world heights level {settings.world_level()} ({why})"
           f" · close-up level {settings.local_heights_level}")
     a = settings.area
     where = a and (a["name"] if a["name"].startswith(f"{a['lat']:.3f}") else
                    f"{a['name']} ({a['lat']:.3f}, {a['lon']:.3f})")
     print(f"  area: {where}, {a['radius_km']} km" if a else
-          "  area: not set (--area PLACE or LAT,LON for the close-up)")
+          "  close-up: none — the whole world at the same detail (--area PLACE adds one)")
     print(f"  GeoNames countries: {', '.join(settings.countries) or 'none yet'}"
           f"{' + the whole world list' if settings.all_places else ''}")
     print("\nWhat it keeps on disk (estimates):")
@@ -954,7 +1105,7 @@ def show_check():
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(description="Download the offline map data (see the top of this file).")
-    ap.add_argument("--card", type=int, help="SD card / USB stick size in GB (16, 32, 64, 128)")
+    ap.add_argument("--card", type=int, help="SD card / USB stick size in GB (16, 32, 64, 128; default 64)")
     ap.add_argument("--area", help="your area: a place name or LAT,LON")
     ap.add_argument("--radius", type=float, help="close-up radius in km (default 40)")
     ap.add_argument("--world-heights", type=int, choices=range(4, 9), help="world heights level")
@@ -974,6 +1125,7 @@ def main(argv=None):
     s = MapSettings.load()
     if args.card:
         s.card_gb = args.card
+        s.card_chosen = True
     if args.world_heights is not None:
         s.world_heights_level = args.world_heights
     if args.local_heights is not None:
@@ -1023,6 +1175,8 @@ def main(argv=None):
         if not s.countries:
             code = country_at(s.area["lat"], s.area["lon"])
             s.countries = [code] if code else []
+    if s.world_heights_level is None and not args.pack_builtin:
+        s.auto_level = best_world_level(s)          # as fine as the card allows
     s.save()
 
     describe(s)
@@ -1044,14 +1198,15 @@ def main(argv=None):
         build_resource_overlay()
     if "heights" in only:
         print("\nHeights")
-        if get_heights(world_tiles(s.world_level()), f"whole world to level {s.world_level()}"):
+        level = s.world_level()
+        if get_heights(world_tiles(level), f"whole world to level {level}", keep=land_check(level)):
             failed.append("some world height tiles")
     if "local" in only:
         if s.area:
             print("\nClose-up")
             failed += get_local(s)
         else:
-            print("\nClose-up: skipped — no area set (--area PLACE or LAT,LON)")
+            print("\nClose-up: none (the world is the same detail everywhere; --area PLACE adds one)")
     if "climate" in only and s.climate:
         print("\nClimate")
         failed += get_climate()

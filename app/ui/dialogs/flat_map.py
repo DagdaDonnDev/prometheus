@@ -280,7 +280,7 @@ class FlatMap(QWidget):
         if self._drag:
             start, cx, cy, _ = self._drag
             d = e.position() - start
-            if abs(d.x()) + abs(d.y()) > 3:
+            if self._drag[3] or abs(d.x()) + abs(d.y()) > 8:      # a click may wobble a few px (touchpads)
                 s = self._world_size()
                 self.cx = (cx - d.x() / s) % 1.0
                 self.cy = min(1.0, max(0.0, cy - d.y() / s))

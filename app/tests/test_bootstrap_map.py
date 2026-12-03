@@ -21,6 +21,13 @@ from unittest import mock
 import numpy as np
 
 
+def _centre_of(z: int, x: int, y: int):
+    """(lat, lon) in the middle of a tile."""
+    from core.app.map_layers import to_lonlat
+    lon, lat = to_lonlat((x + 0.5) / 2 ** z, (y + 0.5) / 2 ** z)
+    return lat, lon
+
+
 def _terrarium_png(heights: np.ndarray) -> bytes:
     """Heights (metres, 256 × 256) → a terrarium PNG, made with Qt like the reader."""
     from PySide6.QtCore import QBuffer, QByteArray, QIODevice
@@ -145,10 +152,11 @@ class TestHeights(unittest.TestCase):
 
 class TestSettings(_InTemp):
     def test_the_card_chooses_the_world_detail_and_is_remembered(self):
-        s = self.bm.MapSettings()
-        self.assertEqual(s.world_level(), 6)
-        s.card_gb = 64
+        self.assertEqual(self.bm.MapSettings().card_gb, 64)          # the owner's card
+        s = self.bm.MapSettings(card_gb=16)
         self.assertEqual(s.world_level(), 7)
+        s.card_gb = 64
+        self.assertEqual(s.world_level(), 8)
         s.world_heights_level = 5
         s.area = {"name": "Test", "lat": 53.0, "lon": -4.0, "radius_km": 40}
         s.save()
@@ -156,12 +164,40 @@ class TestSettings(_InTemp):
         self.assertEqual((again.card_gb, again.world_level(), again.area["name"]), (64, 5, "Test"))
 
     def test_estimates_grow_with_the_settings(self):
-        small = self.bm.MapSettings()
+        small = self.bm.MapSettings(card_gb=16)
         big = self.bm.MapSettings(card_gb=64, area={"name": "x", "lat": 53, "lon": -4, "radius_km": 40})
         total = lambda s: sum(n for _, n in self.bm.estimate(s))
         self.assertLess(total(small), total(big))
-        world7 = dict(self.bm.estimate(big))["World heights (level 7)"]
-        self.assertTrue(0.2e9 < world7 < 0.5e9)                   # measured ≈ 0.25 GB
+        world8 = dict(self.bm.estimate(big))["World heights (level 8)"]
+        self.assertTrue(1.1e9 < world8 < 1.5e9)                   # land tiles to 8 ≈ 1.25 GB
+        world7 = dict(self.bm.estimate(small))["World heights (level 7)"]
+        self.assertTrue(0.3e9 < world7 < 0.6e9)                   # land tiles to 7 ≈ 0.41 GB
+
+    def test_an_old_saved_card_size_is_not_a_choice(self):
+        """Owner, 2026-12-03: "the bootstrap for map is only pulling to level 6" — an
+        older run had saved card_gb 16 (the default then)."""
+        os.makedirs("map", exist_ok=True)
+        with open("map/map_settings.json", "w") as f:
+            json.dump({"card_gb": 16, "world_heights_level": None, "countries": []}, f)
+        self.assertEqual(self.bm.MapSettings.load().card_gb, 64)
+        s = self.bm.MapSettings.load()
+        s.card_gb, s.card_chosen = 32, True                         # given with --card: remembered
+        s.save()
+        self.assertEqual(self.bm.MapSettings.load().card_gb, 32)
+
+    def test_the_finest_world_detail_that_fits(self):
+        """Owner, 2026-12-03: "semi usable for anywhere, not just quite usable for one place"."""
+        s = self.bm.MapSettings(card_gb=16)
+
+        def folder(gb):          # the app folder is this big; no map yet
+            return lambda path: int(gb * 2**30) if path == self.bm.ROOT_DIR else 0
+        with mock.patch.object(self.bm, "folder_size", side_effect=folder(11.1)):   # the owner's folder
+            self.assertEqual(self.bm.best_world_level(s), 8)
+        with mock.patch.object(self.bm, "folder_size", side_effect=folder(13.2)):
+            self.assertEqual(self.bm.best_world_level(s), 7)
+        with mock.patch.object(self.bm, "folder_size", side_effect=folder(13.8)):
+            self.assertEqual(self.bm.best_world_level(s), 6)
+        self.assertIsNone(self.bm.MapSettings().area)                # no close-up unless asked
 
     def test_a_map_that_wont_fit_the_card_stops_unless_forced(self):
         s = self.bm.MapSettings(card_gb=16)
@@ -202,6 +238,37 @@ class TestDownloads(_InTemp):
         finally:
             srv.close()
 
+    def test_only_tiles_touching_land_are_fetched(self):
+        """Owner, 2026-12-03: "80k tiles takes a long time" — the map colours
+        heights only on land, so all-sea tiles aren't fetched."""
+        from core.app import map_heights as m
+        keep = self.bm.land_check(8)                              # no map/vector here: built-in 50m
+        tile = lambda lat, lon, z: (z, *m.tile_of(lat, lon, z)[:2])
+        self.assertTrue(keep(tile(53.3, -7.5, 8)))                # Ireland
+        self.assertTrue(keep(tile(-21.1, 55.5, 8)))               # Réunion, a small island
+        self.assertFalse(keep(tile(-40.0, -130.0, 8)))            # South Pacific
+        self.assertFalse(keep(tile(30.0, -40.0, 7)))              # mid Atlantic
+        self.assertTrue(keep((0, 0, 0)))
+        # a coarser tile touches land whenever any tile inside it does
+        for z, x, y in [tile(53.3, -7.5, 8), tile(-21.1, 55.5, 8)]:
+            self.assertTrue(all(keep((z - k, x >> k, y >> k)) for k in range(1, 9)))
+        world = self.bm.world_tiles(8)
+        share = sum(map(keep, world)) / len(world)
+        self.assertTrue(0.40 < share < 0.55, share)               # 10m outlines: 0.48
+
+        png = _terrarium_png(np.full((256, 256), 120.0))
+        srv = _Server({f"/t/{z}/{x}/{y}.png": png for z in range(3) for x in range(2 ** z) for y in range(2 ** z)})
+        try:
+            tiles = self.bm.world_tiles(2)
+            no_odd = lambda t: (t[1] + t[2]) % 2 == 0
+            self.assertEqual(self.bm.get_heights(tiles, "test", workers=3, url=srv.url + "/t/{z}/{x}/{y}.png",
+                                                 keep=no_odd), 0)
+            self.assertEqual(sorted(srv.hits), sorted(f"/t/{z}/{x}/{y}.png" for z, x, y in tiles if no_odd((z, x, y))))
+            # the map still finds a height under a tile that wasn't fetched (from the coarser one)
+            self.assertEqual(m.height_at(*_centre_of(2, 1, 0), "map/heights.sqlite"), 120)
+        finally:
+            srv.close()
+
     def test_world_outlines_and_the_built_in_world(self):
         square = {"type": "FeatureCollection", "features": [
             {"type": "Feature", "geometry": {"type": "Polygon",
@@ -238,7 +305,7 @@ class TestDownloads(_InTemp):
             with zipfile.ZipFile(b, "w") as z:
                 z.writestr(name, text)
             return b.getvalue()
-        srv = _Server({"/cities15000.zip": zipped("cities15000.txt", cities),
+        srv = _Server({"/cities1000.zip": zipped("cities1000.txt", cities),
                        "/countryInfo.txt": b"#info", "/featureCodes_en.txt": b"#codes",
                        "/IE.zip": zipped("IE.txt", country)})
         try:

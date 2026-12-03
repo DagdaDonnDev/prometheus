@@ -492,10 +492,13 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   _load_tab / wiki / review; Map header button checkable). NavPanel `show_section(None)` hides the column
   and `_fit_splitter(width)` (deferred, gives/takes from the widest visible pane, hidden panes 0) — the
   splitter kept the old 310 px slot as a blank strip. `_open_width` remembered before hiding.
-- Globe: `joined_layer(name)` (rings end to end + starts mask, "grid" too), `path_from(xs, ys, move)` builds a
-  QPainterPath from bytes via QDataStream (keep the QByteArray alive — a temporary segfaulted); lines =
+- Globe: `joined_layer(name)` (rings end to end + starts mask, "grid" too), `path_from(xs, ys, move)` = one
+  QPolygonF per stroke (addPolygon). NOT the QDataStream-from-bytes trick: it crashed the owner's app
+  (the path byte layout isn't fixed across Qt versions; a native crash, not an exception). Lines =
   front points, new stroke at starts/after hidden; areas = rings with any front point, OddEven; points
-  rounded to 1 px (2 px while dragging) and repeats dropped. 127 → 39 ms solid, 107 → 13 ms wireframe.
+  rounded to 1.5 px (3 px while dragging) and repeats dropped. 127 → 49 ms solid, 107 → 31 ms wireframe.
+- Place names: `map_layers.NAME_FIXES` / `place_name()` (Places + MapEngine._row_to_location): owner,
+  "its just derry not london derry".
   `lat_lon_at` (inverse orthographic) → `location_clicked` → MapWidget `_on_globe_clicked`; `marker`.
 - Relief: `map_layers.enlarge` (bilinear; np.repeat blocks made flat terraces), `height_tint` (log1p(h/40)
   over 3000 m), hillshade exaggeration max(2, 36/(1+z)); `_relief` 3 stops land → upland → highland
@@ -503,6 +506,64 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
 - Message ⋯ hover button removed (showing it narrowed the bubble → text re-wrapped under the pointer).
 - Owner's 44 s reply (2026-12-03 tooltip): prep 83 ms, load 53 ms, reading 1,235 tokens 20.6 s (~60 tok/s =
   CPU, not the RTX 5070), writing 452 tokens 26 s for a ~40-word reply (hidden thinking: plain qwen3:4b).
+
+## Map data: even everywhere (owner, 2026-12-03: "semi usable for anywhere, not just quite usable for one place")
+- bootstrap default = no area: world outlines, GeoNames cities1000 (was cities15000), world heights at
+  `best_world_level` (8 → 7 → 6, the finest whose estimate fits the card via `check_card(quiet=True)`;
+  `MapSettings.auto_level`), climate. `--area` / `--countries` optional extras. PACKED_TILE 7 = 18.2 KB,
+  8 = 22 KB (measured on real tiles: 7 ≈ 0.30 GB, 8 ≈ 1.44 GB alone). Owner's machine had no map data
+  at all (`--check`: everything "not yet") — that's why Ireland looked flat.
+
+## 64 GB card, model swap, storage (owner, 2026-12-03: "changing card to 64gb", "wikipedia itself is 25gb",
+## "download the better ollama model and delete the old one", "level 8 is fine", "where all the storage is going")
+- Defaults: bootstrap `MapSettings.card_gb` 64, make_portable `CARD_GB` 64 (LIMIT_GIB constant removed;
+  `card_limit_gib`). World heights stay max level 8 (level 9 measured 3.39 GB alone — owner: 8 is fine).
+- `MapSettings.card_chosen` (set by --card): `load()` drops a saved card_gb without it — an older run had
+  saved 16 (the default then), so best_world_level found nothing fitting and fell to 6 on the owner's 64 GB
+  card ("only pulling to level 6"). describe() says the level and why.
+- `ollama_local --remove NAME [--force]` → `remove()` = `_remove_from(MODELS_DIR, manifest)`; refuses a
+  model in `_configured_models()`; not found → lists what's there + "ollama rm NAME" hint.
+- make_portable `show_storage()` (biggest top-level entries + inside knowledge_base/models/map ≥50 MB),
+  always printed by step_report / `--check`.
+
+## Owner's storage (2026-12-03, `make_portable --check` on the real folder, 25.5 GB)
+- ollama 6.3 (lib 6.2, all GPU makers on purpose), prometheus_setup 5.8 (enwiki dump .part 5.6 — inside
+  app\; belongs beside the prometheus folder, setup_dir() finds it there), models 4.5 (old qwen3:4b/1.7b
+  still there → `--remove`), knowledge_base 4.2, memory 3.9 (chroma_db 2.5, backups 1.0, model_cache 0.2,
+  library_search 0.1), voices 0.7.
+- Backups: `core/you/backup.py` now one zip per backup (`backup_<ts>[_label].zip`, deflate), folders still
+  read and zipped at the next backup (`_compact_old_folders`), prune deletes files or folders.
+  processed_sources.json (one entry per imported file — 100k+ with Simple English Wikipedia) ×30 was ~1 GB.
+  `verify_primary_files` reads UTF-8 (cp1252 could call a good tabs.json broken → restore over it when run
+  as `python main.py`; the exe sets PYTHONUTF8). tests/test_backup.py.
+
+## Heights download 7× faster (owner, 2026-12-03: "wow 80k tiles takes a long time")
+- `bootstrap_map.land_check(level)`: land outlines (map/vector 10m, else built-in 50m) painted on a grid
+  4 cells per finest tile + every ring point marked + grown 1 cell → per-zoom "touches land"; world
+  heights fetch only those (`get_heights(…, keep=)`): level 8 87,381 → 42,286 tiles (`LAND_TILES`). The map
+  colours heights only inside the land mask, and `Layers.heights`/`height_at` fall back to the coarser tile.
+- `_KeptConnections`: one http.client connection per thread (proxy via getproxies, CONNECT tunnel),
+  anything odd → fetch(). 66 → 136 tiles/s. `map_heights.pack` zlib 9 → 6 (23 → 4.7 ms, 1 % bigger).
+  End to end on the real server: 41 → 146 tiles/s. `PACKED_TILE` = land-tile averages (6/7 35 KB, 8 27.5 KB);
+  level 8 ≈ 1.25 GB.
+
+## Closing froze (owner, 2026-12-03: "it freezes, and doesnt respond")
+- `MainWindow.closeEvent`: `_closing` guard (second click), hide + processEvents first, each step timed
+  (voice, p2p, ollama, chats, memory, settings, obsidian, backup, background jobs) → logs/close.log
+  (overwritten each close; one failing step doesn't stop the rest). `_finish_threads` = ONE shared 2 s
+  deadline (was 2 s per thread), returns what was left; no os._exit there now.
+- main.py: after `app.exec()` → flush, `os._exit(code)` — skips Python's teardown (joins every
+  non-daemon/executor thread, chromadb/torch atexit). Sandbox: close 2.0 s with InitWorker still loading.
+  Owner's exact cause not reproduced here — logs/close.log will name the slow step if it still happens.
+
+## Globe zoom (owner, 2026-12-03: "any way we can zoom more on the globe?")
+- `MAX_ZOOM` 40 (was 4), wheel ×1.25. `FINE_ZOOM` 6: `_use_fine()` → ne_10m land/lakes/rivers/borders from
+  map/vector (`load_fine` on a thread, `_fine_loaded` signal); built-in 50m until then / without.
+- `Joined` per layer: unit vectors (no trig per frame), starts/first/ring, per-ring caps (centre, cos radius).
+  `_project_layer` skips rings whose cap is out of view (screen reach → view angle), then x = p·east,
+  y = p·north, cosc = p·centre. Lines also cull off-screen points; areas drop rings whose screen bbox misses,
+  and rings >400 points reaching past the screen go through `map_layers.trim_to_box` (60 px margin).
+  Fine data at zoom 6/20/40: 49/30/26 ms solid, 25/15/18 wireframe (was 115–190 before culling).
 
 ## Conventions (owner's standing preferences)
 - Colour never on text — use left bars, borders, small bar widgets. No pills/badges.

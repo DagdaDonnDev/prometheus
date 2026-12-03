@@ -13,7 +13,7 @@ Packed form (about 3.5× smaller than the PNGs it came from):
           lost those places, measured 2026-12-02)
   Step 2: each row stored as the change from the height to its left
           (neighbouring ground is similar, so the numbers are small)
-  Step 3: zlib
+  Step 3: zlib (level 6)
 """
 
 import math
@@ -51,7 +51,8 @@ def pack(heights: np.ndarray) -> bytes:
     """Heights (metres) → the stored bytes."""
     whole = np.clip(np.round(heights), SEA_FLOOR, HIGHEST).astype(np.int32)
     steps = np.diff(whole, axis=1, prepend=0).astype("<i2")
-    return zlib.compress(steps.tobytes(), 9)
+    # zlib level 6: 4.7 ms a tile; 9 took 23 ms for 1 % smaller (measured 2026-12-03)
+    return zlib.compress(steps.tobytes(), 6)
 
 
 def unpack(blob: bytes) -> np.ndarray:

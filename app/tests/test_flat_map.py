@@ -246,3 +246,54 @@ class TestGlobe(unittest.TestCase):
             g.lon0 += 10
             g.repaint()
         self.assertLess((time.perf_counter() - t) / 5, 0.1)      # was ~0.12 s a frame point by point
+
+
+class TestPlaceNames(unittest.TestCase):
+    def test_derry_is_derry(self):
+        """Owner, 2026-12-03: "its just derry not london derry"."""
+        from core.app import map_layers
+        d = Path(tempfile.mkdtemp())
+        (d / "vector").mkdir()
+        towns = {"features": [{"properties": {"name": "Londonderry/Derry", "pop_max": 90000},
+                               "geometry": {"coordinates": [-7.32, 55.0]}}]}
+        (d / "vector" / "ne_10m_populated_places_simple.geojson").write_text(json.dumps(towns))
+        self.assertEqual([p[0] for p in map_layers.Places(d).visible(-8, 54, -7, 56, zoom=8)], ["Derry"])
+        db = sqlite3.connect(d / "locations.db")
+        db.execute("CREATE TABLE locations (id INTEGER, name TEXT, lat REAL, lon REAL, feature TEXT, country TEXT,"
+                   " population INTEGER, elevation INTEGER, timezone TEXT)")
+        db.execute("INSERT INTO locations VALUES (1,'Londonderry',55.0,-7.32,'PPL','GB',90000,0,'')")
+        db.commit()
+        db.close()
+        self.assertEqual([p[0] for p in map_layers.Places(d).visible(-8, 54, -7, 56, zoom=8)], ["Derry"])
+
+
+class TestGlobeZoom(unittest.TestCase):
+    """Owner, 2026-12-03: "any way we can zoom more on the globe?"."""
+
+    def test_zooms_far_in_and_still_finds_the_spot(self):
+        _app()
+        from ui.dialogs import globe_view as gv
+        g = gv.GlobeWidget()
+        g.resize(800, 600)
+        g.face(53.35, -6.26)
+        for _ in range(40):
+            g.wheelEvent(type("W", (), {"angleDelta": lambda self: type("P", (), {"y": lambda s: 120})()})())
+        self.assertEqual(g.zoom, gv.MAX_ZOOM)
+        self.assertGreaterEqual(gv.MAX_ZOOM, 40)
+        lat, lon = g.lat_lon_at(400 + 100, 300)                  # 100 px east of Dublin, zoomed right in
+        self.assertAlmostEqual(lat, 53.35, delta=0.2)
+        self.assertTrue(-6.26 < lon < -5.0)
+
+    def test_rings_out_of_view_are_skipped(self):
+        _app()
+        from ui.dialogs import globe_view as gv
+        g = gv.GlobeWidget()
+        g.resize(800, 600)
+        g.face(53.35, -6.26)
+        r, cx, cy = g._geometry()
+        everything = g._project_layer("land", r, cx, cy)[0]
+        g.zoom = 30
+        r, cx, cy = g._geometry()
+        close = g._project_layer("land", r, cx, cy)[0]
+        self.assertLess(len(close), len(everything) / 2)          # (Eurasia is one ring — always partly in view)
+        self.assertGreater(len(close), 0)

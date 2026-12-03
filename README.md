@@ -183,12 +183,12 @@ and don't depend on where the folder is. On the new computer just double-click
 **`Prometheus.exe`** (or run `./prometheus.sh`) — no installing. `setup.bat` and
 `debug_run.bat` use the folder's Python too. Expect the folder to be several GB.
 
-**Size.** It's meant to fit a 16 GB SD card or USB stick (about 14.5 GB as
-Windows counts it), so `make_portable` ends by checking the folder is under
-14 GB and, if not, lists the biggest parts. With the 1-million-article
-Wikipedia (~15 GB) it needs a bigger card: `python tools/make_portable.py
---card 32` checks against a 32 GB one (28 GB as Windows counts it; `--card 64`
-→ 56 GB), and the check suggests the card size that would fit. The largest is usually `ollama\`:
+**Size.** It's meant for a 64 GB SD card or USB stick (about 56 GB as Windows
+counts it) — the 1-million-article Wikipedia alone is ~25 GB. `make_portable`
+ends by listing **where the space goes** (the biggest folders, and inside
+`knowledge_base`, `models` and `map`) and checking it fits; to see just that:
+`python tools/make_portable.py --check`. `--card 16` / `32` / `128` checks
+against another size, and the check suggests the card size that would fit. The largest is usually `ollama\`:
 Ollama brings graphics-card libraries for both NVIDIA and AMD so the folder
 works on any PC; the sizes are listed. If you know which card it'll run on,
 `python tools/make_portable.py --gpu nvidia` (or `amd`, `intel`) keeps only that
@@ -431,31 +431,39 @@ uses; after that it needs none. Re-run it any time — finished parts are
 skipped and an interrupted download carries on.
 
 ```
-python tools/bootstrap_map.py --card 32 --area "Macroom" --radius 40
+python tools/bootstrap_map.py
 ```
 
-Your choices are saved in `map/map_settings.json`, so next time plain
-`python tools/bootstrap_map.py` is enough. `--list` shows what it would fetch
-and how big; `--check` shows what's already here.
+The whole world gets the **same, middling detail** — usable anywhere, not
+sharp in one place and coarse everywhere else. `--list` shows what it would
+fetch and how big; `--check` shows what's already here. Choices are saved in
+`map/map_settings.json`.
 
 | Part | What | Kept on disk | Source |
 |---|---|---|---|
 | World outlines | land, lakes, rivers, borders, ice — medium and fine detail | 36 MB | Natural Earth v5.1.2 (public domain) |
-| Places | towns of 15,000+ worldwide, plus every named spring, well, stream, peak, pass, hut… in your area's country | ~15–80 MB | GeoNames (CC BY 4.0) |
-| Heights | how high the ground is, whole world: 16 GB card → level 6 (2.4 km), bigger card → level 7 (1.2 km) | 0.12 / 0.25 GB | AWS Terrain Tiles (SRTM, GMTED, ETOPO1…) |
-| Close-up | your area: heights to ~30 m, and from OpenStreetMap water points, springs, wells, shelters, pharmacies, streams, roads, tracks, woods | ~30 MB for 40 km | AWS Terrain Tiles, OpenStreetMap (ODbL) |
+| Places | every town of 1,000+ people worldwide (~150,000) | ~40 MB | GeoNames (CC BY 4.0) |
+| Heights | how high the ground is, whole world, as fine as the card allows: level 8 (~600 m) or 7 (~1.2 km) | ~1.25 / ~0.4 GB | AWS Terrain Tiles (SRTM, GMTED, ETOPO1…) |
 | Climate | each month's usual lows, highs and rain at 10′ (~18 km) — the zones are worked out from them | 19 MB | WorldClim 2.1 (Fick & Hijmans 2017, CC BY 4.0) |
+| Close-up (optional) | one area: heights to ~30 m, and from OpenStreetMap water points, springs, wells, shelters, streams, roads, tracks, woods | ~30 MB for 40 km | AWS Terrain Tiles, OpenStreetMap (ODbL) |
 
-- `--card 16|32|64|128` — the card it must fit on. Before anything is fetched
-  the whole folder (models, books, Wikipedia…) is checked against it; it stops
-  and says what to change if the map wouldn't fit (`--force` fetches anyway).
-- `--area` takes a place name or `LAT,LON`; `--radius` is in km (default 40).
-  Its country's GeoNames list comes along (or choose with `--countries IE,GB`).
+- `--card 16|32|64|128` — the card it must fit on. The world heights are the
+  finest level that still fits with everything else in the folder (models,
+  books, Wikipedia…): 8, else 7, else 6. It stops and says what to change if
+  even that wouldn't fit (`--force` fetches anyway).
+- `--countries IE,GB` adds every named spring, well, stream, peak, pass and
+  hut in those countries.
+- `--area` (a place name or `LAT,LON`) adds a close-up of one area as well;
+  `--radius` is in km (default 40).
 - `--world-heights N` / `--local-heights N` override the detail;
   `--no-local`, `--no-climate`, `--all-places` (adds the 1.5 GB world list),
   `--only world,places,heights,local,climate` runs just those parts.
 - Heights are packed to about a third of the downloaded size (whole metres,
-  sea floor flattened at -450 m so land below sea level is kept). Credits for
+  sea floor flattened at -450 m so land below sea level is kept). Only tiles
+  that touch land are fetched — the map colours heights on land only — so
+  level 8 is about 42,000 tiles, not 87,000. Each download thread keeps its
+  connection open. Measured here: 146 tiles a second, was 41. Stopping and
+  running it again carries on where it stopped. Credits for
   every source are written to `map/CREDITS.txt`. `map/` is never committed.
 - The app also carries a 0.22 MB medium-detail world (`assets/map/world_50m.json.gz`)
   so the map can be drawn the moment it opens, before any of this loads, and
@@ -467,7 +475,9 @@ conversation; the Map button again, or any section in the rail, goes back.
 It has a **Flat map / Globe** switch. The globe (solid, or wireframe —
 Settings → Appearance) is drawn from the built-in world, so it works before
 anything is downloaded; drag to turn it, **click a spot** for the same panel
-as the flat map (the flat map marks it too).
+as the flat map (the flat map marks it too). The wheel or + / − zoom up to 40×;
+from 6× the fine outlines replace the built-in ones once the map download has
+fetched them (they load in the background the first time).
 
 **The flat map** draws whatever has been downloaded, and the built-in world
 until then:
@@ -980,6 +990,7 @@ before.
 |---------|------|
 | `python -m core.ai.ollama_local --move` | Move the models Settings uses from Ollama's usual folder into `prometheus/models` |
 | `python -m core.ai.ollama_local --pull <name>` | Download a model straight into `prometheus/models` |
+| `python -m core.ai.ollama_local --remove <name>` | Delete a model from `prometheus/models` (not one Settings uses) |
 | `python -m core.ai.ollama_local --list` | What's in `prometheus/models` |
 
 If `--move` says the old copy is still in use, quit Ollama (tray icon → Quit)
@@ -1172,7 +1183,9 @@ same questions, the same library and the same seed, with the real models:
 
 To use it: `python -m core.ai.ollama_local --pull qwen3:4b-instruct`, then pick
 it as the speaker in Settings → Model. Keep the librarian on LFM2.5 (made for
-pulling facts out of text, and quickest).
+pulling facts out of text, and quickest). Then delete the one you replaced:
+`python -m core.ai.ollama_local --remove qwen3:4b` (it won't delete a model
+Settings still uses; files shared with another model are kept).
 
 **Not plain `qwen3:4b`**: that name is now a *thinking-only* model — it writes
 its reasoning before every answer, even when told not to ("We are in a
@@ -1228,9 +1241,19 @@ or give amounts in the same unit more than 2× apart. It used to fire on any
 "do" next to any "do not", and compared milligrams with minutes.
 
 ### Automatic Backup
-On every close: silent backup to `memory/backups/`. Keeps last 30 backups.
-On startup: validates all JSON files — auto-restores from latest clean backup
-if any file is corrupted. ~5MB total backup footprint.
+On every close: silent backup to `memory/backups/`, one zip per backup, the
+last 30 kept. On startup: validates all JSON files (read as UTF-8) —
+auto-restores from the latest backup if any file is corrupted. With a big
+library the import record alone is tens of MB, so plain copies came to ~1 GB;
+zipped it's about a tenth (older backup folders are zipped at the next close).
+
+### Closing
+The window goes as soon as you close it; saving, the Obsidian notes and the
+backup happen out of sight. Jobs still running in the background (a model
+loading, the library index) get 2 seconds between them, then the app leaves
+without waiting for them — everything is saved by then. How long each step
+took is written to `logs/close.log`; if closing is ever slow, that file
+names the step.
 
 ### Remembering the conversation
 Owner: *"it has a very hard time remembering things it previously said"*.

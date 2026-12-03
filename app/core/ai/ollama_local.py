@@ -494,6 +494,32 @@ def _configured_models() -> List[str]:
         return [SPEAKER_MODEL, DEFAULT_MODEL]
 
 
+def remove(name: str, force: bool = False) -> int:
+    """
+    Delete a model from prometheus/models (owner, 2026-12-03: "download the
+    better model and delete the old one"). Blobs another model also uses are
+    kept. A model Settings still uses isn't deleted unless forced — pick its
+    replacement in Settings → Model first.
+    """
+    manifest = _find_manifest(MODELS_DIR, name)
+    if manifest is None:
+        print(f"[X] {name} isn't in {MODELS_DIR}.\n"
+              f"    In there: {', '.join(local_models()) or 'nothing'}\n"
+              f"    If it's in Ollama's own folder instead: ollama rm {name}")
+        return 1
+    in_use = [m for m in _configured_models() if m.lower() == name.lower()]
+    if in_use and not force:
+        print(f"[!] Settings still uses {name}. Choose the new model in Settings → Model, save,\n"
+              f"    then run this again (or add --force to delete it anyway).")
+        return 1
+    freed, finished = _remove_from(MODELS_DIR, manifest)
+    if not finished:
+        print(f"[!] Part of {name} is still in use — close Prometheus (and Ollama), then run this again.")
+        return 1
+    print(f"[OK] {name} deleted ({freed / 1e6:,.0f} MB freed)")
+    return 0
+
+
 def status() -> int:
     """For the debug log: everything that decides whether the models load."""
     exe = find_ollama()
@@ -532,6 +558,7 @@ def main(argv: List[str]) -> int:
     """
     python -m core.ai.ollama_local --move [NAME…]   move models into prometheus/models
     python -m core.ai.ollama_local --pull NAME      download one there
+    python -m core.ai.ollama_local --remove NAME    delete one from there (not one Settings uses)
     python -m core.ai.ollama_local --has NAME       exit code 0 if it's there
     python -m core.ai.ollama_local --list           what's there
     python -m core.ai.ollama_local --status         which Ollama, which models, what's running
@@ -547,6 +574,8 @@ def main(argv: List[str]) -> int:
         return 0 if _find_manifest(MODELS_DIR, argv[1]) else 1
     if argv[0] == "--pull" and len(argv) > 1:
         return pull(argv[1])
+    if argv[0] == "--remove" and len(argv) > 1:
+        return remove(argv[1], force="--force" in argv[2:])
     if argv[0] == "--list":
         for name in local_models():
             print(name)

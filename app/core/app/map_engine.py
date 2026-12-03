@@ -322,8 +322,9 @@ class MapEngine:
             return []
 
     def _row_to_location(self, row) -> Location:
+        from core.app.map_layers import place_name
         return Location(
-            name=row["name"],
+            name=place_name(row["name"]),
             lat=row["lat"],
             lon=row["lon"],
             feature=row["feature"] or "",

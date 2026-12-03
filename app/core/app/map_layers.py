@@ -278,6 +278,19 @@ def population_needed(zoom: float) -> int:
     return need
 
 
+# Names as people there say them (owner, 2026-12-03: "its just derry not
+# london derry"). The map data spells some places differently; add more here.
+NAME_FIXES = {
+    "Londonderry/Derry": "Derry", "Derry/Londonderry": "Derry", "Londonderry": "Derry",
+    "Londonderry County Borough": "Derry",
+}
+
+
+def place_name(name: str) -> str:
+    """A place's name as the map writes it (NAME_FIXES applied)."""
+    return NAME_FIXES.get(name, name)
+
+
 class Places:
     """Names to write on the map: GeoNames' locations.db if downloaded,
     else Natural Earth's towns."""
@@ -299,7 +312,8 @@ class Places:
                     lon, lat = (f.get("geometry") or {}).get("coordinates", [None, None])[:2]
                     if lon is None:
                         continue
-                    towns.append((p.get("name") or "", float(lon), float(lat), int(p.get("pop_max") or 0), "PPL"))
+                    towns.append((place_name(p.get("name") or ""), float(lon), float(lat),
+                                  int(p.get("pop_max") or 0), "PPL"))
                 break                                   # the fine list if there, else the medium one
             self._towns = towns
         return self._towns
@@ -316,7 +330,7 @@ class Places:
                     (south, north, west, east, need, limit)).fetchall()
             finally:
                 db.close()
-            return rows
+            return [(place_name(r[0]),) + tuple(r[1:]) for r in rows]
         towns = [t for t in self._natural_earth()
                  if west <= t[1] <= east and south <= t[2] <= north and t[3] >= need]
         towns.sort(key=lambda t: -t[3])

@@ -1831,48 +1831,83 @@ class MainWindow(QMainWindow):
         return msg
 
     def closeEvent(self, event):
-        self.tts.shutdown()
-        self.p2p.stop()
-        # Stop the Ollama we started for prometheus/models (never anyone else's)
+        """
+        Owner, 2026-12-03: closing "freezes, and doesn't respond".
+        Step 1: the window goes at once (the rest happens out of sight)
+        Step 2: stop voice and our Ollama, save, Obsidian, backup — each step's
+                time goes to logs/close.log, so a slow one can be found
+        Step 3: background jobs get 2 s between them (not 2 s each)
+        main.py then leaves without Python's slow tidy-up (see there).
+        """
+        if getattr(self, "_closing", False):          # a second click while closing
+            event.accept()
+            return
+        self._closing = True
+        from PySide6.QtWidgets import QApplication
+        self.hide()
+        QApplication.processEvents()
+        import time
+        log = []
+
+        def step(name, job):
+            started = time.perf_counter()
+            try:
+                job()
+                outcome = ""
+            except Exception as e:                  # one failing step mustn't stop the saving
+                outcome = f"  failed: {e}"
+            log.append(f"{name}: {(time.perf_counter() - started) * 1000:.0f} ms{outcome}")
+
         from core.ai import ollama_local
-        ollama_local.stop()
-        self.tab_manager.save()
-        self.memory.save()
-        self.config.save()
-        # Write the Obsidian mind map (only changed notes)
-        self._obsidian_sync()
-        # Silent backup on every close
-        self.backup.backup(label=f"day{self.memory.data['user']['day_count']}")
+        step("voice", self.tts.shutdown)
+        step("p2p", self.p2p.stop)
+        step("ollama", ollama_local.stop)             # only the one we started
+        step("chats", self.tab_manager.save)
+        step("memory", self.memory.save)
+        step("settings", self.config.save)
+        step("obsidian", self._obsidian_sync)
+        step("backup", lambda: self.backup.backup(
+            label=f"day{self.memory.data['user']['day_count']}"))
         event.accept()
-        self._finish_threads()
+        step("background jobs", lambda: log.append(self._finish_threads()))
+        self._write_close_log(log)
 
     @staticmethod
-    def _finish_threads(wait_ms: int = 2000):
+    def _write_close_log(lines):
+        try:
+            os.makedirs("logs", exist_ok=True)
+            with open(os.path.join("logs", "close.log"), "w", encoding="utf-8") as f:
+                f.write(datetime.now().strftime("%Y-%m-%d %H:%M:%S") + "\n" + "\n".join(map(str, lines)) + "\n")
+        except OSError:
+            pass
+
+    @staticmethod
+    def _finish_threads(wait_ms: int = 2000) -> str:
         """
         Background jobs still running at close (an Ollama check waiting on a
-        slow server, a reply being written…) crashed the app on the way out:
-        "QThread: Destroyed while thread is still running" (exit -1073740791).
-
-        Step 1: ask each one to stop and give it up to 2 s
-        Step 2: one stuck in a network call can't be stopped — everything is
-                saved by now, so leave at once instead of crashing
+        slow server, the library loading, a reply being written…) crashed the
+        app on the way out: "QThread: Destroyed while thread is still running".
+        Ask each to stop and give them wait_ms between them. One that can't
+        stop (stuck in a network call or a model load) is left: everything is
+        saved by now, and main.py leaves without waiting for it.
+        Returns what was still running, for logs/close.log.
         """
         import gc
+        import time
         import warnings
         from PySide6.QtCore import QThread
         with warnings.catch_warnings():          # touching torch's objects warns (harmless)
             warnings.simplefilter("ignore")
             running = [o for o in gc.get_objects()
                        if isinstance(o, QThread) and o is not QThread.currentThread() and o.isRunning()]
-        for t in running:                                   # Step 1
+        for t in running:
             t.requestInterruption()
             t.quit()
+        deadline = time.monotonic() + wait_ms / 1000
         for t in running:
-            t.wait(wait_ms)
-        if any(t.isRunning() for t in running):             # Step 2
-            sys.stdout.flush()
-            sys.stderr.flush()
-            os._exit(0)
+            t.wait(max(0, int((deadline - time.monotonic()) * 1000)))
+        left = [type(t).__name__ for t in running if t.isRunning()]
+        return "still running (left behind): " + ", ".join(left) if left else "all stopped"
 
 
 class _NoticedBridge(QObject):

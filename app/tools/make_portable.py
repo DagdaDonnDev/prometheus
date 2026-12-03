@@ -4,7 +4,7 @@ Make the prometheus folder self-contained — copy it to another computer
 
     python tools/make_portable.py            gather everything into the folder
     python tools/make_portable.py --check    only list what's still outside (changes nothing)
-    python tools/make_portable.py --card 32  the size check is for a 32 GB card (default 16)
+    python tools/make_portable.py --card 32  the size check is for a 32 GB card (default 64)
 
 Step 1  AI models      both models (speaker + librarian) → prometheus/models
                        (moved from Ollama's usual folder; nothing re-downloaded)
@@ -61,8 +61,8 @@ def _size(path: Path) -> int:
     return sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) if path.exists() else 0
 
 
-LIMIT_GIB = 14      # a 16 GB card holds ~14.5 GB as Windows counts it
-CARD_GB = 16        # --card 32 / 64 / 128: the size printed on the card or stick
+CARD_GB = 64        # --card 16 / 32 / 128: the size printed on the card or stick (owner: 64 since
+                    # 2026-12-03 — the top-1M Wikipedia alone is ~25 GB)
 
 
 def card_limit_gib(card_gb: int) -> int:
@@ -407,6 +407,22 @@ def step_launchers(check: bool):
 
 # ── Step 6 ──────────────────────────────────────────────────────────────────
 
+def show_storage(top: int = 10):
+    """The biggest folders, biggest first, and inside the ones that usually
+    dominate (knowledge_base, models, map, memory, prometheus_setup, ollama) —
+    "where is the space going?"."""
+    rows = sorted(((_size(d), d.name) for d in ROOT.iterdir()), reverse=True)
+    for size, name in rows[:top]:
+        if size < 1e6:
+            break
+        print(f"     {_gib(size):>8}  {name}")
+        if name in ("knowledge_base", "models", "map", "memory", "prometheus_setup", "ollama") and (ROOT / name).is_dir():
+            inner = sorted(((_size(d), d.name) for d in (ROOT / name).iterdir()), reverse=True)[:6]
+            for isize, iname in inner:
+                if isize >= 50e6:
+                    print(f"     {_gib(isize):>8}    {name}/{iname}")
+
+
 def step_report(card_gb: int = CARD_GB):
     from core.app.config import Config
     from core.app.paths import setup_dir
@@ -417,16 +433,14 @@ def step_report(card_gb: int = CARD_GB):
              "again in Settings → Obsidian on the new machine")
     if setup_dir().is_dir() and not _inside(setup_dir()):
         info(f"{setup_dir()} (downloads, sources) isn't needed to run — leave it or copy it, either way")
-    # Step 6b: does it fit the card / USB stick? A 16 GB one holds about
-    # 14.5 GB as Windows counts it, so 14 GB is the line (--card for bigger)
+    # Step 6b: does it fit the card / USB stick? A card holds about 94% of the
+    # size printed on it as Windows counts it (64 GB → 56; --card for others)
     limit = card_limit_gib(card_gb)
     total = _size(ROOT)
-    print(f"\nThe prometheus folder is {_gib(total)}.")
+    print(f"\nThe prometheus folder is {_gib(total)}. Where it goes:")
+    show_storage()
     if total > limit * 2**30:
-        warn(f"That's over {limit} GB — it won't fit a {card_gb} GB SD card or USB stick. Biggest parts:")
-        parts = sorted(((_size(d), d.name) for d in ROOT.iterdir() if d.is_dir()), reverse=True)[:5]
-        for size, name in parts:
-            print(f"     {_gib(size):>8}  {name}")
+        warn(f"That's over {limit} GB — it won't fit a {card_gb} GB SD card or USB stick.")
         bigger = next((c for c in (32, 64, 128, 256) if total <= card_limit_gib(c) * 2**30), None)
         print("     Ways to shrink it: --gpu nvidia (or amd) keeps one graphics card's libraries;\n"
               "     fewer voices in voices\\; delete knowledge_base\\wikipedia_full.sqlite if present."

@@ -310,3 +310,32 @@ class TestNoFlashingWindows(unittest.TestCase):
                     continue
                 loud.append(f"{path.relative_to(root)}:{line}")
         self.assertEqual(loud, [])
+
+
+class TestRemovingAModel(unittest.TestCase):
+    """Owner, 2026-12-03: "download the better ollama model and delete the old one"."""
+
+    def test_remove_keeps_shared_blobs_and_models_in_use(self):
+        from unittest import mock
+        from core.ai import ollama_local as ol
+        store = Path(tempfile.mkdtemp())
+
+        def model(name, digests):
+            rel = ol._manifest_rel(name)
+            path = store / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"layers": [{"digest": d} for d in digests],
+                                        "config": {"digest": digests[0]}}))
+            for d in digests:
+                (store / "blobs").mkdir(exist_ok=True)
+                (store / "blobs" / d.replace(":", "-")).write_bytes(b"x" * 1000)
+        model("qwen3:4b", ["sha256:aaa", "sha256:shared"])
+        model("qwen3:4b-instruct", ["sha256:bbb", "sha256:shared"])
+        with mock.patch.object(ol, "MODELS_DIR", store), \
+                mock.patch.object(ol, "_configured_models", return_value=["qwen3:4b-instruct"]):
+            self.assertEqual(ol.remove("qwen3:4b-instruct"), 1)        # Settings uses it: kept
+            self.assertEqual(ol.remove("qwen3:4b"), 0)
+            self.assertEqual(ol.local_models(), ["qwen3:4b-instruct"])
+            self.assertFalse((store / "blobs" / "sha256-aaa").exists())
+            self.assertTrue((store / "blobs" / "sha256-shared").exists())   # the other model needs it
+            self.assertEqual(ol.remove("qwen3:4b"), 1)                 # already gone

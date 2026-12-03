@@ -70,7 +70,14 @@ def main():
     window = MainWindow(config)
     window.show()
 
-    sys.exit(app.exec())
+    code = app.exec()
+    # Leave now. Everything was saved when the window closed; Python's own
+    # tidy-up would wait for every background thread (a model still loading,
+    # the library index being built…) and that froze the close (owner,
+    # 2026-12-03). The step times are in logs/close.log.
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
 
 
 APP_ICON = os.path.join("assets", "icon.png")
