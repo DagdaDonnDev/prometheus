@@ -181,6 +181,74 @@ class TestDrawing(unittest.TestCase):
         self.assertEqual(m.zoom, 15)
 
 
+class TestSwitchesAndWrapping(unittest.TestCase):
+    """Owner, 2026-12-03: wireframe on the flat map too, switches for borders,
+    rivers, heights…, and "if you keep going down you hit the top"."""
+
+    def test_wireframe_draws_lines_on_the_background(self):
+        _app()
+        from core.app import map_layers
+        from ui import theme
+        from ui.dialogs import flat_map
+        theme.state.name = "dark"
+        layers = map_layers.Layers(Path(tempfile.mkdtemp()))
+        c = flat_map._colours("wireframe", {})
+        img = flat_map.render_tile(layers, 3, 4, 2, c)
+        colours = {img.pixel(x, y) for x in range(256) for y in range(256)}
+        self.assertIn(c["bg"].rgb(), colours)                    # no sea fill
+        self.assertNotIn(c["land"].rgb(), colours)               # no land fill
+        self.assertIn(c["accent"].rgb(), colours)                # the coast
+
+    def test_contours_follow_the_heights(self):
+        from ui.dialogs import flat_map
+        self.assertEqual(flat_map.contour_step(3), 1000)
+        self.assertEqual(flat_map.contour_step(13), 20)
+        _app()
+        from ui import theme
+        theme.state.name = "dark"
+        c = flat_map._colours("wireframe", {})
+        slope = np.tile(np.linspace(0, 2000, 256, dtype=np.float32), (256, 1))   # rising to the east
+        img = flat_map._contours(slope, 3, c)
+        lines = [x for x in range(255) if (img.pixel(x, 128) >> 24) & 0xFF]
+        self.assertEqual(len(lines), 2)                          # 1000 m and 2000 m (the last)… once each
+        flat = flat_map._contours(np.full((256, 256), 300.0, np.float32), 3, c)
+        self.assertFalse(any((flat.pixel(x, y) >> 24) & 0xFF for x in range(0, 256, 8) for y in range(0, 256, 8)))
+
+    def test_a_layer_switched_off_is_not_drawn(self):
+        _app()
+        from core.app import map_layers
+        from ui import theme
+        from ui.dialogs import flat_map
+        theme.state.name = "dark"
+        layers = map_layers.Layers(Path(tempfile.mkdtemp()))
+        on = flat_map.render_tile(layers, 3, 4, 2, flat_map._colours("solid", {}))
+        off = flat_map.render_tile(layers, 3, 4, 2, flat_map._colours("solid", {"rivers": False, "borders": False}))
+        self.assertNotEqual(on, off)
+        c = flat_map._colours("solid", {"rivers": False, "borders": False, "lakes": False, "ice": False})
+        bare = flat_map.render_tile(layers, 3, 4, 2, c)
+        colours = {bare.pixel(x, y) for x in range(256) for y in range(256)}
+        self.assertNotIn(c["river"].rgb(), colours)
+
+    def test_going_down_past_the_bottom_comes_back_at_the_top(self):
+        _app()
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QKeyEvent
+        from PySide6.QtCore import QEvent
+        from core.app import map_layers
+        from ui.dialogs.flat_map import FlatMap
+        m = FlatMap(map_layers.Layers(Path(tempfile.mkdtemp())))
+        m.resize(600, 400)
+        m.go_to(-84.0, 10.0, 3)
+        for _ in range(60):
+            m.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Down, Qt.NoModifier))
+        self.assertTrue(0.0 <= m.cy < 0.5)                       # now in the north
+        lat, lon = m._lat_lon_at(300, 200)
+        self.assertGreater(lat, 0)
+        self.assertGreater(len(m._copies()), 0)
+        m.zoom = 1.0                                             # zoomed right out: copies above and below
+        self.assertTrue(len({ky for _, ky in m._copies()}) >= 1)
+
+
 if __name__ == "__main__":
     unittest.main()
 

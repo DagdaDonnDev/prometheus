@@ -187,12 +187,14 @@ class DevPanel(QWidget):
         icons.put(close_btn, "x", tip="Close (Esc)")
         close_btn.clicked.connect(self.closed.emit)
 
-        hl.addWidget(icons.heading("Developer panel", "terminal"))
+        heading = icons.heading("Developer panel", "terminal")
+        hl.addWidget(heading)
         hl.addStretch()
         hl.addWidget(self._status)
         hl.addWidget(clear_btn)
         hl.addWidget(close_btn)
         layout.addWidget(header)
+        self._own_heading = (heading, close_btn)
 
         # Tabs
         tabs = QTabWidget()
@@ -475,6 +477,11 @@ class DevPanel(QWidget):
             )
         except Exception as e:
             on_result(f"Could not run training tests: {e}")
+
+    def embed(self):
+        """Inside Settings › Developer: that page has the heading, and there's nothing to close."""
+        for w in self._own_heading:
+            w.hide()
 
 
 def _mono():

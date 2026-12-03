@@ -122,7 +122,7 @@ class TestIcons(unittest.TestCase):
         names.update(a["icon"] for a in quick_access.QUICK_ACTIONS)
         names.discard("")
         from ui import theme
-        names -= set(theme.THEMES["dark"]) | set(theme.ICONS)      # tones and sizes, not icon names
+        names -= set(theme.THEMES["dark"]) | set(theme.ICONS) | set(theme.FONTS)   # tones, sizes, text steps
         names -= {"icon"}
         missing = sorted(n for n in names if not os.path.exists(os.path.join(icons.ICON_DIR, n + ".svg")))
         self.assertEqual(missing, [])

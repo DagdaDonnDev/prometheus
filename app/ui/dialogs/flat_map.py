@@ -11,9 +11,16 @@ Each tile, bottom to top:
   Step 3: ice, lakes, rivers, borders
   Step 4: close in (zoom 10+): woods, lakes, streams, roads, tracks; and from
           zoom 12 the points that matter on foot — water, shelter, medical
+Wireframe (the Map screen's switch, shared with the globe): no fills — the
+coast in amber, lakes, rivers and borders as lines, and the heights as
+contour lines. Each layer can be switched off (LAYERS).
+
 Then over the tiles: the latitude / longitude grid (when switched on),
 place names (no two overlapping), the place picked, a scale bar, and the
 credit OpenStreetMap asks for when its data is shown.
+
+The world repeats every way: past the right edge is the left, and past the
+bottom is the top (owner, 2026-12-03: "if you keep going down you hit the top").
 
 Drag to move, wheel or +/− to zoom, double-click to zoom in, click a spot
 for what's there.
@@ -32,13 +39,19 @@ from ui import theme
 
 TILE = 256
 MAX_ZOOM = 15
+# What can be switched off on the Map screen: (key, words, icon)
+LAYERS = [("heights", "Heights", "mountain"), ("rivers", "Rivers", "waves"), ("lakes", "Lakes", "droplet"),
+          ("borders", "Borders", "flag"), ("ice", "Ice", "snowflake"), ("places", "Place names", "type")]
+# Contour spacing (metres) by zoom, for the wireframe: (from zoom, every)
+CONTOURS = [(0, 1000), (4, 500), (6, 250), (8, 100), (10, 50), (12, 20)]
 CACHE_TILES = 160            # ~40 MB of finished tiles kept
 
 
 # ── Drawing one tile (runs on a worker thread) ─────────────────────────────
 
-def _colours() -> dict:
-    """The theme's map colours, read once per tile batch (on the UI thread)."""
+def _colours(style: str = "solid", show: dict = None) -> dict:
+    """The theme's map colours, the style and the layers switched on — read
+    once per tile batch (on the UI thread)."""
     base = theme.THEME_INFO[theme.state.name]["base"]
     c = {k: theme.map_color(k) for k in ("ocean", "land", "river", "lake", "border", "text", "highland", "upland",
                                           "ice", "wood", "road", "road_edge", "track")}
@@ -46,12 +59,22 @@ def _colours() -> dict:
     c["shelter"] = QColor(theme.color("accent"))
     c["medical"] = QColor(theme.color("danger"))
     c["dark"] = base == "dark"
+    c["wire"] = style == "wireframe"
+    c["show"] = {key: (show or {}).get(key, True) for key, _, _ in LAYERS}
+    c["bg"] = QColor(theme.color("bg"))
+    c["accent"] = QColor(theme.color("accent"))
+    c["line_strong"] = QColor(theme.color("line_strong"))
+    c["faint"] = QColor(theme.color("text_faint"))
+    c["muted"] = QColor(theme.color("text_muted"))
+    c["wire_water"] = QColor(theme.branch(2))
     return c
 
 
 def render_tile(layers: map_layers.Layers, z: int, x: int, y: int, colours: dict) -> QImage:
+    wire, show = colours.get("wire", False), colours.get("show", {})
+    on = lambda key: show.get(key, True)
     img = QImage(TILE, TILE, QImage.Format_ARGB32_Premultiplied)
-    img.fill(colours["ocean"])
+    img.fill(colours["bg"] if wire else colours["ocean"])
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing)
     n = 2 ** z
@@ -71,70 +94,142 @@ def render_tile(layers: map_layers.Layers, z: int, x: int, y: int, colours: dict
             pp.closeSubpath()
         return pp
 
+    def area(ring, colour):
+        """Filled (solid) or outlined (wireframe)."""
+        if wire:
+            p.setPen(QPen(colour, 1.0))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(path(ring, True))
+        else:
+            p.fillPath(path(ring, True), colour)
+
     pad = (x1 - x0) * 0.02
     box = (x0 - pad, y0 - pad, x1 + pad, y1 + pad)
     shapes = layers.outlines(z)
 
-    # Step 2: land, as a mask first (heights colour and shade only the land)
+    # Step 1 (wireframe): the 15° grid, like the globe's
+    if wire:
+        _graticule(p, x0, y0, x1, y1, scale, colours["line_strong"])
+
+    # Step 2: land, as a mask first (heights colour and shade only the land;
+    # in the wireframe they become contour lines)
     land = QPainterPath()
     land.setFillRule(Qt.WindingFill)
     for ring in shapes["land"].within(*box):
         land.addPath(path(ring, True))
-    heights = layers.heights(z, x, y)
+    heights = layers.heights(z, x, y) if on("heights") else None
     if heights is not None:
         lat = map_layers.to_lonlat((x0 + x1) / 2, (y0 + y1) / 2)[1]
         p.save()
         p.setClipPath(land)
-        p.drawImage(0, 0, _relief(heights, z, lat, colours))
+        p.drawImage(0, 0, _contours(heights, z, colours) if wire else _relief(heights, z, lat, colours))
         p.restore()
-    else:
+    elif not wire:
         p.fillPath(land, colours["land"])
+    if wire:
+        p.setPen(QPen(colours["accent"], 1.2))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(land)
 
     # Step 3: ice, lakes, rivers, borders
-    for ring in shapes.get("ice", map_layers.Shapes([])).within(*box):
-        p.fillPath(path(ring, True), colours["ice"])
-    for ring in shapes["lakes"].within(*box):
-        p.fillPath(path(ring, True), colours["lake"])
+    if on("ice"):
+        for ring in shapes.get("ice", map_layers.Shapes([])).within(*box):
+            area(ring, colours["faint"] if wire else colours["ice"])
+    if on("lakes"):
+        for ring in shapes["lakes"].within(*box):
+            area(ring, colours["wire_water"] if wire else colours["lake"])
     p.setBrush(Qt.NoBrush)
-    p.setPen(QPen(colours["river"], 0.8 if z < 6 else 1.2))
-    for line in shapes["rivers"].within(*box):
-        p.drawPath(path(line, False))
-    border = QPen(colours["border"], 1.0, Qt.DashLine)
-    p.setPen(border)
-    for line in shapes["borders"].within(*box):
-        p.drawPath(path(line, False))
+    if on("rivers"):
+        p.setPen(QPen(colours["wire_water"] if wire else colours["river"], 0.8 if z < 6 else 1.2))
+        for line in shapes["rivers"].within(*box):
+            p.drawPath(path(line, False))
+    if on("borders"):
+        p.setPen(QPen(colours["faint"] if wire else colours["border"], 1.0, Qt.DashLine))
+        for line in shapes["borders"].within(*box):
+            p.drawPath(path(line, False))
 
     # Step 4: the close-up, from OpenStreetMap
     local_shapes, points = layers.local(z, x, y)
     if local_shapes:
         for kind, _, ring in local_shapes:
             if kind == "wood":
-                p.fillPath(path(ring, True), colours["wood"])
-            elif kind in ("lake", "wetland"):
-                p.fillPath(path(ring, True), colours["lake"])
-        for kind, _, ring in local_shapes:
-            if kind in ("stream", "brook", "river", "canal"):
-                p.setPen(QPen(colours["river"], 1.0 if kind in ("stream", "brook") else 2.2))
-                p.drawPath(path(ring, False))
+                area(ring, colours["muted"] if wire else colours["wood"])
+            elif kind in ("lake", "wetland") and on("lakes"):
+                area(ring, colours["wire_water"] if wire else colours["lake"])
+        p.setBrush(Qt.NoBrush)
+        if on("rivers"):
+            for kind, _, ring in local_shapes:
+                if kind in ("stream", "brook", "river", "canal"):
+                    p.setPen(QPen(colours["wire_water"] if wire else colours["river"],
+                                  1.0 if kind in ("stream", "brook") else 2.2))
+                    p.drawPath(path(ring, False))
         for kind, _, ring in local_shapes:
             if kind == "road":
-                p.setPen(_pen(colours["road_edge"], 3.4))
-                p.drawPath(path(ring, False))
-                p.setPen(_pen(colours["road"], 2.0))
+                if wire:
+                    p.setPen(_pen(colours["muted"], 1.4))
+                else:
+                    p.setPen(_pen(colours["road_edge"], 3.4))
+                    p.drawPath(path(ring, False))
+                    p.setPen(_pen(colours["road"], 2.0))
                 p.drawPath(path(ring, False))
             elif kind == "track":
-                p.setPen(QPen(colours["track"], 1.2, Qt.DashLine))
+                p.setPen(QPen(colours["faint"] if wire else colours["track"], 1.2, Qt.DashLine))
                 p.drawPath(path(ring, False))
         for kind, _, wx, wy in points:
             colour = colours.get({"water": "water_point", "shelter": "shelter", "medical": "medical"}.get(kind, ""))
             if colour is None:
                 continue
             px, py = (wx - x0) * scale, (wy - y0) * scale
-            p.setPen(QPen(QColor(theme.color("bg")), 1.5))
+            p.setPen(QPen(colours["bg"], 1.5))
             p.setBrush(colour)
             p.drawEllipse(QPointF(px, py), 4.5, 4.5)
     p.end()
     return img
+
+
+def _graticule(p: QPainter, x0, y0, x1, y1, scale, colour: QColor):
+    """Lines of latitude and longitude every 15° crossing this tile."""
+    p.setPen(QPen(colour, 0.8))
+    lon_w, lat_n = map_layers.to_lonlat(x0, y0)
+    lon_e, lat_s = map_layers.to_lonlat(x1, y1)
+    lon = math.ceil(lon_w / 15) * 15
+    while lon <= lon_e:
+        sx = ((lon + 180) / 360 - x0) * scale
+        p.drawLine(QPointF(sx, 0), QPointF(sx, TILE))
+        lon += 15
+    lat = math.ceil(lat_s / 15) * 15
+    while lat <= lat_n:
+        if abs(lat) < 85:
+            sy = (float(map_layers.to_world(0.0, lat)[1]) - y0) * scale
+            p.drawLine(QPointF(0, sy), QPointF(TILE, sy))
+        lat += 15
+
+
+def contour_step(z: int) -> int:
+    return [every for start, every in CONTOURS if z >= start][-1]
+
+
+def _contours(h: np.ndarray, z: int, c: dict) -> QImage:
+    """
+    Heights → contour lines: a pixel is on a line where the next pixel to the
+    right or below is in a different height band. Every fifth line (500 m at
+    100 m spacing…) is brighter, as on a paper map. Sea floor isn't drawn.
+    """
+    step = contour_step(z)
+    band = np.floor(np.maximum(h, 0) / step).astype(np.int32)
+    edge = np.zeros(h.shape, bool)
+    edge[:, :-1] |= band[:, :-1] != band[:, 1:]
+    edge[:-1, :] |= band[:-1, :] != band[1:, :]
+    higher = np.maximum(band, np.roll(band, -1, 1))
+    major = edge & (higher % 5 == 0)
+    colour = c["line_strong"] if not c["dark"] else c["muted"]
+    strong = c["accent"]
+    argb = np.zeros((TILE, TILE, 4), np.uint8)
+    for mask, col, alpha in ((edge, colour, 150), (major, strong, 200)):
+        a = alpha / 255
+        argb[mask] = (int(col.blue() * a), int(col.green() * a), int(col.red() * a), alpha)
+    img = QImage(argb.data, TILE, TILE, TILE * 4, QImage.Format_ARGB32_Premultiplied)
+    return img.copy()
 
 
 def _pen(colour, width: float) -> QPen:
@@ -201,11 +296,13 @@ class FlatMap(QWidget):
         self.zoom = 2.0
         self.marker = None                                        # (lat, lon) picked or searched
         self.show_grid = False                                    # latitude / longitude lines
+        self.style_name = "solid"                                 # or "wireframe" (shared with the globe)
+        self.layers_shown = {}                                            # layer key → shown (missing = shown)
         self.setMouseTracking(True)                               # the coordinates under the pointer
         self._cache: "OrderedDict" = OrderedDict()
         self._asked = set()
         self._gen = 0
-        self._colours = _colours()
+        self._colours = _colours(self.style_name, self.layers_shown)
         self._done = _Done()
         self._done.ready.connect(self._tile_ready)
         self._pool = QThreadPool(self)
@@ -238,6 +335,17 @@ class FlatMap(QWidget):
         self.marker = (lat, lon)
         self.update()
 
+    def _copies(self):
+        """Which copies of the world are on screen: (kx, ky) whole-world offsets."""
+        wx0, wy0 = self._to_world_at(0, 0)
+        wx1, wy1 = self._to_world_at(self.width(), self.height())
+        return [(kx, ky) for ky in range(math.floor(wy0), math.floor(wy1) + 1)
+                for kx in range(math.floor(wx0), math.floor(wx1) + 1)]
+
+    def _near(self, wx: float, wy: float):
+        """Screen spots of a world point in every copy on screen."""
+        return [self._to_screen(wx + kx, wy + ky) for kx, ky in self._copies()]
+
     def _world_size(self) -> float:
         return TILE * 2 ** self.zoom
 
@@ -254,7 +362,7 @@ class FlatMap(QWidget):
         self.zoom = max(1.0, min(MAX_ZOOM, self.zoom + step))
         s = self._world_size()
         self.cx = wx - (at.x() - self.width() / 2) / s
-        self.cy = min(1.0, max(0.0, wy - (at.y() - self.height() / 2) / s))
+        self.cx, self.cy = self.cx % 1.0, (wy - (at.y() - self.height() / 2) / s) % 1.0
         self.update()
 
     def wheelEvent(self, e):
@@ -266,7 +374,7 @@ class FlatMap(QWidget):
 
     def _lat_lon_at(self, sx, sy):
         wx, wy = self._to_world_at(sx, sy)
-        lon, lat = map_layers.to_lonlat(wx % 1.0, min(1.0, max(0.0, wy)))
+        lon, lat = map_layers.to_lonlat(wx % 1.0, wy % 1.0)            # the world repeats both ways
         return float(lat), float(lon)
 
     def leaveEvent(self, e):
@@ -283,7 +391,7 @@ class FlatMap(QWidget):
             if self._drag[3] or abs(d.x()) + abs(d.y()) > 8:      # a click may wobble a few px (touchpads)
                 s = self._world_size()
                 self.cx = (cx - d.x() / s) % 1.0
-                self.cy = min(1.0, max(0.0, cy - d.y() / s))
+                self.cy = (cy - d.y() / s) % 1.0
                 self._drag = (start, cx, cy, True)
                 self.update()
 
@@ -304,7 +412,7 @@ class FlatMap(QWidget):
         moves = {Qt.Key_Left: (-step, 0), Qt.Key_Right: (step, 0), Qt.Key_Up: (0, -step), Qt.Key_Down: (0, step)}
         if e.key() in moves:
             dx, dy = moves[e.key()]
-            self.cx, self.cy = (self.cx + dx) % 1.0, min(1.0, max(0.0, self.cy + dy))
+            self.cx, self.cy = (self.cx + dx) % 1.0, (self.cy + dy) % 1.0
             self.update()
         elif e.key() in (Qt.Key_Plus, Qt.Key_Equal):
             self.zoom_in()
@@ -316,12 +424,23 @@ class FlatMap(QWidget):
     # ── Tiles ──────────────────────────────────────────────────────────────
 
     def restyle(self):
-        """New theme: every tile is drawn again in its colours."""
+        """New theme, style or layers: every tile is drawn again."""
         self._gen += 1
         self._cache.clear()
         self._asked.clear()
-        self._colours = _colours()
+        self._colours = _colours(self.style_name, self.layers_shown)
         self.update()
+
+    def set_style(self, style: str):
+        self.style_name = style
+        self.restyle()
+
+    def set_layers(self, show: dict):
+        self.layers_shown = dict(show)
+        self.restyle()
+
+    def _shows(self, key: str) -> bool:
+        return self.layers_shown.get(key, True)
 
     def _tile_ready(self, key, img):
         if key == ("fine",):                       # the fine outlines arrived: redo close tiles
@@ -366,28 +485,29 @@ class FlatMap(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        p.fillRect(self.rect(), self._colours["ocean"])
+        p.fillRect(self.rect(), self._colours["bg" if self._colours["wire"] else "ocean"])
         z = max(0, min(MAX_ZOOM, int(math.floor(self.zoom))))
         n = 2 ** z
         size = TILE * 2 ** (self.zoom - z)                       # a tile's size on screen
         left = self.width() / 2 - self.cx * n * size
         top = self.height() / 2 - self.cy * n * size
         first_x, last_x = math.floor(-left / size), math.floor((self.width() - left) / size)
-        first_y, last_y = max(0, math.floor(-top / size)), min(n - 1, math.floor((self.height() - top) / size))
+        first_y, last_y = math.floor(-top / size), math.floor((self.height() - top) / size)
         for ty in range(first_y, last_y + 1):
             for tx in range(first_x, last_x + 1):
-                wrapped = tx % n                                  # the world repeats left and right
+                wx, wy = tx % n, ty % n                           # the world repeats every way
                 target = QRectF(left + tx * size, top + ty * size, size + 0.5, size + 0.5)
-                img = self._tile(z, wrapped, ty)
+                img = self._tile(z, wx, wy)
                 if img is not None:
                     p.drawImage(target, img)
                 else:
-                    old, part = self._fallback(z, wrapped, ty)
+                    old, part = self._fallback(z, wx, wy)
                     if old is not None:
                         p.drawImage(target, old, part)
         if self.show_grid:
             self._draw_grid(p)
-        self._draw_places(p)
+        if self._shows("places"):
+            self._draw_places(p)
         self._draw_marker(p)
         self._draw_scale(p)
         if self.zoom >= map_layers.LOCAL_FROM_ZOOM and self.layers.has_local():
@@ -401,8 +521,10 @@ class FlatMap(QWidget):
         wx0, wy0 = self._to_world_at(0, 0)
         wx1, wy1 = self._to_world_at(self.width(), self.height())
         west, east = wx0 * 360 - 180, wx1 * 360 - 180          # can run past ±180: the world repeats
-        north = float(map_layers.to_lonlat(0.0, max(0.0, wy0))[1])
-        south = float(map_layers.to_lonlat(0.0, min(1.0, wy1))[1])
+        # the latitudes on screen, over every copy of the world above and below
+        rows = range(math.floor(wy0), math.floor(wy1) + 1)
+        north = 85.06 if len(rows) > 1 else float(map_layers.to_lonlat(0.0, wy0 % 1.0)[1])
+        south = -85.06 if len(rows) > 1 else float(map_layers.to_lonlat(0.0, wy1 % 1.0)[1])
         step = coords.grid_step(min(east - west, max(north - south, 1e-6) * 1.5))
         line = QColor(theme.color("text"))
         line.setAlpha(70)
@@ -422,10 +544,13 @@ class FlatMap(QWidget):
         lat = math.floor(south / step) * step
         while lat <= north + 1e-9:
             if -85.06 < lat < 85.06:
-                _, sy = self._to_screen(0.0, float(map_layers.to_world(0.0, lat)[1]))
-                p.drawLine(QPointF(0, sy), QPointF(self.width(), sy))
-                if sy > 24:
-                    labels.append((coords.grid_label(lat if abs(lat) > 1e-9 else 0.0, step, "N", "S"), 4, sy - 3))
+                for ky in rows:
+                    _, sy = self._to_screen(0.0, float(map_layers.to_world(0.0, lat)[1]) + ky)
+                    if not 0 <= sy <= self.height():
+                        continue
+                    p.drawLine(QPointF(0, sy), QPointF(self.width(), sy))
+                    if sy > 24:
+                        labels.append((coords.grid_label(lat if abs(lat) > 1e-9 else 0.0, step, "N", "S"), 4, sy - 3))
             lat += step
         p.restore()
         for text, x, y in labels:
@@ -434,46 +559,51 @@ class FlatMap(QWidget):
     def _draw_places(self, p: QPainter):
         wx0, wy0 = self._to_world_at(0, 0)
         wx1, wy1 = self._to_world_at(self.width(), self.height())
-        west, north = map_layers.to_lonlat(max(0.0, wx0), max(0.0, wy0))
-        east, south = map_layers.to_lonlat(min(1.0, wx1), min(1.0, wy1))
-        places = self.layers.places.visible(west, south, east, north, self.zoom)
         font = theme.qfont("small")
         big = theme.qfont("body", bold=True)
         taken = []
         text_col = QColor(theme.color("text"))
         halo = QColor(theme.color("bg"))
-        for name, lon, lat, pop, kind in places:
-            sx, sy = self._to_screen(*[float(v) for v in map_layers.to_world(lon, lat)])
-            f = big if pop >= 1_000_000 else font
-            fm = QFontMetrics(f)
-            w, h = fm.horizontalAdvance(name), fm.height()
-            rect = QRectF(sx + 5, sy - h / 2, w, h)
-            if rect.right() > self.width() - 4:
-                rect.moveRight(sx - 5)                          # no room on the right: write it on the left
-            if rect.left() < 4 or rect.top() < 2 or rect.bottom() > self.height() - 2:
+        for kx, ky in self._copies():
+            # this copy's part of the screen, in its own world fractions
+            west, north = map_layers.to_lonlat(min(1.0, max(0.0, wx0 - kx)), min(1.0, max(0.0, wy0 - ky)))
+            east, south = map_layers.to_lonlat(min(1.0, max(0.0, wx1 - kx)), min(1.0, max(0.0, wy1 - ky)))
+            if east <= west or north <= south:
                 continue
-            if any(rect.adjusted(-4, -2, 4, 2).intersects(r) for r in taken):
-                continue                                        # no two names on top of each other
-            taken.append(rect)
-            p.setPen(Qt.NoPen)
-            p.setBrush(text_col)
-            p.drawEllipse(QPointF(sx, sy), 2.5, 2.5)
-            outline = QPainterPath()
-            outline.addText(QPointF(rect.left(), rect.top() + fm.ascent()), f, name)
-            p.setPen(_pen(halo, 3))
-            p.setBrush(Qt.NoBrush)
-            p.drawPath(outline)
-            p.fillPath(outline, text_col)
+            for name, lon, lat, pop, kind in self.layers.places.visible(west, south, east, north, self.zoom):
+                wx, wy = [float(v) for v in map_layers.to_world(lon, lat)]
+                sx, sy = self._to_screen(wx + kx, wy + ky)
+                f = big if pop >= 1_000_000 else font
+                fm = QFontMetrics(f)
+                w, h = fm.horizontalAdvance(name), fm.height()
+                rect = QRectF(sx + 5, sy - h / 2, w, h)
+                if rect.right() > self.width() - 4:
+                    rect.moveRight(sx - 5)                      # no room on the right: write it on the left
+                if rect.left() < 4 or rect.top() < 2 or rect.bottom() > self.height() - 2:
+                    continue
+                if any(rect.adjusted(-4, -2, 4, 2).intersects(r) for r in taken):
+                    continue                                    # no two names on top of each other
+                taken.append(rect)
+                p.setPen(Qt.NoPen)
+                p.setBrush(text_col)
+                p.drawEllipse(QPointF(sx, sy), 2.5, 2.5)
+                outline = QPainterPath()
+                outline.addText(QPointF(rect.left(), rect.top() + fm.ascent()), f, name)
+                p.setPen(_pen(halo, 3))
+                p.setBrush(Qt.NoBrush)
+                p.drawPath(outline)
+                p.fillPath(outline, text_col)
 
     def _draw_marker(self, p: QPainter):
         if not self.marker:
             return
-        sx, sy = self._to_screen(*[float(v) for v in map_layers.to_world(self.marker[1], self.marker[0])])
-        p.setPen(QPen(QColor(theme.color("bg")), 2))
-        p.setBrush(QColor(theme.color("accent")))
-        p.drawEllipse(QPointF(sx, sy), 7, 7)
-        p.setBrush(QColor(theme.color("bg")))
-        p.drawEllipse(QPointF(sx, sy), 2.5, 2.5)
+        wx, wy = [float(v) for v in map_layers.to_world(self.marker[1], self.marker[0])]
+        for sx, sy in self._near(wx, wy):
+            p.setPen(QPen(QColor(theme.color("bg")), 2))
+            p.setBrush(QColor(theme.color("accent")))
+            p.drawEllipse(QPointF(sx, sy), 7, 7)
+            p.setBrush(QColor(theme.color("bg")))
+            p.drawEllipse(QPointF(sx, sy), 2.5, 2.5)
 
     def _draw_scale(self, p: QPainter):
         lat = map_layers.to_lonlat(self.cx % 1.0, self.cy)[1]

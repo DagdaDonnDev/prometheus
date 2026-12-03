@@ -331,7 +331,8 @@ class TestIconRail(unittest.TestCase):
         tm.save = lambda: None
         return tm
 
-    def test_rail_holds_chat_sections_and_pins_library_and_review(self):
+    def test_rail_holds_chat_sections_only(self):
+        """Layout "C" (2026-12-03): Library and Review are pages now, not rail items."""
         _app()
         from ui.chat.chats_panel import ChatsPanel
         from ui.chat.nav_panel import NavPanel
@@ -341,19 +342,21 @@ class TestIconRail(unittest.TestCase):
         ids = [w.tab_id for w in top if w is not None and getattr(w, "tab_id", "")]
         self.assertEqual(ids[:2], ["prometheus", "survival"])
         self.assertNotIn("wikipedia", ids)
-        bottom = [nav._bottom_lay.itemAt(i).widget().tab_id for i in range(nav._bottom_lay.count())]
-        self.assertEqual(bottom, ["wikipedia", "review"])
+        self.assertEqual(nav._bottom_lay.count(), 0)
+        self.assertNotIn("review", nav._items)
         nav.set_active("survival")
         self.assertFalse(nav.column.isHidden())
         self.assertEqual(nav._head_name.text(), "Survival")
         self.assertIn("Water", nav._head_blurb.text())
         nav.set_active("wikipedia")                   # Library has its own screen: no chat column
         self.assertTrue(nav.column.isHidden())
-        nav.set_label("review", "Review (4)")
-        self.assertTrue(nav._items["review"].dot)
-        self.assertIn("4 waiting", nav._items["review"].toolTip())
-        nav.set_label("review", "Review")
-        self.assertFalse(nav._items["review"].dot)
+        nav.set_label("review", "Review (4)")                 # nothing to label: no error
+        nav.set_active("survival")
+        nav.fold()                                            # just the rail, and a way back
+        self.assertTrue(nav.column.isHidden())
+        self.assertFalse(nav._unfold.isHidden())
+        nav._unfold.click()
+        self.assertFalse(nav.column.isHidden())
 
     def test_your_sections_can_get_another_icon_and_name(self):
         _app()

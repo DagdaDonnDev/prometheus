@@ -4,6 +4,9 @@ for what's at the spot you tap (biome, water, food, hazards; ask about it).
 
   Flat map  ui/dialogs/flat_map.py — real outlines, heights, your close-up
   Globe     ui/dialogs/globe_view.py — the built-in world, solid or wireframe
+
+The toolbar's switches: grid, wireframe (both views), and each layer —
+heights, rivers, lakes, borders, ice, place names — remembered in config.
 """
 
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame
@@ -242,12 +245,17 @@ class MapWidget(QWidget):
     navigate_to_tab = Signal(str, str)  # tab_id, query
     location_set = Signal(float, float, str)    # "This is where I am"
     grid_changed = Signal(bool)                 # the grid button (remembered in config)
+    style_changed = Signal(str)                 # the wireframe switch: "solid" | "wireframe"
+    layers_changed = Signal(dict)               # the layer switches: {key: shown}
 
-    def __init__(self, engine: MapEngine, parent=None, globe_style: str = "solid", grid: bool = False):
+    def __init__(self, engine: MapEngine, parent=None, globe_style: str = "solid", grid: bool = False,
+                 layers: dict = None, compact: bool = False):
         super().__init__(parent)
+        self._compact = compact                 # the window's left bar has the switches (layout "C")
         self.engine = engine
-        self.globe_style = globe_style          # Settings → Appearance → Globe
+        self.globe_style = globe_style          # solid | wireframe, flat map and globe alike
         self._grid = grid
+        self._show = dict(layers or {})
         self._setup_ui()
 
     def _setup_ui(self):
@@ -259,6 +267,9 @@ class MapWidget(QWidget):
         from ui.dialogs.flat_map import FlatMap
         self.canvas = FlatMap()
         self.canvas.show_grid = self._grid
+        self.canvas.style_name = self.globe_style
+        self.canvas.layers_shown = dict(self._show)
+        self.canvas.restyle()
         self.canvas.location_clicked.connect(self._on_location_clicked)
         self.canvas.hovered.connect(self._on_hover)
 
@@ -276,6 +287,7 @@ class MapWidget(QWidget):
         from PySide6.QtWidgets import QStackedWidget
         from ui.dialogs.globe_view import GlobeWidget
         self.globe = GlobeWidget(self.globe_style)
+        self.globe.layers_shown = dict(self._show)
         self.globe.location_clicked.connect(self._on_globe_clicked)
         self.views = QStackedWidget()
         self.views.addWidget(self.canvas)
@@ -319,9 +331,12 @@ class MapWidget(QWidget):
         layout = QHBoxLayout()
         layout.setSpacing(theme.GAP)
         outer.addLayout(layout)
+        self._extras = []                       # what the left bar replaces when compact
         if not PHONE_LAYOUT:
-            layout.addWidget(icons.heading("Map", "map"))
+            heading = icons.heading("Map", "map")
+            layout.addWidget(heading)
             layout.addSpacing(theme.GAP * 2)
+            self._extras.append(heading)
         # Flat map or globe
         self.view_switch = QTabBar()
         self.view_switch.setDrawBase(False)
@@ -333,6 +348,8 @@ class MapWidget(QWidget):
             self.view_switch.setAccessibleTabName(i, words)
         self.view_switch.currentChanged.connect(lambda i: self.views.setCurrentIndex(i))
         layout.addWidget(self.view_switch)
+        self._extras.append(self.view_switch)
+        self._stretch_at = layout.count()
         layout.addStretch()
 
         def tool(icon, tip, slot):
@@ -352,6 +369,41 @@ class MapWidget(QWidget):
         self.grid_btn.setCheckable(True)
         self.grid_btn.setChecked(self._grid)
 
+        # What's drawn: wireframe, then each layer — a switch each, right on
+        # the map (owner, 2026-12-03: no settings window for this).
+        # Phone: a row of their own (the first row is full)
+        switches = QHBoxLayout() if PHONE_LAYOUT else layout
+        switches.setSpacing(theme.GAP)
+
+        def switch(icon, tip, checked, slot):
+            b = QPushButton()
+            b.setObjectName("smallBtn")
+            b.setCheckable(True)
+            theme.fix_square(b, "row")
+            icons.put(b, icon, tip=tip)
+            b.setChecked(checked)
+            b.toggled.connect(slot)
+            switches.addWidget(b)
+            return b
+        if not PHONE_LAYOUT:
+            sep = QFrame()
+            sep.setObjectName("toolbarLine")
+            sep.setFixedWidth(1)
+            sep.setStyleSheet(f"background: {theme.color('line')}")
+            layout.addWidget(sep)
+            self._extras.append(sep)
+        self.wire_btn = switch("spline", "Wireframe (lines only)", self.globe_style == "wireframe",
+                               self._toggle_wire)
+        from ui.dialogs.flat_map import LAYERS
+        self.layer_btns = {}
+        for key, words, icon in LAYERS:
+            self.layer_btns[key] = switch(icon, words, self._show.get(key, True),
+                                          lambda on, k=key: self._toggle_layer(k, on))
+        if PHONE_LAYOUT:
+            switches.addStretch()
+            outer.addLayout(switches)
+        self._extras += [self.grid_btn, self.wire_btn] + list(self.layer_btns.values())
+
         # Search: Enter searches (the magnifier inside the box says what it is)
         from PySide6.QtWidgets import QLineEdit
         self._search = QLineEdit()
@@ -366,6 +418,15 @@ class MapWidget(QWidget):
         if PHONE_LAYOUT:
             self._search.setMaximumWidth(16777215)
             outer.addWidget(self._search)
+        elif self._compact:
+            # Compact: search first and wide, then zoom; the rest is in the left bar
+            for w in self._extras:
+                w.hide()
+            self._search.setMaximumWidth(16777215)
+            layout.insertWidget(0, self._search, 1)
+            stretch = layout.itemAt(self._stretch_at + 1)
+            if stretch is not None and stretch.spacerItem() is not None:
+                layout.removeItem(stretch)
         else:
             layout.addWidget(self._search)
         return bar
@@ -383,6 +444,20 @@ class MapWidget(QWidget):
         self.canvas.set_marker(lat, lon)
         self.canvas.go_to(lat, lon)
         self.info_panel.update_location(lat, lon)
+
+    def _toggle_wire(self, on: bool):
+        self.globe_style = "wireframe" if on else "solid"
+        self.canvas.set_style(self.globe_style)
+        self.globe.style_name = self.globe_style
+        self.globe.update()
+        self.style_changed.emit(self.globe_style)
+
+    def _toggle_layer(self, key: str, on: bool):
+        self._show[key] = on
+        self.canvas.set_layers(self._show)
+        self.globe.layers_shown = dict(self._show)
+        self.globe.update()
+        self.layers_changed.emit(dict(self._show))
 
     def _toggle_grid(self):
         self._grid = self.grid_btn.isChecked()

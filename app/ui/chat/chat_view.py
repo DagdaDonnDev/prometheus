@@ -200,6 +200,10 @@ class MessageBubble(QFrame):
         Your bubble: as wide as the text (up to max_width), so short messages
         aren't squeezed onto two lines or cut off.
         """
+        # The style sheet's font (the reading size) only applies once the label
+        # is polished; measured before that, the text was narrower than drawn
+        # and a two-word message wrapped onto two lines
+        self._label.ensurePolished()
         fm = self._label.fontMetrics()
         longest = max((fm.horizontalAdvance(line) for line in (self._label.text() or " ").split("\n")),
                       default=0)

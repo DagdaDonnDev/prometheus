@@ -1,68 +1,39 @@
 """
-Settings dialog - configure model, voice, user info.
+Settings — the forms (SettingsForms), shown as a page of the window
+(SettingsPage, owner, 2026-12-03: "dont use a popup setup for settings")
+or, for the screenshot tests, as the old dialog (SettingsDialog).
+
+The page saves as you go: a moment after any field changes, everything is
+written and `changed` tells the window to apply it (theme, voice, model…).
 """
 
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel,
     QLineEdit, QComboBox, QCheckBox, QPushButton,
     QTabWidget, QWidget, QSpinBox, QDoubleSpinBox,
-    QGroupBox, QFormLayout, QScrollArea
+    QGroupBox, QFormLayout, QScrollArea, QPlainTextEdit, QStackedWidget
 )
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt, QSize, QTimer, Signal
 
 from core.app.config import Config
 from core.you.memory import Memory
 from ui import icons, theme
 
 
-class SettingsDialog(QDialog):
-    def __init__(self, config: Config, memory: Memory, parent=None, obsidian_sync=None):
-        super().__init__(parent)
-        self.config = config
-        self.memory = memory
-        self._obsidian_sync = obsidian_sync     # MainWindow._obsidian_sync
+class SettingsForms:
+    """The forms themselves (shared by the page and the dialog)."""
 
-        self.setWindowTitle("Prometheus — Settings")
-        from core.app.platform_info import PHONE_LAYOUT
-        self.setMinimumWidth(360 if PHONE_LAYOUT else 880)     # every tab fits, typewriter letters too
-        self.setMinimumHeight(400)
+    # (builder, words, icon) — the order they're listed in
+    SECTIONS = [("_build_user_tab", "About you", "user"),
+                ("_build_assistant_tab", "Assistant", "message-circle"),
+                ("_build_model_tab", "Model", "cpu"),
+                ("_build_voice_tab", "Voice", "mic"),
+                ("_build_appearance_tab", "Appearance", "sun"),
+                ("_build_obsidian_tab", "Obsidian", "notebook"),
+                ("_build_about_tab", "About", "info")]
 
-        layout = QVBoxLayout(self)
-
-        tabs = QTabWidget()
-
-        for build, name, icon in ((self._build_user_tab, "You", "user"),
-                                  (self._build_assistant_tab, "Assistant", "message-circle"),
-                                  (self._build_model_tab, "Model", "cpu"),
-                                  (self._build_voice_tab, "Voice", "mic"),
-                                  (self._build_appearance_tab, "Appearance", "sun"),
-                                  (self._build_obsidian_tab, "Obsidian", "notebook"),
-                                  (self._build_about_tab, "About", "info")):
-            page = QScrollArea()                  # a long tab scrolls inside, the buttons stay put
-            page.setWidgetResizable(True)
-            page.setFrameShape(QScrollArea.NoFrame)
-            page.setWidget(build())
-            tabs.addTab(page, icons.icon(icon), name)
-        size = theme.icon_px("button")
-        tabs.setIconSize(QSize(size, size))
-
-        layout.addWidget(tabs)
-
-        btns = QHBoxLayout()
-        cancel = QPushButton("Cancel")
-        cancel.setObjectName("quietBtn")
-        theme.fix_height(cancel, "action")
-        cancel.clicked.connect(self.reject)
-        save = QPushButton("Save")
-        save.setObjectName("primaryBtn")
-        theme.fix_height(save, "action")
-        save.setDefault(True)                     # Enter saves, Esc cancels
-        save.clicked.connect(self._save)
-        btns.addStretch()
-        btns.addWidget(cancel)
-        btns.addWidget(save)
-        layout.addLayout(btns)
-        theme.fit_controls(self)
+    def _saved(self):
+        """After _save: the dialog closes; the page tells the window."""
 
     def _build_user_tab(self) -> QWidget:
         w = QWidget()
@@ -511,12 +482,7 @@ class SettingsDialog(QDialog):
         retro_only()
         self._theme.currentIndexChanged.connect(retro_only)
         form.addRow(self._scanlines)
-        # The Map's globe: sea and land, or just lines
-        self._globe_style = QComboBox()
-        for label, value in (("Solid — sea and land", "solid"), ("Wireframe — lines only", "wireframe")):
-            self._globe_style.addItem(label, value)
-        self._globe_style.setCurrentIndex(max(0, self._globe_style.findData(getattr(self.config, "globe_style", "solid"))))
-        form.addRow("Globe:", self._globe_style)
+        # (The map's wireframe switch is on the Map screen itself.)
         return w
 
     def _build_about_tab(self) -> QWidget:
@@ -583,7 +549,6 @@ class SettingsDialog(QDialog):
         self.config.theme           = self._theme.currentData() or "auto"
         self.config.text_scale      = self._text_scale.currentData() or 100
         self.config.scanlines       = self._scanlines.isChecked()
-        self.config.globe_style     = self._globe_style.currentData() or "solid"
 
         # Assistant
         # Assistant: every voice's profile, then switch to the chosen voice
@@ -602,4 +567,152 @@ class SettingsDialog(QDialog):
         self.config.stt_enabled   = self._stt_enabled.isChecked()
         self.config.stt_model     = self._stt_model.currentText()
 
+        self._saved()
+
+
+class SettingsDialog(SettingsForms, QDialog):
+    def __init__(self, config: Config, memory: Memory, parent=None, obsidian_sync=None):
+        super().__init__(parent)
+        self.config = config
+        self.memory = memory
+        self._obsidian_sync = obsidian_sync     # MainWindow._obsidian_sync
+
+        self.setWindowTitle("Prometheus — Settings")
+        from core.app.platform_info import PHONE_LAYOUT
+        self.setMinimumWidth(360 if PHONE_LAYOUT else 880)     # every tab fits, typewriter letters too
+        self.setMinimumHeight(400)
+
+        layout = QVBoxLayout(self)
+
+        tabs = QTabWidget()
+
+        for build, name, icon in self.SECTIONS:
+            page = QScrollArea()                  # a long tab scrolls inside, the buttons stay put
+            page.setWidgetResizable(True)
+            page.setFrameShape(QScrollArea.NoFrame)
+            page.setWidget(getattr(self, build)())
+            tabs.addTab(page, icons.icon(icon), name)
+        size = theme.icon_px("button")
+        tabs.setIconSize(QSize(size, size))
+
+        layout.addWidget(tabs)
+
+        btns = QHBoxLayout()
+        cancel = QPushButton("Cancel")
+        cancel.setObjectName("quietBtn")
+        theme.fix_height(cancel, "action")
+        cancel.clicked.connect(self.reject)
+        save = QPushButton("Save")
+        save.setObjectName("primaryBtn")
+        theme.fix_height(save, "action")
+        save.setDefault(True)                     # Enter saves, Esc cancels
+        save.clicked.connect(self._save)
+        btns.addStretch()
+        btns.addWidget(cancel)
+        btns.addWidget(save)
+        layout.addLayout(btns)
+        theme.fit_controls(self)
+
+    def _saved(self):
         self.accept()
+
+
+class SettingsPage(SettingsForms, QWidget):
+    """
+    Settings as a page: one section at a time (the window's left bar picks
+    it), each with its heading and "Changes are kept as you make them".
+    Step 1: every section's form built once (fresh each time the page opens,
+            so it shows what memory holds now)
+    Step 2: any field changing starts a short wait; then everything is saved
+            and `changed` is sent
+    Extra sections (Map data, Developer, Reset) come from the window.
+    """
+    changed = Signal()
+
+    def __init__(self, config: Config, memory: Memory, obsidian_sync=None, parent=None):
+        super().__init__(parent)
+        self.config = config
+        self.memory = memory
+        self._obsidian_sync = obsidian_sync
+        self._sections = {}                 # key → index in the stack
+        self._names = {}
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.stack = QStackedWidget()
+        lay.addWidget(self.stack)
+        self._later = QTimer(self)
+        self._later.setSingleShot(True)
+        self._later.setInterval(400)
+        self._later.timeout.connect(self._save)
+        self._building = True
+        for build, words, icon in self.SECTIONS:
+            if build == "_build_about_tab":
+                continue                    # added last, after the window's own sections
+            form = getattr(self, build)()
+            self.add_section(build, words, icon, form)
+            self._watch(form)
+        self._building = False
+        theme.fit_controls(self)
+
+    def sections(self):
+        return [(key, self._names[key][0], self._names[key][1]) for key in self._names]
+
+    def add_section(self, key: str, words: str, icon: str, widget: QWidget, note: bool = None):
+        """A section: heading, the saving note (forms only), the widget, scrolling inside."""
+        page = QWidget()
+        v = QVBoxLayout(page)
+        v.setContentsMargins(32, 24, 32, 16)
+        v.setSpacing(10)
+        v.addWidget(icons.heading(words, icon, "heading"))
+        if note if note is not None else key.startswith("_build_") and key != "_build_about_tab":
+            hint = QLabel("Changes are kept as you make them.")
+            hint.setObjectName("infoLabel")
+            v.addWidget(hint)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        widget.setMaximumWidth(760)
+        scroll.setWidget(widget)
+        v.addWidget(scroll, 1)
+        self._sections[key] = self.stack.addWidget(page)
+        self._names[key] = (words, icon)
+
+    def add_about(self):
+        self.add_section("_build_about_tab", "About", "info", self._build_about_tab(), note=False)
+
+    def show_section(self, key: str):
+        if key in self._sections:
+            self.stack.setCurrentIndex(self._sections[key])
+
+    def _watch(self, form: QWidget):
+        """Step 2: whatever kind of field it is, a change means save soon."""
+        soon = lambda *_: None if self._building else self._later.start()
+        for w in form.findChildren(QLineEdit):
+            w.editingFinished.connect(soon)
+        for w in form.findChildren(QPlainTextEdit):
+            w.textChanged.connect(soon)
+        for w in form.findChildren(QComboBox):
+            w.currentIndexChanged.connect(soon)
+        for w in form.findChildren(QCheckBox):
+            w.toggled.connect(soon)
+        for w in form.findChildren(QSpinBox):
+            w.valueChanged.connect(soon)
+
+    def refresh(self):
+        """The page opened again: show what memory holds now (a chat or a
+        Review may have changed it) — without counting that as a change."""
+        self._building = True
+        try:
+            self._refresh_user_fields()
+        finally:
+            self._building = False
+
+    def flush(self):
+        """Leaving the page: anything still waiting is saved now."""
+        if self._later.isActive():
+            self._later.stop()
+            self._save()
+
+    def _saved(self):
+        self.changed.emit()
+

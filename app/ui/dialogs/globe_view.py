@@ -187,6 +187,7 @@ class GlobeWidget(QWidget):
         super().__init__(parent)
         self.setObjectName("globe")
         self.style_name = style                  # "solid" or "wireframe"
+        self.layers_shown = {}                           # layer key → shown (the Map screen's switches)
         self.lat0, self.lon0 = 30.0, -10.0       # what's facing you, degrees
         self.zoom = 1.0
         self.marker = None                       # (lat, lon) picked
@@ -385,13 +386,21 @@ class GlobeWidget(QWidget):
         else:
             land = theme.map_color("land").lighter(150) if dark else theme.map_color("land")
             p.fillPath(self._areas("land", r, cx, cy, pixel), land)
-            # Step 4: lakes
-            p.fillPath(self._areas("lakes", r, cx, cy, pixel), theme.map_color("lake"))
+        # Step 4: lakes — filled, or outlined in the wireframe
+        shown = lambda key: self.layers_shown.get(key, True)
+        if shown("lakes"):
+            if wire:
+                p.setPen(QPen(QColor(theme.branch(2)), 0.7))
+                p.drawPath(self._lines("lakes", r, cx, cy, pixel))
+            else:
+                p.fillPath(self._areas("lakes", r, cx, cy, pixel), theme.map_color("lake"))
         # Step 5: rivers and borders
-        p.setPen(QPen(theme.map_color("river") if not wire else QColor(theme.branch(2)), 0.7))
-        p.drawPath(self._lines("rivers", r, cx, cy, pixel))
-        p.setPen(QPen(QColor(theme.color("text_faint")), 0.6, Qt.DashLine))
-        p.drawPath(self._lines("borders", r, cx, cy, pixel))
+        if shown("rivers"):
+            p.setPen(QPen(theme.map_color("river") if not wire else QColor(theme.branch(2)), 0.7))
+            p.drawPath(self._lines("rivers", r, cx, cy, pixel))
+        if shown("borders"):
+            p.setPen(QPen(QColor(theme.color("text_faint")), 0.6, Qt.DashLine))
+            p.drawPath(self._lines("borders", r, cx, cy, pixel))
         p.restore()
 
         # Step 6: the edge, and a soft light from the top left (solid only)

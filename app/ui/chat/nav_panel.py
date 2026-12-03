@@ -10,9 +10,11 @@ beside it (owner picked layout "B", 2026-12-03).
     │ …    │   how do I purify…   │
     │  +   │ This week            │   the column: the open section's name, what
     │      │   …                  │   it's for, New chat, and its chats
-    │ lib  │                      │
-    │ rev  │                      │
     └──────┴──────────────────────┘
+
+Since layout "C" (2026-12-03) this is the Chat page's left bar: Library
+and Review are pages of their own (Library, You › Review), Quick help is in
+the header, and the column has a fold button (just the rail).
 
 Desktop: icons only (the name is the tooltip and the accessible name).
 Phone:   the menu fills the screen, so each icon has its name under it.
@@ -107,6 +109,35 @@ class _RailItem(QToolButton):
             p.end()
 
 
+class PageButton(QToolButton):
+    """A page along the top (Chat, Library, Map, You, Settings): icon and
+    name; the open one raised with an amber icon. `dot` = something waiting
+    there (Review on the You page)."""
+
+    def __init__(self, name: str, icon: str):
+        super().__init__()
+        self.setObjectName("pageBtn")
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        icons.put(self, icon, tip=name)
+        self.setText(name)
+        theme.fix_height(self, "action")
+        self.dot = False
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.dot:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(theme.color("accent")))
+            r = 4.0
+            p.drawEllipse(QPointF(self.width() - r - 4, r + 4), r, r)
+            p.end()
+
+
 class NavPanel(QFrame):
     tab_selected = Signal(str)
     tab_add_requested = Signal()
@@ -142,6 +173,14 @@ class NavPanel(QFrame):
         rule.setObjectName("railRule")
         rule.setFixedHeight(1)
         rail_outer.addWidget(rule)
+        if not PHONE_LAYOUT:                        # desktop: Quick help is in the header
+            self._quick.hide()
+            rule.hide()
+            # Folded (just the rail): this opens the chat list again
+            self._unfold = _RailItem("", "panel-right", "Open the chat list", obj="railAdd")
+            self._unfold.clicked.connect(lambda: self.show_section(self.tab_manager.active_tab_id))
+            self._unfold.hide()
+            rail_outer.insertWidget(0, self._unfold, 0, Qt.AlignHCenter)
         scroll = QScrollArea()
         scroll.setObjectName("railScroll")
         scroll.setWidgetResizable(True)
@@ -173,6 +212,15 @@ class NavPanel(QFrame):
         self._head_name = QLabel()
         self._head_name.setObjectName("headingText")
         head.addWidget(self._head_name, 1)
+        if not PHONE_LAYOUT:
+            # Fold: just the rail (any section in it opens the column again)
+            from PySide6.QtWidgets import QPushButton
+            self._fold = QPushButton()
+            self._fold.setObjectName("smallBtn")
+            theme.fix_square(self._fold, "row")
+            icons.put(self._fold, "panel-right", tip="Fold the bar")
+            self._fold.clicked.connect(self.fold)
+            head.addWidget(self._fold)
         col.addLayout(head)
         self._head_blurb = QLabel()
         self._head_blurb.setObjectName("hint")
@@ -200,9 +248,8 @@ class NavPanel(QFrame):
         self._add_btn.clicked.connect(self.tab_add_requested)
         self._list_lay.addWidget(self._add_btn, 0, Qt.AlignHCenter)
         self._list_lay.addStretch(1)
-        for tab in self.tab_manager.tabs:
-            if tab.id in NOT_CHATS and tab.id != "messages":
-                self._add_item(tab, self._bottom_lay)
+        # (Library and Review used to be pinned here; they're pages now —
+        # Library, and You › Review)
 
     def _add_item(self, tab, lay):
         item = _RailItem(tab.id, icons.section_icon(tab.id, tab.icon), tab.name)
@@ -244,6 +291,8 @@ class NavPanel(QFrame):
                 and self.width() > self._rail.width() + 100:
             self._open_width = self.width()                       # back to this width afterwards
         self.column.setVisible(chat_section)
+        if not PHONE_LAYOUT:
+            self._unfold.hide()
         # Desktop: just the rail when there's no chat list, so the screen beside gets the room
         if not PHONE_LAYOUT:
             if chat_section:
@@ -262,6 +311,14 @@ class NavPanel(QFrame):
         words = blurb(tab)
         self._head_blurb.setText(words)
         self._head_blurb.setVisible(bool(words))
+
+    def fold(self):
+        """Just the rail; the screen beside gets the room."""
+        if not PHONE_LAYOUT and not self.column.isHidden():
+            self._open_width = self.width()
+            self.column.hide()
+            self.setFixedWidth(self._rail.width())
+            self._unfold.show()
 
     def _fit_splitter(self, width: int):
         """The window's splitter keeps a slot per pane: resize ours, and give

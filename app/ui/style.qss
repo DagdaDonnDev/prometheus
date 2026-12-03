@@ -166,6 +166,20 @@ QMenu::separator {
     border-color: @line;
 }
 #headerBtn::menu-indicator { image: none; width: 0; }
+/* The pages along the top: the open one raised (its icon goes amber) */
+QToolButton#pageBtn {
+    background-color: transparent;
+    color: @text_muted;
+    border: 1px solid transparent;
+    border-radius: @r_field;
+    padding: 0 12px;
+}
+QToolButton#pageBtn:hover { background-color: @card; color: @text; }
+QToolButton#pageBtn:checked {
+    background-color: @raised;
+    color: @text;
+    border-color: @line;
+}
 
 /* ── Chat ─────────────────────────────────────────────────── */
 #chatScroll, #messagesWidget {

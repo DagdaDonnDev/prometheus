@@ -105,53 +105,6 @@ class MainWindow(QMainWindow):
         # message box so you can just type.
         QTimer.singleShot(0, self.input_bar.focus_input)
 
-    def _show_assessment(self):
-        """Show situation assessment mode."""
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Situation check")
-        size_dialog(dialog, 700, 600, 800, 700)
-
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(0, 0, 0, 0)
-
-        assessment = AssessmentWidget(self.memory, self.tab_manager, dialog)
-        assessment.assessment_complete.connect(
-            lambda answers: dialog.accept()
-        )
-        assessment.navigate_to_tab.connect(
-            lambda tab_id: (dialog.accept(), self._load_tab(tab_id))
-        )
-        layout.addWidget(assessment)
-        dialog.exec()
-        self.sidebar.refresh()
-        self._day_label.setText(self._get_day_string())
-        # Show what the check filled in, and drop the "situation check" card
-        if self._has_situation_data() and not PHONE_LAYOUT and not self.sidebar.isVisible():
-            self._toggle_sidebar()
-        if not self._generating:
-            self._load_tab(self.tab_manager.active_tab_id)
-
-    def _show_skill_tree(self):
-        """Show civilization skill tree."""
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Skills")
-        size_dialog(dialog, 700, 600, 800, 700)
-
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(0, 0, 0, 0)
-
-        skill_tree = SkillTreeWidget(self.memory, dialog)
-        skill_tree.navigate_to_tab.connect(
-            lambda tab_id: (dialog.accept(), self._load_tab(tab_id))
-        )
-        layout.addWidget(skill_tree)
-
-        from ui.layout_helpers import close_row
-        layout.addWidget(close_row(dialog))
-
-        dialog.exec()
-        self.sidebar.refresh()
-
     def _generate_print_reference(self):
         """Generate printable emergency reference PDF."""
         self._say("Generating printable reference...", 0)
@@ -164,49 +117,336 @@ class MainWindow(QMainWindow):
         except Exception as e:
             self._say(f"PDF generation failed: {e}", 5000)
 
-    def _show_map(self):
-        """
-        The Map, inside the window in place of the conversation (it used to
-        open a window of its own). The Map button again, or any section in
-        the rail, goes back.
-        """
-        if getattr(self, "_map_widget", None) is not None and self._map_widget.isVisible():
-            self._load_tab(self.tab_manager.active_tab_id)        # the Map button again: back
+    # ── Pages (layout "C", owner picked 2026-12-03) ────────────────────────
+    #
+    # Along the top: Chat, Library, Map, You, Settings. Each page has its own
+    # left bar (its name, a fold button, its sub pages). Chat's bar is the
+    # sections rail and chats (NavPanel); the others are PageBars. Pages are
+    # made the first time they're opened.
+
+    def _show_page(self, name: str, sub: str = None):
+        """Open a page (and, optionally, one of its sub pages)."""
+        self._show_page_frame(name)
+        who = self.config.assistant_name or "Prometheus"
+        if name == "Chat":
+            tab = self.tab_manager.get_active_tab()
+            if tab is None or tab.id in ("wikipedia", "review", "messages"):
+                self._load_tab("prometheus")
+                return
+            self.setWindowTitle(f"{who} — {tab.name}")
+            self.input_bar.focus_input()
             return
-        if PHONE_LAYOUT and self.nav.isVisible():
-            self.nav.hide()
-            self._chats_btn.setChecked(False)
-        self._hide_messages_panel()
-        self._hide_wiki_panel()
-        self._hide_review_panel()
-        first = getattr(self, "_map_widget", None) is None
-        if first:
+        else:
+            self.setWindowTitle(f"{who} — {name}")
+        if sub:
+            self._open_sub(name, sub)
+        elif name == "Library":
+            self._library_widget.focus_search()
+        elif name == "Settings":
+            self._settings_page.refresh()
+        elif name == "You" and self._you_stack.currentIndex() < 0:
+            self._open_sub("You", "check")
+
+    def _show_page_frame(self, name: str):
+        """The page's button, its left bar and the page itself showing."""
+        if getattr(self, "_page", None) == "Settings" and name != "Settings":
+            self._settings_page.flush()                # anything still waiting is saved
+        self._page = name
+        for n, b in self._page_btns.items():
+            b.setChecked(n == name)
+        widget = self._page_widget(name)
+        bar = self._bar(name)
+        for n, other in self._bars.items():
+            other.setVisible(other is bar)
+        self._pages.setCurrentWidget(widget)
+        # The Info panel belongs with Chat and You; the others need the width
+        self.sidebar.setVisible(self._info_on and name in ("Chat", "You"))
+        self._sidebar_btn.setEnabled(name in ("Chat", "You"))
+
+    def _remember_fold(self, page: str, folded: bool):
+        folds = dict(getattr(self.config, "bar_folded", {}) or {})
+        folds[page] = folded
+        self._remember_map("bar_folded", folds)
+
+    def _new_bar(self, page: str, icon: str):
+        from ui.page_bar import PageBar
+        bar = PageBar(page, icon, folded=bool((getattr(self.config, "bar_folded", {}) or {}).get(page)))
+        bar.fold_changed.connect(lambda f, n=page: self._remember_fold(n, f))
+        self._body.insertWidget(len(self._bars), bar)
+        self._bars[page] = bar
+        return bar
+
+    def _bar(self, page: str):
+        """The page's left bar (made the first time)."""
+        if page in self._bars:
+            return self._bars[page]
+        icon = dict(self.PAGES)[page]
+        bar = self._new_bar(page, icon)
+        if page == "Library":
+            bar.add_group("", [("search", "Search", "search"), ("map", "Mind map", "network"),
+                               ("docs", "Personal documents", "paperclip")], "one")
+            bar.set_checked("search")
+            bar.picked.connect(lambda k: self._open_sub("Library", k))
+        elif page == "Map":
+            from ui.dialogs.flat_map import LAYERS
+            shown = self.config.map_layers or {}
+            bar.add_group("View", [("flat", "Flat map", "map"), ("globe", "Globe", "earth")], "one")
+            bar.set_checked("flat")
+            bar.add_group("Show", [("wire", "Wireframe", "spline", self.config.globe_style == "wireframe")]
+                          + [(k, w, i, shown.get(k, True)) for k, w, i in LAYERS]
+                          + [("grid", "Grid", "grid-3x3", self.config.map_grid)], "switch")
+            bar.add_group("You", [("home", "Go to where I am", "map-pin"),
+                                  ("weather", "Report weather", "cloud-sun")], "action")
+            bar.picked.connect(lambda k: self._open_sub("Map", k))
+            bar.toggled.connect(self._map_switch)
+            bar.acted.connect(self._map_action)
+        elif page == "You":
+            bar.add_group("", [("check", "Situation check", "clipboard-check"), ("skills", "Skills", "layers"),
+                               ("review", "Review", "inbox" if self._has_icon("inbox") else "list-checks")], "one")
+            bar.add_group("Print", [("print", "Emergency reference (PDF)", "printer")], "action")
+            bar.picked.connect(lambda k: self._open_sub("You", k))
+            bar.acted.connect(lambda k: self._generate_print_reference())
+            self._on_review_changed()
+        elif page == "Settings":
+            bar.add_group("", [(k, w, i) for k, w, i in self._settings_page.sections()], "one")
+            first = self._settings_page.sections()[0][0]
+            bar.set_checked(first)
+            bar.picked.connect(lambda k: self._open_sub("Settings", k))
+        return bar
+
+    @staticmethod
+    def _has_icon(name: str) -> bool:
+        return os.path.exists(os.path.join("assets", "icons", name + ".svg"))
+
+    def _page_widget(self, page: str):
+        """The page itself (made the first time)."""
+        if page in self._page_widgets:
+            return self._page_widgets[page]
+        if page == "Library":
+            from PySide6.QtWidgets import QStackedWidget
+            from ui.panels.library_panel import LibraryPanel
+            self._library_widget = LibraryPanel(self.knowledge, self._library_tree,
+                                                self._library_chapters, self._library_used)
+            self._library_widget.use_outside_switch()
+            self._library_widget.ask_about.connect(self._ask_about_article)
+            self._library_widget.ask_in.connect(self._ask_about_passage)
+            self._library_widget.open_chat.connect(self._open_chat_in)
+            self._wiki_widget = self._library_widget              # (the old name, still used)
+            docs = DocumentContextWidget()
+            docs.documents_updated.connect(lambda: self._say("✓ Personal documents updated", 3000))
+            self._library_stack = QStackedWidget()
+            self._library_stack.addWidget(self._library_widget)
+            self._library_stack.addWidget(docs)
+            widget = self._library_stack
+        elif page == "Map":
             self._map_widget = MapWidget(self.map_engine, self, globe_style=self.config.globe_style,
-                                         grid=self.config.map_grid)
+                                         grid=self.config.map_grid, layers=self.config.map_layers,
+                                         compact=True)
             self._map_widget.navigate_to_tab.connect(
                 lambda tab_id, query: (self._load_tab(tab_id), self._on_send(query)))
             self._map_widget.location_set.connect(self._set_my_location)
             self._map_widget.grid_changed.connect(self._remember_grid)
-            self.splitter.insertWidget(1, self._map_widget)
-        self._map_widget.globe.style_name = self.config.globe_style       # Settings may have changed it
-        self._chat_pane.hide()
-        self.input_bar.hide()
-        self.nav.show_section(None)                                       # no chat list beside the map
-        self._map_widget.show()
-        if first:
-            # Centre on where they are: the spot they set on the map, else the place they named
-            here = self._my_point()
+            self._map_widget.style_changed.connect(lambda v: self._remember_map("globe_style", v))
+            self._map_widget.layers_changed.connect(lambda v: self._remember_map("map_layers", v))
+            here = self._my_point()                   # centre on where they are
             if here:
                 self._map_widget.go_to_location(*here)
-        if getattr(self, "_map_btn", None):
-            self._map_btn.setChecked(True)
-        self.setWindowTitle(f"{self.config.assistant_name or 'Prometheus'} — Map")
+            widget = self._map_widget
+        elif page == "You":
+            from PySide6.QtWidgets import QStackedWidget
+            self._you_stack = QStackedWidget()
+            self._you_widgets = {}
+            widget = self._you_stack
+        elif page == "Settings":
+            from ui.dialogs.settings_dialog import SettingsPage
+            self._settings_page = SettingsPage(self.config, self.memory, obsidian_sync=self._obsidian_sync)
+            self._settings_page.changed.connect(self._after_settings)
+            self._add_settings_extras()
+            widget = self._settings_page
+        else:
+            widget = self._chat_pane
+        self._pages.addWidget(widget)
+        self._page_widgets[page] = widget
+        return widget
 
-    def _hide_map_panel(self):
-        if getattr(self, "_map_widget", None) is not None:
-            self._map_widget.hide()
-        if getattr(self, "_map_btn", None):
-            self._map_btn.setChecked(False)
+    def _open_sub(self, page: str, key: str):
+        """A sub page picked in a left bar (or opened from elsewhere)."""
+        if self._page != page:
+            self._show_page(page)
+        bar = self._bar(page)
+        if page == "Library":
+            bar.set_checked(key)
+            if key == "docs":
+                self._library_stack.setCurrentIndex(1)
+            else:
+                self._library_stack.setCurrentIndex(0)
+                self._library_widget.show_view(1 if key == "map" else 0)
+        elif page == "Map":
+            bar.set_checked(key)
+            self._map_widget.view_switch.setCurrentIndex(1 if key == "globe" else 0)
+        elif page == "You":
+            bar.set_checked(key)
+            self._you_stack.setCurrentWidget(self._you_page(key))
+        elif page == "Settings":
+            bar.set_checked(key)
+            self._settings_page.show_section(key)
+
+    def _you_page(self, key: str):
+        """Situation check and Skills start fresh each time; Review is kept."""
+        old = self._you_widgets.get(key)
+        if key == "review":
+            if old is None:
+                from ui.panels.review_panel import ReviewPanel
+                old = ReviewPanel(self.memory)
+                old.changed.connect(self._on_review_changed)
+                self._review_widget = old
+                self._you_stack.addWidget(old)
+                self._you_widgets[key] = old
+            old.refresh()
+            return old
+        if old is not None:
+            self._you_stack.removeWidget(old)
+            old.deleteLater()
+        if key == "check":
+            w = AssessmentWidget(self.memory, self.tab_manager)
+            w.assessment_complete.connect(lambda answers: self._after_assessment())
+            w.navigate_to_tab.connect(lambda tab_id: (self._after_assessment(), self._load_tab(tab_id)))
+        else:
+            w = SkillTreeWidget(self.memory)
+            w.navigate_to_tab.connect(self._load_tab)
+        self._you_stack.addWidget(w)
+        self._you_widgets[key] = w
+        return w
+
+    def _show_assessment(self):
+        """Situation check (the welcome panel's offer, and You › Situation check)."""
+        self._open_sub("You", "check")
+
+    def _after_assessment(self):
+        self.sidebar.refresh()
+        self._day_label.setText(self._get_day_string())
+        # Show what the check filled in
+        if self._has_situation_data() and not self._info_on:
+            self._toggle_sidebar()
+
+    def _show_skill_tree(self):
+        self._open_sub("You", "skills")
+
+    def _show_doc_context(self):
+        self._open_sub("Library", "docs")
+
+    def _show_dev_panel(self):
+        self._open_sub("Settings", "developer")
+
+    def _show_map(self):
+        self._show_page("Map")
+
+    def _show_settings(self):
+        self._show_page("Settings")
+
+    def _show_wiki_panel(self):
+        self._show_page("Library")
+
+    def _show_review_panel(self):
+        self._open_sub("You", "review")
+
+    def _map_switch(self, key: str, on: bool):
+        """Map › Show: wireframe, each layer, the grid."""
+        m = self._map_widget
+        if key == "wire":
+            m.wire_btn.setChecked(on)
+        elif key == "grid":
+            m.grid_btn.setChecked(on)
+            m._toggle_grid()
+        elif key in m.layer_btns:
+            m.layer_btns[key].setChecked(on)
+
+    def _map_action(self, key: str):
+        here = self._my_point()
+        if key == "home":
+            if here:
+                self._map_widget.go_to_location(*here)
+            else:
+                self._say("💡 Tap the map where you are, then This is where I am", 6000)
+        elif key == "weather":
+            spot = self._map_widget.canvas.marker or here
+            if not spot:
+                self._say("💡 Tap the map first: the report is for that spot", 6000)
+                return
+            self._map_widget.info_panel.update_location(*spot)
+            self._map_widget.info_panel._report_weather()
+
+    def _add_settings_extras(self):
+        """Settings sections that aren't forms: Map data, Developer, Reset."""
+        from ui import icons, theme
+        page = self._settings_page
+        # Map data: what's here, and the command that fetches more
+        from core.app import map_layers
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setSpacing(10)
+        here = QLabel(map_layers.summary())
+        here.setWordWrap(True)
+        v.addWidget(here)
+        how = QLabel("To fetch more (from the prometheus\\app folder, online):\n"
+                     "    python tools/bootstrap_map.py --card 64\n"
+                     "See what's here:  python tools/bootstrap_map.py --check")
+        how.setObjectName("noteLabel")
+        how.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        v.addWidget(how)
+        v.addStretch()
+        page.add_section("map_data", "Map data", "map", w, note=False)
+        # Developer: the developer panel itself (Ctrl+D comes here)
+        dev = DevPanel(None, training_graph=self.training_graph)
+        dev.embed()
+        page.add_section("developer", "Developer", "terminal", dev, note=False)
+        # Reset: every one destroys something, so each asks first
+        r = QWidget()
+        rv = QVBoxLayout(r)
+        rv.setSpacing(theme.GAP)
+        note = QLabel("These can't be undone. A backup is saved first.")
+        note.setObjectName("noteLabel")
+        rv.addWidget(note)
+        for text, icon, slot in (("Clear the open chat", "trash-2", self._reset_tab),
+                                 ("Clear all chats in every section", "trash-2", self._reset_all_tabs),
+                                 ("Reset what it knows about you", "brain", self._reset_memory),
+                                 ("Full reset — wipe everything", "triangle-alert", self._reset_everything)):
+            btn = QPushButton(text)
+            btn.setObjectName("dangerBtn")
+            icons.put(btn, icon, "danger")
+            theme.fix_height(btn, "action")
+            btn.clicked.connect(lambda _=False, f=slot: f())
+            rv.addWidget(btn, 0, Qt.AlignLeft)
+        rv.addStretch()
+        page.add_section("reset", "Reset", "rotate-ccw", r, note=False)
+        page.add_about()                               # last in the list
+
+    def _after_settings(self):
+        """A setting changed on the Settings page: apply it now (no restart)."""
+        self.memory.save()
+        self.config.save()
+        from core.library import obsidian
+        obsidian.set_vault(self.config.obsidian_vault, self.config.obsidian_use_notes)
+        # Performance may have changed (Automatic keeps the hardware's last choice)
+        self._apply_power(self.config.power_last or "full", self.config.power_reason,
+                          self.config.hardware_summary, tell=False)
+        self._apply_assistant_name()
+        url = self.config.ollama_url.rstrip("/")
+        if url != getattr(self, "_settings_url", url) or url != self.llm.base_url.rstrip("/"):
+            self.llm.base_url = url
+            self._check_ollama()
+        self._settings_url = url
+        if self.config.tts_voice and self.config.tts_voice != getattr(self, "_settings_voice", None):
+            self.tts.set_voice(self.config.tts_voice)
+            self._settings_voice = self.config.tts_voice
+        self._day_label.setText(self._get_day_string())
+        # Dark or light, and the text size: the whole app redraws now
+        from ui import theme
+        from PySide6.QtWidgets import QApplication
+        wanted = (theme.resolve(self.config.theme), self.config.text_scale, self.config.scanlines)
+        if wanted != (theme.state.name, theme.state.scale, theme.state.scanlines):
+            theme.apply(QApplication.instance(), self.config.theme, self.config.text_scale,
+                        self.config.scanlines)
 
     def _my_point(self):
         """(lat, lon) of where they are: set on the Map, else the place they named, else None."""
@@ -233,30 +473,12 @@ class MainWindow(QMainWindow):
         self.sidebar.refresh()
 
     def _remember_grid(self, on: bool):
-        self.config.map_grid = on
+        self._remember_map("map_grid", on)
+
+    def _remember_map(self, name: str, value):
+        """The map's switches are kept for next time."""
+        setattr(self.config, name, value)
         self.config.save()
-
-    def _show_doc_context(self):
-        """Show personal document context manager."""
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Personal documents")
-        size_dialog(dialog, 600, 550, 650, 600)
-
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(0, 0, 0, 0)
-
-        doc_widget = DocumentContextWidget(dialog)
-        doc_widget.documents_updated.connect(
-            lambda: self._say(
-                "✓ Personal documents updated", 3000
-            )
-        )
-        layout.addWidget(doc_widget)
-
-        from ui.layout_helpers import close_row
-        layout.addWidget(close_row(dialog))
-
-        dialog.exec()
 
     def _setup_ui(self):
         self.setWindowTitle("Prometheus")
@@ -286,12 +508,17 @@ class MainWindow(QMainWindow):
         else:
             main_layout.addWidget(header)
 
-        # Content area (splitter: menu | chat | sidebar)
-        self.splitter = QSplitter(Qt.Horizontal)
-        self.splitter.setHandleWidth(1)
+        # Body (layout "C", 2026-12-03): the open page's left bar, then the
+        # page itself, then the Info panel (Chat and You pages)
+        #   ┌ bar ┬──────── page ────────┬ info ┐
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        self._body = body
+        self._bars = {}                       # page → its left bar (one shows at a time)
+        self._page_widgets = {}               # page → its widget in self._pages
 
-        # Left menu: sections on top, this section's chats underneath
-        # (replaces the old row of tabs; same API, so self.tab_bar still works)
+        # Chat page's bar: the sections rail and the open section's chats
         from ui.chat.chats_panel import ChatsPanel
         from ui.chat.nav_panel import NavPanel
         self.chats_panel = ChatsPanel()
@@ -307,7 +534,8 @@ class MainWindow(QMainWindow):
         self.nav.tab_icon_requested.connect(self._on_change_tab_icon)
         self.nav.tab_rename_requested.connect(self._on_rename_tab)
         self.nav.quick_access_requested.connect(self._show_quick_access)
-        self.splitter.addWidget(self.nav)
+        body.addWidget(self.nav)
+        self._bars["Chat"] = self.nav
 
         # Chat view (welcome panel questions send straight away)
         self.chat_view = ChatView()
@@ -315,42 +543,40 @@ class MainWindow(QMainWindow):
         self.chat_view.suggestion_clicked.connect(self._on_send)
         self.chat_view.message_action.connect(self._on_message_action)
         self.chat_view.assessment_requested.connect(self._show_assessment)
-        # The conversation and its message box sit together, right of the menu
+        # The conversation and its message box sit together
         self._chat_pane = QWidget()
         self._chat_pane.setObjectName("chatPane")
         self._chat_pane_lay = QVBoxLayout(self._chat_pane)
         self._chat_pane_lay.setContentsMargins(0, 0, 0, 0)
         self._chat_pane_lay.setSpacing(0)
         self._chat_pane_lay.addWidget(self.chat_view, 1)
-        self.splitter.addWidget(self._chat_pane)
 
-        # Sidebar (situation, inventory, map)
+        # The pages, one showing at a time; the Info panel beside them
+        from PySide6.QtWidgets import QStackedWidget
+        self._pages = QStackedWidget()
+        self._pages.addWidget(self._chat_pane)
+        self._page_widgets["Chat"] = self._chat_pane
+        self.splitter = QSplitter(Qt.Horizontal)
+        self.splitter.setHandleWidth(1)
+        self.splitter.addWidget(self._pages)
         self.sidebar = Sidebar(self.memory, where=self._my_point)
         self.sidebar.setMaximumWidth(280)
         self.sidebar.setMinimumWidth(200)
         self.splitter.addWidget(self.sidebar)
+        self.splitter.setSizes([900, 280])
+        self.splitter.setStretchFactor(0, 1)
+        self.splitter.setStretchFactor(1, 0)
+        body.addWidget(self.splitter, 1)
 
-        self.splitter.setSizes([310, 760, 280])
-        self.splitter.setStretchFactor(0, 0)
-        self.splitter.setStretchFactor(1, 1)
-        self.splitter.setStretchFactor(2, 0)
-        if PHONE_LAYOUT:
-            self.nav.hide()                    # phone: ☰ swaps it in
-        self._chats_btn.setChecked(not self.nav.isHidden())
-
-        # Phone: the situation panel takes the whole width when opened,
-        # so start with it closed
+        # The Info panel: as you left it; the first time, a panel of empty
+        # "—" rows is just noise on a fresh start
         self.sidebar.close_requested.connect(self._toggle_sidebar)
-        if PHONE_LAYOUT:
-            self.sidebar.setMaximumWidth(16777215)
-            self.sidebar.hide()
-        elif self.config.info_open is False or (self.config.info_open is None and not self._has_situation_data()):
-            # Desktop: as you left it; the first time, a panel of empty "—"
-            # rows is just noise on a fresh start
-            self.sidebar.hide()
-        self._sidebar_btn.setChecked(not self.sidebar.isHidden())
+        self._info_on = not (self.config.info_open is False or
+                             (self.config.info_open is None and not self._has_situation_data()))
+        self.sidebar.setVisible(self._info_on)
+        self._sidebar_btn.setChecked(self._info_on)
 
-        main_layout.addWidget(self.splitter, 1)   # chat takes all spare height
+        main_layout.addLayout(body, 1)            # the page takes all spare height
         # Retro themes: scan lines over the whole window, status line included
         # (hidden in the other themes, or when switched off)
         from ui.crt_overlay import CrtOverlay
@@ -395,13 +621,16 @@ class MainWindow(QMainWindow):
         # Load active tab
         self._load_tab(self.tab_manager.active_tab_id)
 
+    # The pages along the top, left to right
+    PAGES = [("Chat", "message-circle"), ("Library", "library-big"), ("Map", "map"),
+             ("You", "user"), ("Settings", "settings")]
+
     def _build_header(self) -> QWidget:
         """
-        Header: name and day on the left; the few things people use often
-        on the right; everything else in the More menu.
+        Header (layout "C"): the logo, then the pages — Chat, Library, Map,
+        You, Settings; on the right the day, Quick help (always one click
+        away) and the Info panel switch.
         """
-        from PySide6.QtWidgets import QMenu
-
         from ui import icons, theme
         header = QFrame()
         header.setObjectName("header")
@@ -411,17 +640,9 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(16, 0, 12, 0)
         layout.setSpacing(4)
 
-        # Left: the menu button (sections and chats), icon, name and day
-        self._chats_btn = QPushButton()
-        self._chats_btn.setObjectName("menuBtn")
-        self._chats_btn.setCheckable(True)
-        theme.fix_square(self._chats_btn, "action")
-        self._chats_btn.setCursor(Qt.PointingHandCursor)
-        icons.put(self._chats_btn, "menu", kind="toolbar", tip="Sections and chats")
-        self._chats_btn.clicked.connect(self._toggle_chats)
-        layout.addWidget(self._chats_btn)
-        layout.addSpacing(10)
+        # Step 1: the logo (the assistant's name is its tooltip)
         icon_path = os.path.join("assets", "icon.png")
+        self._title_label = QLabel()                   # (kept: the name shows in the window title)
         if os.path.exists(icon_path):
             from PySide6.QtGui import QPixmap
             logo = QLabel()
@@ -431,68 +652,45 @@ class MainWindow(QMainWindow):
             pix = pix.scaled(int(26 * dpr), int(26 * dpr), Qt.KeepAspectRatio, Qt.SmoothTransformation)
             pix.setDevicePixelRatio(dpr)
             logo.setPixmap(pix)
+            logo.setToolTip(self.config.assistant_name or "Prometheus")
             layout.addWidget(logo)
-            layout.addSpacing(8)
-        name = (self.config.assistant_name or "Prometheus").strip()
-        title = QLabel(name)
-        self._title_label = title
-        title.setObjectName("headerTitle")
-        layout.addWidget(title)
+            layout.addSpacing(14)
 
+        # Step 2: the pages (chosen one: raised fill + amber icon)
+        from ui.chat.nav_panel import PageButton
+        self._page_btns = {}
+        for name, icon in self.PAGES:
+            b = PageButton(name, icon)
+            b.clicked.connect(lambda _=False, n=name: self._show_page(n))
+            layout.addWidget(b)
+            self._page_btns[name] = b
+        layout.addStretch()
+
+        # Step 3: the day, Quick help, Info
         self._day_label = QLabel(self._get_day_string())
         self._day_label.setObjectName("headerDay")
         layout.addWidget(self._day_label)
-        if PHONE_LAYOUT:
-            self._day_label.hide()            # room for the buttons; the Info panel shows the day
-        layout.addStretch()
+        layout.addSpacing(8)
 
-        def header_button(text, tip, slot, checkable=False, icon=None):
+        def header_button(text, tip, slot, checkable=False, icon=None, tone="text_muted"):
             btn = QPushButton(text)
             btn.setObjectName("headerBtn")
-            btn.setToolTip(tip)
             btn.setCheckable(checkable)
             btn.setCursor(Qt.PointingHandCursor)
             theme.fix_height(btn, "action")
             if icon:
-                icons.put(btn, icon)
-            if PHONE_LAYOUT and icon:
-                # Phone: icon only (tooltip + accessible name say what it is)
-                btn.setText("")
-                btn.setAccessibleName(text)
+                icons.put(btn, icon, tone, tip=tip)
+            if not text:
                 theme.fix_square(btn, "action")
             if slot:
                 btn.clicked.connect(slot)
             layout.addWidget(btn)
             return btn
 
-        # Right: everyday actions (on a phone these move into More)
-        if not PHONE_LAYOUT:
-            header_button("Situation check", "Five quick questions, then a priority list",
-                          self._show_assessment, icon="clipboard-check")
-            header_button("Skills", f"Rebuild progress — {self._skill_count()} skills",
-                          self._show_skill_tree, icon="layers")
-            self._map_btn = header_button("Map", "Offline world map", self._show_map, checkable=True,
-                                          icon="map")
-        self._sidebar_btn = header_button("Info", "Show or hide your situation panel (Ctrl+I)",
+        header_button("Quick help", "One-tap questions for urgent situations", self._show_quick_access,
+                      icon="life-buoy", tone="danger")
+        self._sidebar_btn = header_button("", "Show or hide your situation panel (Ctrl+I)",
                                           self._toggle_sidebar, checkable=True, icon="panel-right")
-        header_button("Settings", "Name, model, voice", self._show_settings, icon="settings")
-
-        # More: occasional and advanced actions
-        more = header_button("More", "More actions", None, icon="ellipsis")
-        menu = QMenu(more)
-        if PHONE_LAYOUT:
-            menu.addAction(icons.icon("clipboard-check"), "Situation check", self._show_assessment)
-            menu.addAction(icons.icon("layers"), "Skills", self._show_skill_tree)
-            menu.addAction(icons.icon("map"), "Map", self._show_map)
-            menu.addSeparator()
-        menu.addAction(icons.icon("paperclip"), "Personal documents…", self._show_doc_context)
-        menu.addAction(icons.icon("printer"), "Print emergency reference (PDF)", self._generate_print_reference)
-        menu.addSeparator()
-        menu.addAction(icons.icon("rotate-ccw", "danger"), "Reset…", self._show_reset_dialog)
-        menu.addSeparator()
-        menu.addAction(icons.icon("terminal"), "Developer panel   Ctrl+D", self._show_dev_panel)
-        more.setMenu(menu)
-
         return header
 
     @staticmethod
@@ -547,18 +745,6 @@ class MainWindow(QMainWindow):
         if here is None or not 0 <= here + step < len(chats):
             return
         self._open_chat(chats[here + step]["id"])
-
-    def _show_dev_panel(self):
-        """Show observability dev panel."""
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Developer panel")
-        size_dialog(dialog, 800, 500, 900, 600)
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(0, 0, 0, 0)
-        panel = DevPanel(dialog, training_graph=self.training_graph)
-        panel.closed.connect(dialog.accept)
-        layout.addWidget(panel)
-        dialog.exec()
 
     def _check_ollama(self):
         """Start a background Ollama check (never blocks the window)."""
@@ -629,7 +815,8 @@ class MainWindow(QMainWindow):
         if tab and tab.name != name:
             tab.name = name
             self.tab_bar.refresh()
-            if self.tab_manager.active_tab_id == "prometheus" and not self._generating:
+            if self.tab_manager.active_tab_id == "prometheus" and not self._generating \
+                    and getattr(self, "_page", "Chat") == "Chat":
                 self._load_tab("prometheus")
         self._warmed = None          # the companion prompt changed — warm up again
 
@@ -744,20 +931,16 @@ class MainWindow(QMainWindow):
             self._show_messages_panel()
             return
 
-        # Wikipedia tab — search and read, not a chat
+        # Library and Review are pages now (old saved sessions may open on them)
         if tab_id == "wikipedia":
-            self._show_wiki_panel()
+            self._show_page("Library")
             return
-
-        # Review tab — confirm what it picked up about you, not a chat
         if tab_id == "review":
-            self._show_review_panel()
+            self._open_sub("You", "review")
             return
 
-        self._hide_messages_panel()
-        self._hide_wiki_panel()
-        self._hide_review_panel()
-        self._hide_map_panel()
+        if getattr(self, "_page", None) != "Chat":
+            self._show_page_frame("Chat")
         self.chat_view.load_tab(tab)
         self._stop_editing()
         self.chats_panel.show()               # chat sections list their chats in the menu
@@ -771,7 +954,7 @@ class MainWindow(QMainWindow):
                 "Always verify critical medical decisions with multiple sources.", 8000
             )
 
-        self.setWindowTitle(f"Prometheus — {tab.name}")
+        self.setWindowTitle(f"{self.config.assistant_name or 'Prometheus'} — {tab.name}")
 
     # ── Message actions (⋯ menu / right-click) ─────────────────────────────
 
@@ -826,28 +1009,12 @@ class MainWindow(QMainWindow):
     # ── Chats ──────────────────────────────────────────────────────────────
 
     def _toggle_chats(self):
-        """
-        ☰ — desktop: show or hide the left menu.
-        Phone: the menu takes the whole screen; ☰ again (or picking a section
-        or a chat) goes back to what was open.
-        """
-        opening = self.nav.isHidden()
-        if PHONE_LAYOUT:
-            if opening:
-                for w in (self._chat_pane, self.sidebar, getattr(self, "_map_widget", None),
-                          getattr(self, "_wiki_widget", None), getattr(self, "_review_widget", None)):
-                    if w is not None:
-                        w.hide()
-                self._sidebar_btn.setChecked(False)
-                self.nav.show()
-            else:
-                self.nav.hide()
-                self._load_tab(self.tab_manager.active_tab_id)
-        else:
-            self.nav.setVisible(opening)
-        self._chats_btn.setChecked(opening)
-        if opening:
+        """Fold or open the Chat page's chat list (the rail stays)."""
+        if self.nav.column.isHidden():
+            self.nav.show_section(self.tab_manager.active_tab_id)
             self.chats_panel.refresh(self.tab_manager.get_active_tab())
+        else:
+            self.nav.fold()
 
     def _after_chat_change(self, tab):
         self.tab_manager.save()
@@ -855,8 +1022,6 @@ class MainWindow(QMainWindow):
         self._stop_editing()
         self.input_bar.set_recall([m["content"] for m in tab.history if m.get("role") == "user"])
         self.chats_panel.refresh(tab)
-        if PHONE_LAYOUT and self.nav.isVisible():
-            self._toggle_chats()             # phone: back to the conversation
         self.input_bar.focus_input()
 
     def _busy(self) -> bool:
@@ -905,25 +1070,6 @@ class MainWindow(QMainWindow):
         self._editing_msg = None
         self.input_bar.set_editing(False)
 
-    def _show_wiki_panel(self):
-        from ui.panels.library_panel import LibraryPanel
-        self._hide_messages_panel()
-        self._hide_review_panel()
-        self._hide_map_panel()
-        if not hasattr(self, "_wiki_widget"):
-            self._wiki_widget = LibraryPanel(self.knowledge, self._library_tree,
-                                             self._library_chapters, self._library_used)
-            self._wiki_widget.ask_about.connect(self._ask_about_article)
-            self._wiki_widget.ask_in.connect(self._ask_about_passage)
-            self._wiki_widget.open_chat.connect(self._open_chat_in)
-            self.splitter.insertWidget(1, self._wiki_widget)
-        self._chat_pane.hide()
-        self.input_bar.hide()
-        self.chats_panel.hide()            # Wikipedia isn't a chat
-        self._wiki_widget.show()
-        self._wiki_widget.focus_search()
-        self.setWindowTitle(f"{self.config.assistant_name or 'Prometheus'} — Library")
-
     # ── The library mind map's data ───────────────────────────────────────
 
     def _library_tree(self):
@@ -968,37 +1114,21 @@ class MainWindow(QMainWindow):
         self.tab_bar.set_active(tab_id)
         self._open_chat(chat_id)
 
-    def _show_review_panel(self):
-        from ui.panels.review_panel import ReviewPanel
-        self._hide_messages_panel()
-        self._hide_wiki_panel()
-        self._hide_map_panel()
-        if not hasattr(self, "_review_widget"):
-            self._review_widget = ReviewPanel(self.memory)
-            self._review_widget.changed.connect(self._on_review_changed)
-            self.splitter.insertWidget(1, self._review_widget)
-        self._chat_pane.hide()
-        self.input_bar.hide()
-        self.chats_panel.hide()
-        self._review_widget.refresh()
-        self._review_widget.show()
-        self.setWindowTitle(f"{self.config.assistant_name or 'Prometheus'} — Review")
-
-    def _hide_review_panel(self):
-        if hasattr(self, "_review_widget"):
-            self._review_widget.hide()
-
     def _on_review_changed(self, waiting: int = -1):
-        """Tab label shows how many are waiting; accepted facts reach the side panel."""
+        """How many are waiting: a dot on the You page, the number beside
+        Review in its bar; accepted facts reach the side panel."""
         from core.you import claims
         if waiting < 0:
             waiting = claims.pending_count()
-        self.tab_bar.set_label("review", f"Review ({waiting})" if waiting else "Review")
+        btn = self._page_btns.get("You")
+        if btn is not None:
+            btn.dot = waiting > 0
+            btn.setToolTip(f"You — {waiting} waiting in Review" if waiting else "You")
+            btn.update()
+        bar = self._bars.get("You")
+        if bar is not None:
+            bar.set_words("review", f"Review ({waiting})" if waiting else "Review")
         self.sidebar.refresh()
-
-    def _hide_wiki_panel(self):
-        if hasattr(self, "_wiki_widget"):
-            self._wiki_widget.hide()
 
     def _ask_about_article(self, title: str):
         """'Ask about this' in the Library → the chat section, asking about it."""
@@ -1026,11 +1156,8 @@ class MainWindow(QMainWindow):
         """Show P2P messages panel instead of chat view."""
         if not hasattr(self, '_messages_widget'):
             self._messages_widget = MessagesWidget(self.p2p)
-            self.splitter.insertWidget(1, self._messages_widget)
-
-        self._chat_pane.hide()
-        self._messages_widget.show()
-        self.input_bar.hide()
+            self._pages.addWidget(self._messages_widget)
+        self._pages.setCurrentWidget(self._messages_widget)
         self.setWindowTitle("Prometheus — Messages")
 
         # Update P2P name if user has set their name
@@ -1038,28 +1165,10 @@ class MainWindow(QMainWindow):
         if name:
             self.p2p.identity.set_name(name)
 
-    def _hide_messages_panel(self):
-        if hasattr(self, '_messages_widget'):
-            self._messages_widget.hide()
-        self._chat_pane.show()
-        self.input_bar.show()
-
     def _on_tab_selected(self, tab_id: str):
         if self._generating:
             self.tab_bar.set_active(self.tab_manager.active_tab_id)
             return  # Don't switch while generating
-        if PHONE_LAYOUT and self.nav.isVisible():
-            from ui.chat.nav_panel import NOT_CHATS
-            if tab_id not in NOT_CHATS:
-                # Phone: the menu stays open on this section's chats — tapping
-                # one (or New chat) opens it; ☰ goes back to its open chat
-                tab = self.tab_manager.get_tab(tab_id)
-                self.tab_manager.set_active(tab_id)
-                self.tab_bar.set_active(tab_id)
-                self.chats_panel.refresh(tab)
-                return
-            self.nav.hide()                   # Library / Review: their own screen
-            self._chats_btn.setChecked(False)
         self._load_tab(tab_id)
 
     def _on_remove_tab(self, tab_id: str):
@@ -1631,58 +1740,6 @@ class MainWindow(QMainWindow):
 
         self._say("⏹ Stopped", 3000)
 
-    def _show_reset_dialog(self):
-        """Show reset options dialog."""
-        from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel
-
-        from ui import icons, theme
-        from ui.layout_helpers import size_dialog
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Reset")
-        size_dialog(dialog, 400, 0, 420, 0)
-
-        layout = QVBoxLayout(dialog)
-        layout.setSpacing(theme.GAP)
-        layout.setContentsMargins(20, 20, 20, 20)
-
-        title = icons.heading("What would you like to reset?", "rotate-ccw")
-        layout.addWidget(title)
-
-        note = QLabel(
-            "These actions cannot be undone.\n"
-            "A backup is saved automatically before clearing."
-        )
-        note.setObjectName("noteLabel")
-        note.setWordWrap(True)
-        layout.addWidget(note)
-
-        # Reset current tab conversation
-        tab = self.tab_manager.get_active_tab()
-        tab_name = tab.name if tab else "section"
-
-        # Every one of these destroys something: all marked as danger
-        for text, icon, slot in ((f"Clear this {tab_name} chat", "trash-2", self._reset_tab),
-                                 ("Clear all chats in every section", "trash-2", self._reset_all_tabs),
-                                 ("Reset user memory", "brain", self._reset_memory),
-                                 ("Full reset — wipe everything", "triangle-alert", self._reset_everything)):
-            btn = QPushButton(text)
-            btn.setObjectName("dangerBtn")
-            icons.put(btn, icon, "danger")
-            theme.fix_height(btn, "action")
-            btn.clicked.connect(lambda _=False, f=slot: f(dialog))
-            layout.addWidget(btn)
-
-        layout.addSpacing(theme.GAP)
-        foot = QHBoxLayout()
-        foot.addStretch()
-        cancel_btn = QPushButton("Cancel")
-        theme.fix_height(cancel_btn, "action")
-        cancel_btn.clicked.connect(dialog.reject)
-        foot.addWidget(cancel_btn)
-        layout.addLayout(foot)
-
-        dialog.exec()
-
     def _reset_tab(self, parent_dialog=None):
         """Clear current tab's conversation history."""
         tab = self.tab_manager.get_active_tab()
@@ -1769,46 +1826,14 @@ class MainWindow(QMainWindow):
         )
 
     def _toggle_sidebar(self):
-        visible = self.sidebar.isVisible()
-        self.sidebar.setVisible(not visible)
-        self._sidebar_btn.setChecked(not visible)
-        if not PHONE_LAYOUT:
-            self.config.info_open = not visible        # remembered next time
-            self.config.save()
-        if PHONE_LAYOUT:
-            # Phone: Info swaps the chat for the situation panel
-            self._chat_pane.setVisible(visible)
-            self.input_bar.setVisible(visible)
-            from ui import icons
-            # Icon only on a phone: the panel icon, or the chat icon to go back
-            icons.put(self._sidebar_btn, "message-circle" if not visible else "panel-right",
-                      tip="Back to the chat" if not visible else "Show your situation panel")
-
-    def _show_settings(self):
-        from ui.dialogs.settings_dialog import SettingsDialog
-        dialog = SettingsDialog(self.config, self.memory, self, obsidian_sync=self._obsidian_sync)
-        dialog.exec()
-        self.memory.save()
+        """Info (Ctrl+I): the situation panel beside Chat and You."""
+        if getattr(self, "_page", "Chat") not in ("Chat", "You"):
+            return
+        self._info_on = not self._info_on
+        self.sidebar.setVisible(self._info_on)
+        self._sidebar_btn.setChecked(self._info_on)
+        self.config.info_open = self._info_on          # remembered next time
         self.config.save()
-        from core.library import obsidian
-        obsidian.set_vault(self.config.obsidian_vault, self.config.obsidian_use_notes)
-        # Performance may have changed (Automatic keeps the hardware's last choice)
-        self._apply_power(self.config.power_last or "full", self.config.power_reason,
-                          self.config.hardware_summary, tell=False)
-        # Apply changes now — no restart needed
-        self._apply_assistant_name()
-        self.llm.base_url = self.config.ollama_url.rstrip("/")
-        self._check_ollama()
-        if self.config.tts_voice:
-            self.tts.set_voice(self.config.tts_voice)
-        self._day_label.setText(self._get_day_string())
-        # Dark or light, and the text size: the whole app redraws now
-        from ui import theme
-        from PySide6.QtWidgets import QApplication
-        wanted = (theme.resolve(self.config.theme), self.config.text_scale, self.config.scanlines)
-        if wanted != (theme.state.name, theme.state.scale, theme.state.scanlines):
-            theme.apply(QApplication.instance(), self.config.theme, self.config.text_scale,
-                        self.config.scanlines)
 
     def _get_day_string(self) -> str:
         day = self.memory.data["user"]["day_count"]

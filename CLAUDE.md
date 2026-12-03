@@ -556,6 +556,45 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   non-daemon/executor thread, chromadb/torch atexit). Sandbox: close 2.0 s with InitWorker still loading.
   Owner's exact cause not reproduced here — logs/close.log will name the slow step if it still happens.
 
+## Map switches, flat wireframe, wrapping (owner, 2026-12-03: "wiremesh toggle on the app page… toggleable
+## borders, rivers, heighmap… tesellation on the flat map, so if you keep going down you hit the top")
+- `flat_map.LAYERS` (heights rivers lakes borders ice places: key, words, icon); `config.map_layers` {key: bool},
+  missing = shown; `config.globe_style` now both views (Settings → Appearance combo removed). MapWidget toolbar:
+  separator + `wire_btn` (spline) + `layer_btns` (phone: own row) → `style_changed`/`layers_changed` →
+  `MainWindow._remember_map`. Widgets hold `layers_shown` (NOT `show` — that hid QWidget.show()).
+- `_colours(style, show)` carries wire/show + bg/accent/line_strong/faint/muted/wire_water; restyle on change.
+  Wire tile: bg, `_graticule` 15°, `_contours(h, z)` (band = floor(h/step), edge where the right/below band
+  differs, every 5th band accent; `CONTOURS` 1000 m z0 → 20 m z12) clipped to land, coast accent 1.2 px,
+  areas outlined. Globe: lakes outlined in wire; rivers/lakes/borders follow the switches.
+- Wrap: cy % 1 everywhere (zoom, drag, keys, `_lat_lon_at`), tiles ty % n; `_copies()` (kx, ky) on screen;
+  places per copy (shared overlap list), marker per copy (`_near`), grid parallels per row.
+  Icons added: flag, type, spline (lucide-static 1.86.0 via npm pack).
+
+## Layout "C": pages along the top (owner, 2026-12-03: "pages on the top… sub pages on the left bar… dont
+## use a popup setup for settings"; picked C of 4 mockups)
+- Header: logo, `PAGES` Chat Library Map You Settings (`nav_panel.PageButton` #pageBtn, `dot`), stretch, day,
+  Quick help, Info (`_sidebar_btn`, icon only). Gone: ☰ `_chats_btn`, Situation check/Skills/Map/Settings/
+  More buttons, `_show_reset_dialog`.
+- Body = QHBoxLayout [left bars (one visible) | splitter[`_pages` QStackedWidget | sidebar]]. `_bars[page]`:
+  Chat = NavPanel; others `ui/page_bar.PageBar(title, icon, folded)` — title + fold (WIDE 230 / NARROW 60,
+  `config.bar_folded[page]`), `add_group(heading, items, "one"|"switch"|"action")` → picked/toggled/acted,
+  set_checked (silent), set_words, button(key).
+- `_show_page(name, sub)` → `_show_page_frame` (buttons, bar, page; Settings `flush()` on leaving; Info panel
+  only on Chat/You, `_info_on`) ; `_open_sub(page, key)`; pages made lazily in `_page_widget`. `_load_tab`:
+  wikipedia → Library, review → You › review, else Chat frame. Old `_show_map/_show_settings/_show_wiki_panel/
+  _show_review_panel/_show_assessment/_show_skill_tree/_show_doc_context/_show_dev_panel` now open pages.
+- Library page: stack [LibraryPanel (`use_outside_switch`, `show_view(i)`), DocumentContextWidget]. Map: MapWidget
+  `compact=True` (search wide + zoom; `_extras` hidden; bar presses the hidden buttons: `_map_switch`,
+  `_map_action` home/weather). You: Situation check + Skills fresh each pick, ReviewPanel kept;
+  `_on_review_changed` → You dot + "Review (n)". Settings: `settings_dialog.SettingsPage` (SettingsForms mixin
+  shared with SettingsDialog, which the theme tests still use) — sections stack, `_watch` every field → 400 ms
+  → `_save` → `changed` → `MainWindow._after_settings` (Ollama check only if the URL changed, voice only if
+  changed); `refresh()` on every visit (memory may have changed; not counted as a change). Extras from the
+  window: Map data, Developer (`DevPanel.embed()`), Reset (danger buttons → existing `_reset_*`), then About.
+- NavPanel: no Library/Review pins, Quick help hidden on desktop, column head fold button → `fold()`, `_unfold`
+  rail button. tests/test_pages.py (4); test_navigation updated. Screens checked with
+  scratchpad/built/run.py + run2.py (behaviour: live theme, Ctrl+D, review dot, Info per page, map bar).
+
 ## Globe zoom (owner, 2026-12-03: "any way we can zoom more on the globe?")
 - `MAX_ZOOM` 40 (was 4), wheel ×1.25. `FINE_ZOOM` 6: `_use_fine()` → ne_10m land/lakes/rivers/borders from
   map/vector (`load_fine` on a thread, `_fine_loaded` signal); built-in 50m until then / without.
@@ -574,6 +613,9 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
 - Dark dialog backdrops; plain, short wording in the UI.
 - Readable step-by-step comments ("Step 1: …").
 - Keep README current with every change.
+- PHONE PAUSED (owner, 2026-12-03: "forget the phone side, this app will not be suitable for phone any time
+  soon"): design and test desktop only; don't build phone branches or phone mockups. Existing PHONE_LAYOUT code
+  stays as it is (not removed). The notes below are kept for when it comes back.
 - Desktop and Android are one app: the APK is the same PySide6 code built with
   `pyside6-android-deploy` (shiboken6) via `tools/build_apk.py`. Phone differences go through
   `core/platform_info.PHONE_LAYOUT` (preview: `PROMETHEUS_PHONE_LAYOUT=1`) and

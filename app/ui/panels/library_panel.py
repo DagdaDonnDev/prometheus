@@ -48,6 +48,21 @@ class LibraryPanel(QWidget):
         self.mind_map.read.connect(self._read)
         self.search.read_book.connect(self.open_book)
         self.reader = None
+        self._outside = False
+
+    def use_outside_switch(self):
+        """The window's left bar picks Search or Mind map (layout "C"): no tabs here."""
+        self._outside = True
+        self.views.hide()
+
+    def show_view(self, i: int):
+        """0 Search, 1 Mind map (closes an open book first)."""
+        if self.reader is not None:
+            self.close_book()
+        self.views.setCurrentIndex(i)
+        self.stack.setCurrentIndex(i)
+        if i == 0:
+            self.search.focus_search()
 
     def open_book(self, path: str, title: str, domain: str = "", source: str = "", page: int = 0) -> bool:
         """The book in the reader, here in the Library (page is 1-based; 0 =
@@ -74,7 +89,7 @@ class LibraryPanel(QWidget):
             self.stack.removeWidget(self.reader)
             self.reader.deleteLater()
             self.reader = None
-        self.views.show()
+        self.views.setVisible(not self._outside)
         self.stack.setCurrentIndex(self.views.currentIndex())
 
     def _read(self, node_id: str, title: str):

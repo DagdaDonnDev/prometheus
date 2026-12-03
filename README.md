@@ -470,14 +470,22 @@ fetch and how big; `--check` shows what's already here. Choices are saved in
   0.6 MB of 1° climate normals (`assets/map/climate_1deg.npz`), so the weather
   below works everywhere from the start. Developers rebuild both with `--pack-builtin`.
 
-**Map** (header) opens the map inside the window, in place of the
-conversation; the Map button again, or any section in the rail, goes back.
-It has a **Flat map / Globe** switch. The globe (solid, or wireframe —
-Settings → Appearance) is drawn from the built-in world, so it works before
+**Map** (a page along the top) has a **Flat map / Globe** switch in its left bar. The globe is drawn from the built-in world, so it works before
 anything is downloaded; drag to turn it, **click a spot** for the same panel
 as the flat map (the flat map marks it too). The wheel or + / − zoom up to 40×;
 from 6× the fine outlines replace the built-in ones once the map download has
 fetched them (they load in the background the first time).
+
+Switches in the Map page's left bar (kept for next time, both views):
+- **Wireframe** — lines only: the coast in amber, lakes and rivers in blue,
+  borders dashed, a 15° grid, and on the flat map the heights as contour
+  lines (every 1,000 m zoomed out down to every 20 m close in; every fifth
+  line brighter, as on a paper map).
+- **Heights, Rivers, Lakes, Borders, Ice, Place names** — each on or off.
+- **Grid** — latitude and longitude lines with labels.
+
+The flat map repeats every way: drag past the right edge and you're back at
+the left, keep going down and you come out at the top.
 
 **The flat map** draws whatever has been downloaded, and the built-in world
 until then:
@@ -609,7 +617,7 @@ folder and leaves downloaded books out):
 
 ## Adding Your Own Documents
 
-Click **📎** in the header to open the personal document manager.
+**Library › Personal documents** is the personal document manager.
 
 Drag and drop or pick files — they are indexed and searched automatically
 alongside the main knowledge base in every query.
@@ -734,15 +742,12 @@ the chat tab reads a note when you mention it by name — "is my Sourdough
 Starter ok?" — shown as **Obsidian — Sourdough Starter** under the answer.
 
 ### The left side: sections and chats
-A narrow **rail of icons** on the far left holds every section you can chat
-in (hover for its name), **Quick help** on top, **+** to make a section, and
-**Library** and **Review** pinned at the bottom (Review shows a small dot when
-something is waiting). Beside it, the open section's **name**, what it's for,
-**New chat**, and its chats. Library and Review have screens of their own, so
-the chat column steps aside for them.
-
-On a phone ☰ opens the same thing full screen, with each icon's name under
-it: tapping a section shows its chats, tapping a chat (or New chat) opens it.
+On the Chat page, a narrow **rail of icons** on the far left holds every
+section you can chat in (hover for its name) and **+** to make a section.
+Beside it, the open section's **name**, what it's for, **New chat**, and its
+chats; its fold button leaves just the rail (the button at the top of the
+rail, or any section, opens it again). Library and Review are pages of their
+own now (Library, and You › Review); Quick help is in the header.
 
 ### Chats
 Every section keeps its own chats, listed beside the rail, grouped
@@ -926,18 +931,23 @@ and send buttons.
 Every empty section shows what it's for and a few questions you can tap. The
 Survival section also offers the optional 5-question **Situation check**.
 
-| Header button | Function |
-|---------|---------|
-| **Menu** (three lines) | Show or hide the menu (phone: opens it full-screen; pick a section or chat to go back) |
-| **Situation check** | 5 questions → a numbered priority list |
-| **Skills** | Rebuild tracker (57 skills, 8 stages) |
-| **Map** | Offline map: **Flat map** or **Globe** (switch at the top; drag the globe to turn it). The globe works straight away from the world built into the app; `tools/bootstrap_map.py` adds the detail |
-| **Info** | Show or hide your situation panel. It starts hidden until there's something in it |
-| **Settings** | You (what it knows about you), assistant and voice, models, voice input, Appearance, Obsidian |
-| **More** | Personal documents · Print emergency reference · Reset · Developer panel (Ctrl+D) |
+### Pages
+Along the top: **Chat · Library · Map · You · Settings**, then the day,
+**Quick help** (always one click away) and **Info** (your situation panel,
+beside Chat and You). Each page has a **left bar**: the page's name, a fold
+button (folds it to icons only; remembered per page), and its parts:
 
-On a phone, Situation check, Skills and Map move into **More**, and the
-header buttons show their icon only (hold one to see its name).
+| Page | Left bar |
+|---------|---------|
+| **Chat** | The sections rail and the open section's chats (see below) |
+| **Library** | Search · Mind map · Personal documents |
+| **Map** | View: Flat map / Globe · Show: Wireframe, Heights, Rivers, Lakes, Borders, Ice, Place names, Grid · You: Go to where I am, Report weather |
+| **You** | Situation check (5 questions → a priority list) · Skills (57 skills, 8 stages) · Review (a dot on You when something's waiting) · Print: emergency reference (PDF) |
+| **Settings** | About you · Assistant · Model · Voice · Appearance · Obsidian · Map data · Developer (Ctrl+D) · Reset · About |
+
+**Settings is a page, not a window**, and it saves as you go: a moment after
+you change anything it's kept and applied (theme, voice, model…) — there's
+no Save button.
 
 **Menus on things:** right-click a message (Copy, Edit, Retry, Delete) or a
 chat (Rename, Delete). On a phone, press and hold instead. On a computer the
@@ -951,7 +961,6 @@ message's menu button also appears when you point at it.
   phosphor, typewriter letters).
 - **Scan lines** — for the two retro themes, optional (on by default).
 - **Text size:** *Normal*, *Larger* or *Largest*.
-- **Globe:** *Solid* (sea and land) or *Wireframe* (just the lines) — see Map.
 
 How it's built (for anyone changing the look):
 - `ui/theme.py` holds every colour (named tokens with a dark and a light
@@ -1206,7 +1215,7 @@ opens the right section and asks straight away. No typing needed.
 - **Build and resources:** Power, Tools, Soap, Ferment
 
 ### Situation Check
-5 questions, whenever you want them (header → Situation check, or the card in
+5 questions, whenever you want them (You › Situation check, or the card in
 an empty Survival section):
 surroundings → temperature → injury → companions → supplies.
 Every answer is a whole-row button; Back shows your earlier answer marked.
