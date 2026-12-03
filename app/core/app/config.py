@@ -68,6 +68,7 @@ class Config:
     theme: str = "auto"                 # auto (follow the system) | dark | light
     text_scale: int = 100               # text size, %: 100 | 115 | 130
     globe_style: str = "solid"          # the Map's globe: solid | wireframe
+    map_grid: bool = False              # the flat map's latitude / longitude grid
     scanlines: bool = True              # retro themes: scan lines over the window (optional)
     info_open: Optional[bool] = None    # the Info panel: None = open once there's something in it
     show_day_counter: bool = True

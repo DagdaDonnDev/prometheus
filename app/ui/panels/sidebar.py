@@ -62,9 +62,10 @@ class InfoRow(QFrame):
 class Sidebar(QWidget):
     close_requested = Signal()          # the × in its heading (same as Ctrl+I or the Info button)
 
-    def __init__(self, memory: Memory, parent=None):
+    def __init__(self, memory: Memory, parent=None, where=None):
         super().__init__(parent)
         self.memory = memory
+        self.where = where or (lambda: None)     # → (lat, lon) of where they are, or None
         self.setObjectName("sidebar")
         self._setup_ui()
 
@@ -134,6 +135,23 @@ class Sidebar(QWidget):
         day_btns.setContentsMargins(8, 0, 8, 0)
         content_layout.addLayout(day_btns)
 
+        # ── Today: the usual weather, daylight, moon, reports ──
+        content_layout.addWidget(SectionHeader("Today", "cloud-sun"))
+        from ui.panels.weather_block import WeatherBlock
+        self._weather = WeatherBlock(show_zone=False)
+        content_layout.addWidget(self._weather)
+        self._weather_hint = QLabel("Set where you are on the Map (This is where I am) to see daylight "
+                                    "and the usual weather here.")
+        self._weather_hint.setObjectName("hint")
+        self._weather_hint.setWordWrap(True)
+        content_layout.addWidget(self._weather_hint)
+        self._report_btn = QPushButton("Report weather")
+        self._report_btn.setObjectName("navBtn")
+        icons.put(self._report_btn, "cloud-sun")
+        theme.fix_height(self._report_btn, "row")
+        self._report_btn.clicked.connect(self._report_weather)
+        content_layout.addWidget(self._report_btn)
+
         # ── Alerts ────────────────────────────────
         self._alerts_header = SectionHeader("Alerts", "triangle-alert", "warning")
         content_layout.addWidget(self._alerts_header)
@@ -187,6 +205,21 @@ class Sidebar(QWidget):
         self._day_label.setText(f"Day {day}")
         self._location_row.set_value(u.get("location_estimate"))
 
+        # Today (only once we know where they are)
+        here = None
+        try:
+            here = self.where()
+        except Exception:
+            pass
+        self._weather.setVisible(bool(here))
+        self._report_btn.setVisible(bool(here))
+        self._weather_hint.setVisible(not here)
+        if here:
+            try:
+                self._weather.show_for(*here)
+            except Exception:
+                self._weather.hide()
+
         # Alerts
         self._alert_medical.set_value(alerts.get("medical_condition"))
         self._alert_danger.set_value(alerts.get("immediate_danger"))
@@ -215,6 +248,16 @@ class Sidebar(QWidget):
             progress_text += "In progress: " + ", ".join(in_progress)
 
         self._progress_label.setText(progress_text or "Nothing logged yet")
+
+    def _report_weather(self):
+        here = self.where()
+        if not here:
+            return
+        from ui.dialogs.weather_report import WeatherReportDialog
+        dlg = WeatherReportDialog(here[0], here[1], self.memory.data["user"].get("location_estimate") or "",
+                                  parent=self.window())
+        if dlg.exec():
+            self.refresh()
 
     def _day_plus(self):
         self.memory.increment_day()

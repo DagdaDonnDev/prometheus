@@ -1,5 +1,5 @@
 """
-The Search section: two views of your library, switched at the top.
+The Library section: two views of your library, switched at the top.
   Search     type and find (ui/panels/wiki_search.py — unchanged)
   Mind map   everything at a glance, branch by branch (ui/panels/library_map.py)
 """
@@ -45,8 +45,20 @@ class LibraryPanel(QWidget):
         self.mind_map.open_chat.connect(self.open_chat)
         self.mind_map.read.connect(self._read)
 
-    def _read(self, title: str):
-        """'Read it' on the map → the Search view, looking that title up."""
+    def _read(self, node_id: str, title: str):
+        """
+        'Read it' on the map → the book itself (the PDF, in whatever opens
+        PDFs on this computer). Only if there's no file to open (a note,
+        a document, a book whose file has moved) → the Search view instead.
+        """
+        if node_id.startswith("b:") and "/" in node_id:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            from core.library.search_all import book_file
+            domain, source = node_id[2:].rsplit("/", 1)
+            path = book_file(domain, source)
+            if path and path.exists() and QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.resolve()))):
+                return
         self.views.setCurrentIndex(0)
         self.search._box.setText(title)
         self.search._search_now()

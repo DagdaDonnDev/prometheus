@@ -149,11 +149,13 @@ class VoiceManager:
         cmd += ["--length_scale", f"{length_scale:.2f}"]
 
         try:
+            from core.app import quiet
             result = subprocess.run(
                 cmd,
                 input=text.encode("utf-8"),
                 capture_output=True,
                 timeout=30,
+                **quiet.tool(),
             )
             return result.returncode == 0
         except FileNotFoundError:

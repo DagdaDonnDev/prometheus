@@ -16,8 +16,10 @@ What it fetches (each part can be run on its own with --only):
   local    your area close up: finer heights, and from OpenStreetMap (ODbL)
            water points, springs, wells, shelters, medical places, streams,
            rivers, roads, tracks, paths, woods → map/local.sqlite
-  climate  the Köppen-Geiger climate map (Beck et al. 2018, CC BY 4.0) →
-           map/climate/
+  climate  normal weather by month (WorldClim 2.1, CC BY 4.0): average lows,
+           highs and rain at 10′ (~18 km) → map/climate.sqlite. The app has
+           a 1° copy built in; this is the finer one. Climate zones are
+           worked out from it (core/app/climate.py)
 
 Settings (saved in map/map_settings.json, so a re-run remembers them):
   --card 16|32|64|128    the SD card / USB stick it must fit on (default 16).
@@ -36,7 +38,8 @@ Settings (saved in map/map_settings.json, so a re-run remembers them):
   --check   what's already here
   --only world,places,heights,local,climate
   --pack-builtin   (for developers) rebuild assets/map/world_50m.json.gz —
-                   the medium-detail world the app draws before anything loads
+                   the medium-detail world the app draws before anything loads —
+                   and assets/map/climate_1deg.npz (the built-in 1° normals)
 """
 
 import concurrent.futures
@@ -52,6 +55,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -62,6 +66,8 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 os.chdir(ROOT_DIR)
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
+
+import numpy as np                  # noqa: E402
 
 from core.app import map_heights   # noqa: E402
 
@@ -126,6 +132,7 @@ NE_LAYERS = [
     ("ne_10m_rivers_lake_centerlines", "rivers (fine)", 7_307_743),
     ("ne_10m_admin_0_boundary_lines_land", "borders (fine)", 2_284_669),
     ("ne_10m_glaciated_areas", "ice and glaciers (fine)", 5_876_193),
+    ("ne_10m_populated_places_simple", "towns (fine)", 4_932_147),
 ]
 BUILTIN_LAYERS = ["ne_50m_land", "ne_50m_lakes", "ne_50m_rivers_lake_centerlines",
                   "ne_50m_admin_0_boundary_lines_land"]
@@ -150,11 +157,10 @@ LOCAL_TILE = 60_000                                 # land tiles close up (no oc
 OVERPASS_URLS = ["https://overpass-api.de/api/interpreter",
                  "https://overpass.kumi.systems/api/interpreter"]
 
-# Köppen-Geiger, Beck et al. 2018 (Scientific Data), figshare article 6396959
-CLIMATE_ARTICLE = "https://api.figshare.com/v2/articles/6396959"
-CLIMATE_ZIP = "Beck_KG_V1.zip"
-CLIMATE_KEEP = ("Beck_KG_V1_present_0p083.tif", "legend.txt")   # 10 km map + its key
-CLIMATE_ESTIMATE = 5_000_000                       # what's kept; the zip itself is deleted
+# WorldClim 2.1 monthly normals 1970–2000 (Fick & Hijmans 2017), 10 arc-minutes
+CLIMATE_URL = "https://geodata.ucdavis.edu/climate/worldclim/2_1/base/wc2.1_10m_{var}.zip"
+CLIMATE_VARS = ("tmin", "tmax", "prec")            # ~3.3 + 3.3 + 0.6 MB zips, deleted after
+CLIMATE_ESTIMATE = 19_000_000                      # map/climate.sqlite (measured 18.5 MB)
 
 CREDITS = """Map data in this folder
 =======================
@@ -163,8 +169,9 @@ GeoNames (geonames.org) — CC BY 4.0.
 Terrain heights: AWS Terrain Tiles (registry.opendata.aws/terrain-tiles), made from SRTM (NASA),
   GMTED2010 (USGS), ETOPO1 (NOAA), and others — see the Terrain Tiles attribution page.
 OpenStreetMap data (local.sqlite) — © OpenStreetMap contributors, ODbL 1.0 (openstreetmap.org/copyright).
-Köppen-Geiger climate map — Beck, H.E. et al. (2018), Present and future Köppen-Geiger climate
-  classification maps at 1-km resolution, Scientific Data 5:180214 — CC BY 4.0.
+Climate normals (climate.sqlite) — WorldClim 2.1: Fick, S.E. and R.J. Hijmans (2017), WorldClim 2:
+  new 1-km spatial resolution climate surfaces for global land areas, International Journal of
+  Climatology 37(12): 4302-4315 — CC BY 4.0 (worldclim.org).
 """
 
 
@@ -624,20 +631,94 @@ def get_local(settings: MapSettings, overpass_urls=OVERPASS_URLS) -> List[str]:
 
 # ── Part 5: climate ────────────────────────────────────────────────────────
 
-def get_climate(article_url: str = CLIMATE_ARTICLE) -> List[str]:
-    folder = MAP_DIR / "climate"
-    if all((folder / name).exists() for name in CLIMATE_KEEP):
+def climate_store(folder: Path, dest: Path) -> int:
+    """
+    WorldClim's 36 monthly grids in folder (wc2.1_10m_{tmin,tmax,prec}_MM.tif)
+    → dest: one zlib'd row per latitude band, 36 × columns int16 (lows and
+    highs in tenths of a degree, rain in mm; sea = -32768), each value stored
+    as the step from its western neighbour (18 MB instead of 25). Returns its size.
+    """
+    from tools import geotiff
+    from core.app import climate
+    grids = []
+    for var in CLIMATE_VARS:
+        for month in range(1, 13):
+            g = geotiff.read(folder / f"wc2.1_10m_{var}_{month:02d}.tif")
+            d = g.data.astype(np.float32)
+            sea = d < -1e4                               # WorldClim's nodata (-3.4e38 / -32768)
+            d[sea] = 0
+            d = np.round(d * (10 if var != "prec" else 1))
+            d[sea] = climate.SEA
+            grids.append(np.clip(d, -32768, 32767).astype("<i2"))
+    cube = np.stack(grids)                               # 36 × rows × cols
+    rows, cols = cube.shape[1:]
+    part = dest.with_name(dest.name + ".building")
+    part.unlink(missing_ok=True)
+    db = sqlite3.connect(str(part))
+    db.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+    db.execute("CREATE TABLE rows (row INTEGER PRIMARY KEY, data BLOB)")
+    db.executemany("INSERT INTO meta VALUES (?, ?)", [("rows", str(rows)), ("cols", str(cols)),
+                                                       ("source", "WorldClim 2.1 10m, 1970-2000")])
+    for r in range(rows):
+        row = np.ascontiguousarray(cube[:, r, :])
+        if (row[0] == climate.SEA).all():
+            continue                                     # all sea: nothing to keep
+        steps = row.copy()
+        steps[:, 1:] = np.diff(row, axis=1)              # int16 wraps; undone exactly by cumsum
+        db.execute("INSERT INTO rows VALUES (?, ?)", (r, zlib.compress(steps.tobytes(), 9)))
+    db.commit()
+    db.execute("VACUUM")
+    db.close()
+    os.replace(part, dest)
+    climate.forget()
+    return dest.stat().st_size
+
+
+def pack_builtin_climate(folder: Path):
+    """Developers: assets/map/climate_1deg.npz from the 10′ grids (6 × 6 block averages)."""
+    from tools import geotiff
+    from core.app import climate
+    out = {}
+    for var in CLIMATE_VARS:
+        months = []
+        for month in range(1, 13):
+            d = geotiff.read(folder / f"wc2.1_10m_{var}_{month:02d}.tif").data.astype(np.float32)
+            d[d < -1e4] = np.nan
+            h, w = d.shape
+            with np.errstate(invalid="ignore"):
+                import warnings
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", RuntimeWarning)
+                    months.append(np.nanmean(d.reshape(h // 6, 6, w // 6, 6), axis=(1, 3)))
+        out[var] = np.stack(months, -1)
+    return climate.pack_builtin(out["tmin"], out["tmax"], out["prec"])
+
+
+def climate_tifs(url: str = CLIMATE_URL) -> Path:
+    """The 36 WorldClim grids, downloaded and unzipped (kept until the store is built)."""
+    folder = DOWNLOADS / "worldclim"
+    for var in CLIMATE_VARS:
+        if (folder / f"wc2.1_10m_{var}_12.tif").exists():
+            continue
+        print(f"  WorldClim {var} (monthly normals, 10′)")
+        _unpack(fetch(url.format(var=var), DOWNLOADS / f"wc2.1_10m_{var}.zip"), folder)
+    return folder
+
+
+def get_climate(url: str = CLIMATE_URL) -> List[str]:
+    dest = MAP_DIR / "climate.sqlite"
+    if dest.exists():
         return []
+    folder = DOWNLOADS / "worldclim"
     try:
-        files = json.loads(fetch(article_url)).get("files", [])
-        link = next(f["download_url"] for f in files if f.get("name") == CLIMATE_ZIP)
-        print(f"  {CLIMATE_ZIP} (only the present-day 10 km map is kept)")
-        zip_path = fetch(link, DOWNLOADS / CLIMATE_ZIP)
-        _unpack(zip_path, folder, only=CLIMATE_KEEP)
+        climate_tifs(url)
+        size = climate_store(folder, dest)
+        print(f"    climate.sqlite: {size / 1e6:.1f} MB")
+        shutil.rmtree(folder, ignore_errors=True)
         return []
-    except (ConnectionError, StopIteration, ValueError, KeyError, zipfile.BadZipFile) as e:
-        print(f"    couldn't get it: {e}\n    (by hand: doi.org/10.6084/m9.figshare.6396959 → {CLIMATE_ZIP},"
-              f" put {CLIMATE_KEEP[0]} and legend.txt in map/climate/)")
+    except (ConnectionError, ValueError, KeyError, OSError, zipfile.BadZipFile) as e:
+        print(f"    couldn't get it: {e}\n    (by hand: worldclim.org → WorldClim 2.1 → 10 minutes → "
+              f"tmin, tmax, prec; unzip the .tif files into {folder} and run --only climate again)")
         return ["climate"]
 
 
@@ -856,7 +937,7 @@ def describe(settings: MapSettings):
 def show_check():
     for label, path in (("World outlines", VECTOR_DIR), ("Places", MAP_DIR / "locations.db"),
                         ("Heights", MAP_DIR / "heights.sqlite"), ("Close-up detail", MAP_DIR / "local.sqlite"),
-                        ("Climate", MAP_DIR / "climate")):
+                        ("Climate", MAP_DIR / "climate.sqlite")):
         if not path.exists():
             print(f"  —  {label}: not yet")
             continue
@@ -912,6 +993,8 @@ def main(argv=None):
         get_world()
         out = pack_builtin()
         print(f"{out}: {out.stat().st_size / 1e6:.2f} MB")
+        size = pack_builtin_climate(climate_tifs())
+        print(f"assets/map/climate_1deg.npz: {size / 1e6:.2f} MB")
         return 0
     if args.check:
         show_check()

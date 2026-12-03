@@ -158,10 +158,14 @@ THEME_INFO = {
 MAP = {
     "dark": {"ocean": "#1a3a5c", "land": "#2a3a2a", "river": "#2a5a8a", "lake": "#1e4a6e",
              "grid": "#ffffff19", "border": "#ffffff28", "city": "#f0a500", "city_major": "#ffcc44",
-             "highlight": "#f0a500", "text": "#e8e8e8", "tooltip": "#141414c8"},
+             "highlight": "#f0a500", "text": "#e8e8e8", "tooltip": "#141414c8",
+             "highland": "#6b5d45", "ice": "#cfdbe4", "wood": "#24402a", "road": "#c9b27a",
+             "road_edge": "#5c5440", "track": "#a88c5a"},
     "light": {"ocean": "#b9d3e8", "land": "#dfe6d3", "river": "#5d8fbf", "lake": "#9cc0de",
               "grid": "#0000001a", "border": "#00000030", "city": "#a86e00", "city_major": "#7a4f00",
-              "highlight": "#a86e00", "text": "#161922", "tooltip": "#ffffffe6"},
+              "highlight": "#a86e00", "text": "#161922", "tooltip": "#ffffffe6",
+              "highland": "#c4b089", "ice": "#f4f8fb", "wood": "#c6dcb4", "road": "#ffffff",
+              "road_edge": "#b0a48a", "track": "#8a6d3b"},
 }
 MAP_CATEGORIES = {
     "metal": "#b0b0c0", "energy": "#c08030", "agriculture": "#60a040", "water": "#4090c0",

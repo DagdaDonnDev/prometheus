@@ -25,6 +25,7 @@ class Memory:
                 "day_count": 1,
                 "start_date": None,
                 "location_estimate": None,
+                "location_point": None,      # [lat, lon] — set on the Map ("This is where I am")
                 "known_skills": [],
                 "mentioned_people": [],
                 "work": None,

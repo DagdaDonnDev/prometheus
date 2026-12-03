@@ -259,3 +259,54 @@ class TestSwapWatch(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestNoFlashingWindows(unittest.TestCase):
+    """Owner, 2026-12-03: "why does a black window popup and close every couple of seconds"."""
+
+    def test_windows_gets_a_hidden_console_for_ollama_and_none_for_tools(self):
+        from unittest import mock
+        from core.app import quiet
+        with mock.patch.object(quiet.os, "name", "nt"):
+            if not hasattr(subprocess, "STARTUPINFO"):          # not on Windows: stand-ins
+                class _Info:
+                    dwFlags = 0
+                    wShowWindow = 1
+                with mock.patch.object(subprocess, "STARTUPINFO", _Info, create=True):
+                    server = quiet.server()
+            else:
+                server = quiet.server()
+            tool = quiet.tool()
+        self.assertEqual(server["creationflags"], 0x10)              # CREATE_NEW_CONSOLE …
+        self.assertEqual(server["startupinfo"].wShowWindow, 0)       # … hidden
+        self.assertEqual(server["startupinfo"].dwFlags & 1, 1)
+        self.assertEqual(tool["creationflags"], 0x08000000)          # CREATE_NO_WINDOW
+        if os.name != "nt":
+            self.assertEqual((quiet.server(), quiet.tool()), ({}, {}))
+
+    def test_every_program_the_app_starts_is_quiet(self):
+        """No subprocess call in the app without hidden-window settings."""
+        import re
+        from pathlib import Path
+        root = Path(__file__).resolve().parent.parent
+        loud = []
+        for path in list((root / "core").rglob("*.py")) + list((root / "ui").rglob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            for m in re.finditer(r"subprocess\.(run|Popen|call|check_output)\(", text):
+                call = text[m.start():text.find("\n\n", m.start())]
+                depth, end = 0, 0
+                for i, ch in enumerate(call):
+                    depth += ch == "("
+                    depth -= ch == ")"
+                    if depth == 0 and ch == ")":
+                        end = i
+                        break
+                call = call[:end]
+                if "quiet." in call or "creationflags" in call:
+                    continue
+                line = text[:m.start()].count("\n") + 1
+                # Not Windows-only paths: Linux/mac players, lsof, sysctl, `ollama pull` in a terminal
+                if re.search(r'"(aplay|paplay|afplay|mpg123|lsof|sysctl)"|player, path|\[exe, "pull"', call):
+                    continue
+                loud.append(f"{path.relative_to(root)}:{line}")
+        self.assertEqual(loud, [])

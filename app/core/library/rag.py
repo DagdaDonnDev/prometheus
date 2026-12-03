@@ -591,7 +591,7 @@ class KnowledgeBase:
     def search_library(self, query: str, n: int = 30) -> List[Dict]:
         """
         Passages from every book folder (not Wikipedia — it has its own
-        search) for the Search tab: by meaning when ChromaDB is set up,
+        search) for the Library section: by meaning when ChromaDB is set up,
         by words otherwise.
         """
         from core.library.library_index import fuse

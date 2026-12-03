@@ -6,8 +6,6 @@ Up / Down to choose, Enter to open, Esc to close. With nothing typed it
 lists the most recent chats from every section.
 """
 
-from datetime import datetime
-
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QLabel, QWidget, QHBoxLayout,

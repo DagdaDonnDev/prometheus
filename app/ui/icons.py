@@ -26,7 +26,7 @@ ICON_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 # What each section shows (sections keep their old emoji in the saved tabs,
 # but the menu draws these). A section you made yourself gets a folder.
 SECTION_ICONS = {
-    "prometheus": "message-circle", "wikipedia": "search", "survival": "flame",
+    "prometheus": "message-circle", "wikipedia": "library-big", "survival": "flame",
     "medical": "heart-pulse", "electronics": "zap", "navigation": "compass",
     "farming": "sprout", "build": "hammer", "chemistry": "flask-conical",
     "messages": "radio", "review": "list-checks",
@@ -74,21 +74,32 @@ def pixmap(name: str, size: int, tone: str = "text_muted", dpr: float = 2.0) -> 
     return _pixmaps[key]
 
 
-def icon(name: str, tone: str = "text_muted", size: int = None) -> QIcon:
-    """A QIcon: the tone normally, faint when disabled, full text colour when active."""
+def icon(name: str, tone: str = "text_muted", size: int = None, on_tone: str = None) -> QIcon:
+    """A QIcon: the tone normally, faint when disabled, full text colour when active.
+    on_tone: the colour when the button is checked (selected) — amber, the
+    owner's pick for "this one is selected" (2026-12-03, option 4)."""
     size = size or theme.icon_px("button")
     ic = QIcon()
     ic.addPixmap(pixmap(name, size, tone), QIcon.Normal)
     ic.addPixmap(pixmap(name, size, "text" if tone == "text_muted" else tone), QIcon.Active)
     ic.addPixmap(pixmap(name, size, "text" if tone == "text_muted" else tone), QIcon.Selected)
     ic.addPixmap(pixmap(name, size, "text_faint"), QIcon.Disabled)
+    if on_tone:
+        for mode in (QIcon.Normal, QIcon.Active, QIcon.Selected):
+            ic.addPixmap(pixmap(name, size, on_tone), mode, QIcon.On)
     return ic
+
+
+def _on_tone(button, tone: str):
+    """Checkable buttons with a plain icon show it amber while checked."""
+    checkable = getattr(button, "isCheckable", None)
+    return "accent" if checkable and checkable() and tone in ("text_muted", "text_faint") else None
 
 
 def put(button, name: str, tone: str = "text_muted", kind: str = "button", tip: str = None):
     """Icon on a button; redrawn on theme change. tip = tooltip + accessible name."""
     size = theme.icon_px(kind)
-    button.setIcon(icon(name, tone, size))
+    button.setIcon(icon(name, tone, size, _on_tone(button, tone)))
     button.setIconSize(QSize(size, size))
     if tip:
         button.setToolTip(tip)
@@ -118,7 +129,7 @@ def _redraw():
         try:
             if how == "button":
                 size = theme.icon_px(kind)
-                widget.setIcon(icon(name, tone, size))
+                widget.setIcon(icon(name, tone, size, _on_tone(widget, tone)))
             else:
                 widget.setPixmap(pixmap(name, theme.icon_px(kind), tone))
         except RuntimeError:          # the widget was deleted on the C++ side

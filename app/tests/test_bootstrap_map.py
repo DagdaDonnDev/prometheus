@@ -2,7 +2,7 @@
 tools/bootstrap_map.py and core/app/map_heights.py (owner, 2026-12-02: "prep the
 bootstrap with the map settings and sources"). Every download goes to a small
 local web server standing in for Natural Earth, GeoNames, the terrain tiles,
-Overpass and figshare, so these run offline.
+Overpass and WorldClim, so these run offline.
 """
 
 import gzip
@@ -296,22 +296,34 @@ class TestDownloads(_InTemp):
         finally:
             srv.close()
 
-    def test_climate_map_keeps_only_the_present_day_file(self):
-        b = io.BytesIO()
-        with zipfile.ZipFile(b, "w") as z:
-            for name in ("Beck_KG_V1_present_0p083.tif", "legend.txt", "Beck_KG_V1_future_0p0083.tif"):
-                z.writestr("Beck_KG_V1/" + name, b"data " + name.encode())
-        routes = {"/zip": b.getvalue()}
+    def test_climate_normals_become_one_small_store(self):
+        from tests.test_weather import tiff_bytes, world_months
+        from core.app import climate
+        low, high, rain = world_months()
+        routes = {}
+        for var, cube, scale in (("tmin", low, 1), ("tmax", high, 1), ("prec", rain, 1)):
+            b = io.BytesIO()
+            with zipfile.ZipFile(b, "w") as z:
+                for m in range(12):
+                    grid = cube[..., m].astype(np.float32 if var != "prec" else np.int16)
+                    z.writestr(f"wc2.1_10m_{var}_{m + 1:02d}.tif",
+                               tiff_bytes(grid, compression=5 if var != "prec" else 8))
+            routes[f"/wc2.1_10m_{var}.zip"] = b.getvalue()
         srv = _Server(routes)
-        routes["/article"] = json.dumps({"files": [{"name": "Beck_KG_V1.zip",
-                                                    "download_url": srv.url + "/zip"}]}).encode()
         try:
-            self.assertEqual(self.bm.get_climate(srv.url + "/article"), [])
-            self.assertEqual(sorted(os.listdir("map/climate")), ["Beck_KG_V1_present_0p083.tif", "legend.txt"])
-            self.assertFalse(os.path.exists("map/_downloads/Beck_KG_V1.zip"))
-            self.assertEqual(self.bm.get_climate(srv.url + "/missing"), [])    # already here: not asked
+            self.assertEqual(self.bm.get_climate(srv.url + "/wc2.1_10m_{var}.zip"), [])
+            self.assertTrue(os.path.exists("map/climate.sqlite"))
+            self.assertFalse(os.path.exists("map/_downloads/worldclim"))       # the grids are deleted after
+            n = climate.normals(55, -5, map_dir="map")
+            self.assertEqual(n.detail, "10′")
+            self.assertAlmostEqual(n.low[0], float(low[3, 17, 0]), places=1)
+            self.assertAlmostEqual(n.rain[6], float(rain[3, 17, 6]), places=0)
+            asked = len(srv.hits)
+            self.assertEqual(self.bm.get_climate(srv.url + "/missing/{var}"), [])   # already here: not asked
+            self.assertEqual(len(srv.hits), asked)
         finally:
             srv.close()
+            climate.forget()
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ Phone:   the menu button swaps the conversation for this list.
 from datetime import datetime, timedelta
 
 from PySide6.QtWidgets import (
-    QFrame, QVBoxLayout, QPushButton, QLineEdit, QListWidget, QListWidgetItem,
+    QFrame, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit, QListWidget, QListWidgetItem,
     QLabel, QWidget, QMenu,
 )
 from PySide6.QtCore import Qt, Signal
@@ -85,21 +85,32 @@ class ChatsPanel(QFrame):
         self.setObjectName("chatsPanel")
         if not PHONE_LAYOUT:
             self.setMinimumWidth(200)
-            self.setMaximumWidth(300)
         self._tab = None
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setContentsMargins(0, 10, 0, 10)
         lay.setSpacing(8)
 
+        # Step 1: New chat, and a search button that opens the search box
+        top = QHBoxLayout()
+        top.setSpacing(6)
         new_btn = QPushButton("New chat")
         new_btn.setObjectName("primaryBtn")
         new_btn.setCursor(Qt.PointingHandCursor)
         icons.put(new_btn, "plus", "on_accent")
         theme.fix_height(new_btn, "action")
         new_btn.clicked.connect(self.new_chat_requested.emit)
-        lay.addWidget(new_btn)
+        top.addWidget(new_btn, 1)
+        self._find_btn = QPushButton()
+        self._find_btn.setObjectName("smallBtn")
+        self._find_btn.setCheckable(True)
+        theme.fix_square(self._find_btn, "action")
+        icons.put(self._find_btn, "search", tip="Search this section's chats (Ctrl+K: every section)")
+        self._find_btn.toggled.connect(self._toggle_search)
+        top.addWidget(self._find_btn)
+        lay.addLayout(top)
 
+        # Step 2: the search box (hidden until asked for, or while it has words)
         self._search = QLineEdit()
         self._search.setObjectName("chatSearch")
         self._search.setPlaceholderText("Search chats")
@@ -108,6 +119,7 @@ class ChatsPanel(QFrame):
         theme.fix_height(self._search, "search")
         self._search.addAction(icons.icon("search", "text_faint"), QLineEdit.LeadingPosition)
         self._search.textChanged.connect(lambda _: self.refresh(self._tab))
+        self._search.hide()
         lay.addWidget(self._search)
 
         self._list = QListWidget()
@@ -163,7 +175,15 @@ class ChatsPanel(QFrame):
         else:
             self._empty.hide()
 
+    def _toggle_search(self, on: bool):
+        self._search.setVisible(on)
+        if on:
+            self._search.setFocus()
+        else:
+            self._search.clear()
+
     def focus_search(self):
+        self._find_btn.setChecked(True)
         self._search.setFocus()
 
     def _menu(self, pos):

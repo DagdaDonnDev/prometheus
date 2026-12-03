@@ -347,11 +347,12 @@ DEFAULT_TABS = [
             "Be that person completely."
         )
     ),
-    # Tab 2: search your books, notes and Wikipedia (not a chat; the id stays
-    # "wikipedia" so saved settings keep working)
+    # Tab 2: the Library — search your books, notes and Wikipedia, or see it
+    # all as a mind map (not a chat; the id stays "wikipedia" so saved
+    # settings keep working; it was "Search" until 2026-12-03)
     Tab(
         id="wikipedia",
-        name="Search",
+        name="Library",
         icon="🔍",
         domains=["wikipedia"],
         system_prompt="",
@@ -595,6 +596,35 @@ class TabManager:
         self.tabs.append(tab)
         self.save()
         return tab
+
+    def remove_custom_tab(self, tab_id: str) -> bool:
+        """Delete a section the user added, with its chats. Built-in sections
+        can't be removed. If it was open, the chat section opens instead."""
+        tab = self.get_tab(tab_id)
+        if not tab or not tab.custom:
+            return False
+        self.tabs.remove(tab)
+        if self.active_tab_id == tab_id:
+            self.active_tab_id = "prometheus" if self.get_tab("prometheus") else self.tabs[0].id
+        self.save()
+        return True
+
+    def set_custom_icon(self, tab_id: str, icon: str) -> bool:
+        """A section you added gets another icon (a Lucide name)."""
+        tab = self.get_tab(tab_id)
+        if not tab or not tab.custom or not icon:
+            return False
+        tab.icon = icon
+        self.save()
+        return True
+
+    def rename_custom_tab(self, tab_id: str, name: str) -> bool:
+        tab = self.get_tab(tab_id)
+        if not tab or not tab.custom or not name.strip():
+            return False
+        tab.name = name.strip()
+        self.save()
+        return True
 
     def clear_tab(self, tab_id: str, every_chat: bool = False):
         """Empty the current chat (and, with every_chat, the saved ones too)."""

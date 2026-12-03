@@ -79,7 +79,8 @@ def _ram_gb() -> float:
 
 def _gpu() -> Tuple[str, float]:
     """(name, video memory GB) of the best graphics card found, or ("", 0)."""
-    run = lambda cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout
+    from core.app import quiet
+    run = lambda cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=15, **quiet.tool()).stdout
     try:
         if shutil.which("nvidia-smi"):
             out = run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"])

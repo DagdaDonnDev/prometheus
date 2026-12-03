@@ -192,3 +192,168 @@ class TestGlobe(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestReadIt(unittest.TestCase):
+    """Owner, 2026-12-03: "on the library clicking read it should just open the pure pdf"."""
+
+    def test_read_it_opens_the_book_file_itself(self):
+        _app()
+        from pathlib import Path
+        from unittest import mock
+        from core.library import search_all
+        from ui.panels.library_panel import LibraryPanel
+        old = os.getcwd()
+        tmp = tempfile.mkdtemp()
+        os.chdir(tmp)
+        search_all._files.clear()
+        try:
+            Path("knowledge_base/survival").mkdir(parents=True)
+            Path("knowledge_base/survival/Bushcraft Basics.pdf").write_bytes(b"%PDF-1.4")
+            panel = LibraryPanel(None, lambda: None, lambda *a: [], lambda *a: [])
+            opened = []
+            with mock.patch("PySide6.QtGui.QDesktopServices.openUrl",
+                            side_effect=lambda url: opened.append(url.toLocalFile()) or True):
+                panel._read("b:survival/bushcraft_basics", "Bushcraft Basics")
+                self.assertEqual([Path(p).name for p in opened], ["Bushcraft Basics.pdf"])
+                # No file for it (a note): the Search view looks it up instead
+                panel.views.setCurrentIndex(1)
+                panel._read("n:Water notes", "Water notes")
+                self.assertEqual(len(opened), 1)
+                self.assertEqual(panel.views.currentIndex(), 0)
+                self.assertEqual(panel.search._box.text(), "Water notes")
+        finally:
+            os.chdir(old)
+            search_all._files.clear()
+
+
+class TestRemovingSections(unittest.TestCase):
+    """Owner, 2026-12-03: "what about removing categories added"."""
+
+    def test_only_added_sections_can_go_and_the_chat_section_opens(self):
+        from unittest import mock
+        from core.you import tabs as tabs_mod
+        tmp = tempfile.mkdtemp()
+        with mock.patch.object(tabs_mod, "TABS_PATH", os.path.join(tmp, "tabs.json"), create=True):
+            tm = tabs_mod.TabManager()
+            tm.save = lambda: None
+            added = tm.add_custom_tab("Beekeeping", "folder", "bees")
+            tm.set_active(added.id)
+            self.assertFalse(tm.remove_custom_tab("survival"))          # built in: stays
+            self.assertTrue(tm.remove_custom_tab(added.id))
+            self.assertIsNone(tm.get_tab(added.id))
+            self.assertEqual(tm.active_tab_id, "prometheus")
+
+    def test_right_click_offers_delete_only_on_added_sections(self):
+        _app()
+        from ui.chat.nav_panel import NavPanel
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QWidget
+
+        class T:
+            def __init__(self, id, custom):
+                self.id, self.name, self.icon, self.custom = id, id.title(), "", custom
+
+        class TM:
+            tabs = [T("prometheus", False), T("survival", False), T("custom_bees_2", True)]
+            active_tab_id = "prometheus"
+
+        nav = NavPanel(TM(), QWidget())
+        self.assertEqual(nav._items["custom_bees_2"].contextMenuPolicy(), Qt.CustomContextMenu)
+        self.assertNotEqual(nav._items["survival"].contextMenuPolicy(), Qt.CustomContextMenu)
+
+
+class TestIconRail(unittest.TestCase):
+    """Owner, 2026-12-03: layout "B" (icon rail + the section's chats), and
+    "allow to change the icon for newly created categories"."""
+
+    def _tabs(self):
+        from unittest import mock
+        from core.you import tabs as tabs_mod
+        tmp = tempfile.mkdtemp()
+        patch = mock.patch.object(tabs_mod, "TABS_PATH", os.path.join(tmp, "tabs.json"))
+        patch.start()
+        self.addCleanup(patch.stop)
+        tm = tabs_mod.TabManager()
+        tm.save = lambda: None
+        return tm
+
+    def test_rail_holds_chat_sections_and_pins_library_and_review(self):
+        _app()
+        from ui.chat.chats_panel import ChatsPanel
+        from ui.chat.nav_panel import NavPanel
+        tm = self._tabs()
+        nav = NavPanel(tm, ChatsPanel())
+        top = [nav._list_lay.itemAt(i).widget() for i in range(nav._list_lay.count())]
+        ids = [w.tab_id for w in top if w is not None and getattr(w, "tab_id", "")]
+        self.assertEqual(ids[:2], ["prometheus", "survival"])
+        self.assertNotIn("wikipedia", ids)
+        bottom = [nav._bottom_lay.itemAt(i).widget().tab_id for i in range(nav._bottom_lay.count())]
+        self.assertEqual(bottom, ["wikipedia", "review"])
+        nav.set_active("survival")
+        self.assertFalse(nav.column.isHidden())
+        self.assertEqual(nav._head_name.text(), "Survival")
+        self.assertIn("Water", nav._head_blurb.text())
+        nav.set_active("wikipedia")                   # Library has its own screen: no chat column
+        self.assertTrue(nav.column.isHidden())
+        nav.set_label("review", "Review (4)")
+        self.assertTrue(nav._items["review"].dot)
+        self.assertIn("4 waiting", nav._items["review"].toolTip())
+        nav.set_label("review", "Review")
+        self.assertFalse(nav._items["review"].dot)
+
+    def test_your_sections_can_get_another_icon_and_name(self):
+        _app()
+        from ui.chat.icon_picker import CHOICES, IconGrid
+        from ui import icons
+        tm = self._tabs()
+        bees = tm.add_custom_tab("Bees", "folder", "keeping bees")
+        self.assertTrue(tm.set_custom_icon(bees.id, "bug"))
+        self.assertEqual(icons.section_icon(bees.id, bees.icon), "bug")
+        self.assertFalse(tm.set_custom_icon("survival", "bug"))           # built-in: fixed
+        self.assertTrue(tm.rename_custom_tab(bees.id, "Beekeeping"))
+        self.assertEqual(tm.get_tab(bees.id).name, "Beekeeping")
+        self.assertTrue(all(os.path.exists(os.path.join(icons.ICON_DIR, n + ".svg")) for n, _ in CHOICES))
+        grid = IconGrid("bug")
+        self.assertEqual(grid.chosen, "bug")
+        buttons = grid.findChildren(type(grid.findChild(object, "iconChoice")))
+        fish = next(b for b in buttons if b.toolTip() == "Fishing")
+        fish.click()
+        self.assertEqual(grid.chosen, "fish")
+        from ui.chat.nav_panel import blurb
+        self.assertEqual(blurb(bees), "keeping bees")
+
+
+class TestSelectionLook(unittest.TestCase):
+    """Owner, 2026-12-03, option 4: selected = filled background, the icon in
+    amber — no coloured bar on the left of selected things."""
+
+    def test_no_bars_on_selected_or_checked_things(self):
+        import re
+        from pathlib import Path
+        qss = (Path(__file__).resolve().parent.parent / "ui" / "style.qss").read_text(encoding="utf-8")
+        qss = re.sub(r"/\*.*?\*/", "", qss, flags=re.S)
+        for block in re.finditer(r"([^{}]+)\{([^}]*)\}", qss):
+            selector, body = block.group(1), block.group(2)
+            if re.search(r":(selected|checked)|chosen", selector) and "::indicator" not in selector:
+                self.assertNotRegex(body, r"border(-left)?:\s*\d+px solid @(accent|danger)",
+                                    selector.strip())
+
+    def test_checked_buttons_draw_their_icon_in_amber(self):
+        _app()
+        from PySide6.QtGui import QIcon
+        from PySide6.QtWidgets import QPushButton
+        from ui import icons, theme
+        b = QPushButton()
+        b.setCheckable(True)
+        icons.put(b, "flame")
+        off = b.icon().pixmap(18, 18, QIcon.Normal, QIcon.Off).toImage()
+        on = b.icon().pixmap(18, 18, QIcon.Normal, QIcon.On).toImage()
+        self.assertNotEqual(off, on)
+        colours = {on.pixelColor(x, y).name() for x in range(on.width()) for y in range(on.height())
+                   if on.pixelColor(x, y).alpha() == 255}
+        self.assertIn(theme.color("accent").lower(), colours)
+        plain = QPushButton()
+        icons.put(plain, "flame")                                  # not checkable: no amber state
+        self.assertEqual(plain.icon().pixmap(18, 18, QIcon.Normal, QIcon.On).toImage(),
+                         plain.icon().pixmap(18, 18, QIcon.Normal, QIcon.Off).toImage())

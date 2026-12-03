@@ -279,7 +279,7 @@ class MindMap(QGraphicsView):
 class _Details(QFrame):
     """What's picked: name, where it is, its chapters, the chats that drew on it."""
     open_chat = Signal(str, str)        # section id, chat id
-    read = Signal(str)                  # a book or note to read (its title)
+    read = Signal(str, str)             # a book or note to read: its node id, its title
     ask = Signal(str)
 
     def __init__(self):
@@ -363,7 +363,7 @@ class _Details(QFrame):
             for b in (read, ask):
                 theme.fix_height(b, "action")
                 row.addWidget(b)
-            read.clicked.connect(lambda: self.read.emit(node.label))
+            read.clicked.connect(lambda: self.read.emit(node.id, node.label))
             ask.clicked.connect(lambda: self.ask.emit(node.label))
             self.lay.addLayout(row)
         self.lay.addStretch()
@@ -378,7 +378,7 @@ class _Details(QFrame):
 class LibraryMapPanel(QWidget):
     """Toolbar (Find, zoom, fit) + the map + the details beside it."""
     open_chat = Signal(str, str)
-    read = Signal(str)
+    read = Signal(str, str)
     ask = Signal(str)
 
     def __init__(self, loader=None, chapter_loader=None, used_loader=None):

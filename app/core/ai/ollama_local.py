@@ -411,7 +411,7 @@ def start(wait: float = 0) -> bool:
     exe = find_ollama()
     if not exe:
         return False
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    from core.app import quiet
     # What Ollama says goes to logs/ollama_serve.log — if it won't start or
     # can't read the models, the reason is there (shown by --status)
     try:
@@ -420,9 +420,11 @@ def start(wait: float = 0) -> bool:
     except OSError:
         out = subprocess.DEVNULL
     try:
+        # A hidden console of its own: the runners it starts for each model
+        # share it instead of each flashing up a window (core/app/quiet.py)
         _proc = subprocess.Popen([exe, "serve"], env=_env(), stdout=out,
                                  stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                 creationflags=flags)
+                                 **quiet.server())
     except OSError as e:
         _proc = None
         if out is not subprocess.DEVNULL:
@@ -466,9 +468,9 @@ def pull(name: str) -> int:
     started = None
     _use(_pick_port())
     if not answering():
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        from core.app import quiet
         started = subprocess.Popen([exe, "serve"], env=_env(), stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, creationflags=flags)
+                                   stderr=subprocess.DEVNULL, **quiet.server())
         for _ in range(60):
             if answering():
                 break

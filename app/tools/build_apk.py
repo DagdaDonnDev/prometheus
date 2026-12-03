@@ -52,7 +52,9 @@ WHEEL_SEARCH_DIRS = [
 # The tool only packs .py/.qml/.js/images and only PySide6 + shiboken6.
 # Prometheus also needs its knowledge files, stylesheet and pure-Python deps.
 
-EXTRA_INCLUDE_EXTS = ["md", "txt", "json", "qss", "svg"]   # svg: the icons (assets/icons; QtSvg is picked up from ui/icons.py)
+EXTRA_INCLUDE_EXTS = ["md", "txt", "json", "qss", "svg", "gz"]
+# svg: the icons (assets/icons; QtSvg is picked up from ui/icons.py)
+# gz: the built-in world (assets/map/world_50m.json.gz) the map and globe draw before any download
 
 EXTRA_REQUIREMENTS = [
     "requests", "urllib3", "idna", "certifi", "charset-normalizer",   # Ollama client
@@ -166,8 +168,10 @@ def _patch_buildozer_config(scripts: Path):
             merge("android.permissions", EXTRA_PERMISSIONS, sep=", ")
             merge("source.exclude_dirs", EXCLUDE_DIRS)
             # Wikipedia databases (up to ~10 GB) and dumps stay on the computer
+            # …and the map downloads (hundreds of MB) — a pattern on the top folder only,
+            # so assets/map (the built-in world the map and globe draw) still goes in
             merge("source.exclude_patterns", ["knowledge_base/*.sqlite", "knowledge_base/*.building",
-                                              "knowledge_base/*.npy", "*.xml.bz2"])
+                                              "knowledge_base/*.npy", "*.xml.bz2", "map/*"])
             self.set_value("app", "title", APP_NAME, raise_warning=False)
             self.set_value("app", "orientation", "portrait", raise_warning=False)
             # App icon and launch screen from assets/icon.png

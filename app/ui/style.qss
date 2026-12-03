@@ -71,12 +71,11 @@ QMenu {
 }
 QMenu::item {
     padding: 8px 24px 8px 10px;
-    border-left: 3px solid transparent;
     border-radius: 4px;
 }
+/* Selected anything: a filled background (icons turn amber, words never do) */
 QMenu::item:selected {
     background-color: @raised;
-    border-left: 3px solid @accent;
 }
 QMenu::item:disabled { color: @text_faint; }
 QMenu::icon { padding-left: 8px; }
@@ -130,7 +129,7 @@ QMenu::separator {
 #alertMessage { border-left: 3px solid @danger; }
 #priorityCard:hover, #priorityCard:focus { background-color: @raised; }
 #priorityCard[urgent="true"] { border-left: 3px solid @danger; }
-#optionBtn[chosen="true"] { border-left: 3px solid @accent; background-color: @raised; }
+#optionBtn[chosen="true"] { background-color: @raised; }
 
 /* ── Header ───────────────────────────────────────────────── */
 #header {
@@ -162,10 +161,9 @@ QMenu::separator {
     border-color: @line;
 }
 #menuBtn:checked, #headerBtn:checked {
-    background-color: @card;
+    background-color: @raised;
     color: @text;
     border-color: @line;
-    border-bottom: 2px solid @accent;
 }
 #headerBtn::menu-indicator { image: none; width: 0; }
 
@@ -190,7 +188,7 @@ QMenu::separator {
 }
 #summaryBar:hover {
     color: @text;
-    border-left: 3px solid @accent;
+    background-color: @card;
 }
 
 #bubble_user, #bubble_assistant { background-color: transparent; }
@@ -247,14 +245,12 @@ QMenu::separator {
     background-color: @card;
     color: @text;
     border: 1px solid @line;
-    border-left: 3px solid @line;
     border-radius: @r_field;
     padding: 0 14px;
     text-align: left;
 }
 #suggestionBtn:hover, #optionBtn:hover {
     background-color: @raised;
-    border-left: 3px solid @accent;
 }
 
 /* "Show earlier messages" at the top of a long chat */
@@ -471,12 +467,10 @@ QHeaderView::section {
     border-bottom: 1px solid @line;
     padding: 5px 8px;
 }
-QListWidget::item { border-left: 3px solid transparent; }
 QListWidget::item:hover { background-color: @card; }
 QListWidget::item:selected, QTableWidget::item:selected {
     background-color: @raised;
     color: @text;
-    border-left: 3px solid @accent;
 }
 QProgressBar { background-color: @raised; border: none; border-radius: 3px; }
 QProgressBar::chunk { background-color: @accent; border-radius: 3px; }
@@ -563,11 +557,8 @@ QToolButton#quickBtn:hover, QToolButton#quickBtn:focus { background-color: @rais
     border: 1px solid @line;
     border-radius: @r_small;
 }
-#wikiResults::item { border-left: 3px solid transparent; }
-#wikiResults::item:selected, #wikiResults::item:hover {
-    background-color: @card;
-    border-left: 3px solid @accent;
-}
+#wikiResults::item:hover { background-color: @card; }
+#wikiResults::item:selected { background-color: @raised; }
 #wikiResultTitle { color: @text; font-weight: 600; }
 #wikiResultSnippet { color: @text_muted; font-size: @f_small; }
 #wikiResultWhere { color: @text_muted; font-size: @f_caption; }
@@ -604,28 +595,53 @@ QToolButton#quickBtn:hover, QToolButton#quickBtn:focus { background-color: @rais
 #chatsPanel {
     background-color: transparent;
     border: none;
-    border-top: 1px solid @line;
 }
+/* The icon rail of sections (left of the chats column) */
+#navRail {
+    background-color: @bg;
+    border-right: 1px solid @line;
+}
+#railScroll, #railHolder { background: transparent; border: none; }
+#railRule { background-color: @line; margin: 2px 10px; }
+#navColumn { background: transparent; }
+QToolButton#railItem, QToolButton#railQuick, QToolButton#railAdd {
+    background-color: transparent;
+    color: @text_muted;
+    border: 1px solid transparent;
+    border-radius: @r_field;
+    padding: 0;
+    font-size: @f_caption;
+}
+QToolButton#railItem:hover, QToolButton#railAdd:hover, QToolButton#railQuick:hover { background-color: @card; }
+QToolButton#railItem:checked {
+    background-color: @raised;
+    color: @text;
+}
+QToolButton#railQuick { border: 1px solid @line; background-color: @card; }
+/* Icon choices (New section / Change icon) */
+QPushButton#iconChoice {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: @r_field;
+    padding: 0;
+}
+QPushButton#iconChoice:hover { background-color: @card; }
+QPushButton#iconChoice:checked { background-color: @raised; }
 /* A section, or a chat: the whole row is the button */
 #navItem {
     background-color: transparent;
     color: @text;
     border: none;
-    border-left: 3px solid transparent;
     border-radius: @r_field;
     padding: 0 10px;
     text-align: left;
 }
 #navItem:hover { background-color: @card; }
-#navItem:checked {
-    background-color: @raised;
-    border-left: 3px solid @accent;
-}
+#navItem:checked { background-color: @raised; }
 #navQuick {
     background-color: @card;
     color: @text;
     border: 1px solid @line;
-    border-left: 3px solid @danger;
     border-radius: @r_field;
     text-align: left;
     padding: 0 12px;
@@ -643,12 +659,9 @@ QToolButton#quickBtn:hover, QToolButton#quickBtn:focus { background-color: @rais
     background: transparent;
     border: none;
 }
-#chatList::item { border-left: 3px solid transparent; border-radius: @r_field; margin: 1px 0; }
+#chatList::item { border-radius: @r_field; margin: 1px 0; }
 #chatList::item:hover { background-color: @card; }
-#chatList::item:selected {
-    background-color: @raised;
-    border-left: 3px solid @accent;
-}
+#chatList::item:selected { background-color: @raised; }
 #chatRowTitle { color: @text; }
 #chatRowWhen  { color: @text_faint; font-size: @f_caption; }
 

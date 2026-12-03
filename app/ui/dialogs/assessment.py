@@ -410,11 +410,13 @@ class AssessmentWidget(QWidget):
             btn = QPushButton(label)
             btn.setObjectName("optionBtn")
             theme.fix_height(btn, "foot")
-            icons.put(btn, OPTION_ICONS.get(value, "circle-help"),
-                      "danger" if value in DANGER_ANSWERS else "text_muted")
+            # The answer given last time is marked (going Back shows it): a
+            # filled background and an amber icon, like every selection
+            chosen = self.answers.get(q["id"]) == value
+            tone = "danger" if value in DANGER_ANSWERS else ("accent" if chosen else "text_muted")
+            icons.put(btn, OPTION_ICONS.get(value, "circle-help"), tone)
             btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            # The answer given last time is marked (going Back shows it)
-            if self.answers.get(q["id"]) == value:
+            if chosen:
                 btn.setProperty("chosen", True)
             first = first or btn
             btn.clicked.connect(

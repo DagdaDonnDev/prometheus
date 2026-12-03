@@ -149,7 +149,7 @@ def build(tabs, counts: Dict[tuple, int], title_for=None, notes: List[str] = (),
         ordered.append(Node("docs", "Your documents", "docs", "paperclip", len(documents),
                             [Node(f"d:{t}", t, "note", "file-text") for t in list(documents)[:40]]))
     if wiki_articles:
-        ordered.append(Node("wiki", "Wikipedia", "wiki", "search", wiki_articles))
+        ordered.append(Node("wiki", "Wikipedia", "wiki", "globe", wiki_articles))
     for i, node in enumerate(ordered):
         for item in node.walk():
             item.branch = i

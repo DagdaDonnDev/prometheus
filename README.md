@@ -384,7 +384,7 @@ python tools/ingest.py --wikipedia prometheus_setup/simplewiki-latest-pages-arti
 python tools/ingest.py --download-wikipedia --extract-only     # same, downloading it for you
 ```
 
-That also builds the **search index** for the Search section (SQLite full-text
+That also builds the **search index** for the Library section (SQLite full-text
 search, built in — a minute or two, no AI model), so every article's text is
 searchable straight away. For articles you extracted before this existed:
 
@@ -404,8 +404,8 @@ finds *Halo (series)* (a game can be one title or a whole series). Everyday word
 count: "I watched a movie yesterday" pulls in nothing. Never used in the
 Medical tab or for step-by-step/diagnosis questions.
 
-**The Search tab** (second tab): one search over **your books, your notes
-and Wikipedia**. Results come in groups — *In your books*, *Your notes*,
+**The Library section** (second in the menu; it was called Search), its
+**Search** view: one search over **your books, your notes and Wikipedia**. Results come in groups — *In your books*, *Your notes*,
 *Wikipedia* — and each says where it's from ("Edible Wild Plants · p. 12 ·
 plants"). Click one to read it:
 - a **book** result shows the passage, the page itself as a picture, and
@@ -444,7 +444,7 @@ and how big; `--check` shows what's already here.
 | Places | towns of 15,000+ worldwide, plus every named spring, well, stream, peak, pass, hut… in your area's country | ~15–80 MB | GeoNames (CC BY 4.0) |
 | Heights | how high the ground is, whole world: 16 GB card → level 6 (2.4 km), bigger card → level 7 (1.2 km) | 0.12 / 0.25 GB | AWS Terrain Tiles (SRTM, GMTED, ETOPO1…) |
 | Close-up | your area: heights to ~30 m, and from OpenStreetMap water points, springs, wells, shelters, pharmacies, streams, roads, tracks, woods | ~30 MB for 40 km | AWS Terrain Tiles, OpenStreetMap (ODbL) |
-| Climate | Köppen-Geiger climate zones, 10 km | ~5 MB | Beck et al. 2018 (CC BY 4.0) |
+| Climate | each month's usual lows, highs and rain at 10′ (~18 km) — the zones are worked out from them | 19 MB | WorldClim 2.1 (Fick & Hijmans 2017, CC BY 4.0) |
 
 - `--card 16|32|64|128` — the card it must fit on. Before anything is fetched
   the whole folder (models, books, Wikipedia…) is checked against it; it stops
@@ -458,13 +458,65 @@ and how big; `--check` shows what's already here.
   sea floor flattened at -450 m so land below sea level is kept). Credits for
   every source are written to `map/CREDITS.txt`. `map/` is never committed.
 - The app also carries a 0.22 MB medium-detail world (`assets/map/world_50m.json.gz`)
-  so the map can be drawn the moment it opens, before any of this loads.
-  Developers rebuild it with `--pack-builtin`.
+  so the map can be drawn the moment it opens, before any of this loads, and
+  0.6 MB of 1° climate normals (`assets/map/climate_1deg.npz`), so the weather
+  below works everywhere from the start. Developers rebuild both with `--pack-builtin`.
 
 The Map screen has a **Flat map / Globe** switch. The globe (solid, or
 wireframe — Settings → Appearance) is drawn from the built-in world, so it
-works before anything is downloaded. The flat map is being redone to draw
-all of the above (it still shows the old rough continents for now).
+works before anything is downloaded.
+
+**The flat map** draws whatever has been downloaded, and the built-in world
+until then:
+- **Land** coloured by height (lowland → highland) and shaded with light from
+  the north-west, so hills and mountain ranges stand out; sea, lakes, rivers,
+  ice and borders. The fine 1:10m outlines take over from zoom 5.
+- **Place names** — GeoNames once downloaded (springs, wells, peaks and huts
+  appear close in), else Natural Earth's towns; bigger places first, never
+  two names on top of each other.
+- **Your close-up** (zoom 10+): woods, lakes, streams, roads and tracks; from
+  zoom 12 the water points, shelters and medical places as coloured dots.
+- **Tap** anywhere: the spot is marked, and the panel says the biome (from
+  the real climate zone, not a latitude band), its coordinates both ways
+  (`53.06806, -4.07611` and `53°04′05″N 4°04′34″W`, with a copy button), the
+  ground's height, **today here** (below), water, food and hazards. Buttons:
+  *Report weather here*, *This is where I am* (sets your location — the Info
+  panel and the assistant use it), *Survive here* (asks Survival with this
+  spot's month, frost and daylight in the question) and *Find resources*.
+- **Coordinates**: type them into the search box instead of a place — decimal
+  (`53.068, -4.076`), with letters (`53.068N 4.076W`), degrees-minutes-seconds
+  (`53°04'05"N 4°04'34"W`, `53 4 5 N, 4 4 34 W`) or GPS minutes (`53°4.08'N`).
+  Hovering over the map shows the coordinates under the pointer.
+- **Grid** (the grid button): lines of latitude and longitude at a round
+  spacing for the zoom — 10° down to seconds — labelled along the top and left.
+  Remembered next time.
+- Drag to move, wheel / + / − / double-click to zoom, arrow keys too. The
+  line under the map says what's downloaded and what's missing.
+- It's drawn in 256 px tiles on background threads, each in 7–50 ms, so
+  moving around never waits — a tile not ready yet shows a coarser one.
+
+### Weather — offline
+There's no forecast without the internet, so Prometheus works from what it
+can know, and from what you tell it:
+- **The usual for this month**: average low and high and the month's rain or
+  snow, from WorldClim's 1970–2000 normals (built-in 1° copy; 10′ once the map
+  bootstrap has run), plus the climate zone ("Cfb — oceanic, mild, wet all
+  year") and a frost warning when nights usually go below 3 °C.
+- **Sun and moon**, worked out from the date: sunrise, sunset, daylight,
+  first and last light (civil twilight), the moon's phase; midnight sun and
+  polar night are said as such. Accurate to a minute or two. This needs the
+  clock to be right — on a Raspberry Pi, fit an RTC module.
+- **Reports**: *Report weather here* (Map) or *Report weather* (Info panel):
+  sky, rain/snow, wind, a note, and the temperature only if you measured it.
+  Reports within 25 km count as "now" for 12 hours and are shown up to 3 days,
+  compared with the normal ("3 °C above the usual high"). Delete one from the
+  list in the same window. Kept in `memory/weather.sqlite`.
+- **Info panel → Today** shows all of this for where you are (set on the Map
+  with *This is where I am*).
+- **The assistant** gets these lines in Survival, Navigate, Farm and Build,
+  and anywhere else when you ask about weather, cold, dark, frost, the moon,
+  seasons or planting — marked as averages, not a forecast, and told to ask
+  you when nobody has reported today's weather.
 
 ## Knowledge Sources
 
@@ -546,7 +598,7 @@ in a separate ChromaDB collection — fully independent from the main library.
 | Section | Focus |
 |-----|-------|
 | Prometheus | Chat — talk about anything (first, opens by default) |
-| Search | Your books, your notes and the offline Wikipedia in one search |
+| Library | Your books, notes and the offline Wikipedia: search them, or see them as a mind map |
 | Survival | Water, fire, shelter, food, immediate threats |
 | Medical | Procedures, triage, improvised medicine, wound care |
 | Electronics | Circuits, salvage, power generation, radio, solar |
@@ -555,7 +607,7 @@ in a separate ChromaDB collection — fully independent from the main library.
 | Build | Construction, tools, fabrication, blacksmithing |
 | Chemistry | Metallurgy, materials, synthesis, soap, explosives |
 | Review | Things to confirm about you |
-| Your own | **+** next to Sections: a name, an icon, what it's for |
+| Your own | **+** in the rail: a name, an icon (pick from a grid), what it's for. Right-click it (phone: press and hold) → **Change icon…**, **Rename…** or **Delete section** (removes it and its chats, after asking) |
 
 ### Training Path — working things out from first principles
 In the Electronics, Chemistry, Build and Navigate sections, "explain"
@@ -646,13 +698,24 @@ search them alongside the library (not for medical or strict questions), and
 the chat tab reads a note when you mention it by name — "is my Sourdough
 Starter ok?" — shown as **Obsidian — Sourdough Starter** under the answer.
 
+### The left side: sections and chats
+A narrow **rail of icons** on the far left holds every section you can chat
+in (hover for its name), **Quick help** on top, **+** to make a section, and
+**Library** and **Review** pinned at the bottom (Review shows a small dot when
+something is waiting). Beside it, the open section's **name**, what it's for,
+**New chat**, and its chats. Library and Review have screens of their own, so
+the chat column steps aside for them.
+
+On a phone ☰ opens the same thing full screen, with each icon's name under
+it: tapping a section shows its chats, tapping a chat (or New chat) opens it.
+
 ### Chats
-Every section keeps its own chats, listed under the sections in the menu on
-the left, grouped **Today / Yesterday / This week / Earlier** (on a phone the
-menu button swaps the conversation for the menu).
+Every section keeps its own chats, listed beside the rail, grouped
+**Today / Yesterday / This week / Earlier**.
 - **New chat** starts an empty conversation. It sees none of your earlier
   chats, so an old topic can't steer it.
-- **Search chats** matches this section's titles and everything said in them.
+- The **search button** next to New chat opens a box that matches this
+  section's titles and everything said in them.
 - **Ctrl+K** finds any chat in **any** section: type a few words, Up / Down
   to choose, Enter to open. Each result shows its section and when, and the
   line where your words appear.
@@ -794,8 +857,8 @@ first words arrive. Each reply shows a small stamp, e.g. `↳ 🔊 420ms  ✓ 18
 | Enter / Esc in a dialog | The main button (Save, Create section) / Cancel — never a delete |
 
 ### Library mind map
-The **Search** section has two views, switched at the top: **Search** (type
-and find, as before) and **Mind map** — the whole library at a glance.
+The **Library** section has two views, switched at the top: **Search** (type
+and find) and **Mind map** — the whole library at a glance.
 - "Your library" is in the middle; each section branches out (left and
   right), then its folders, its books, and a book's chapters (read from its
   own headings). Books every section reads sit under **Every section**; your
@@ -804,8 +867,9 @@ and find, as before) and **Mind map** — the whole library at a glance.
   its cards — never on the words.
 - **Click** a card: on the right (phone: underneath) — where it is, how many
   passages, its chapters, and **which of your chats drew on it** (answers
-  save the books they used, from 2026-12-02 on), with *Read it* and
-  *Ask about it*. **Double-click** (or Enter) opens or closes a branch.
+  save the books they used, from 2026-12-02 on), with *Read it* (opens the
+  book's own PDF in your PDF reader; notes and documents are looked up in
+  Search instead) and *Ask about it*. **Double-click** (or Enter) opens or closes a branch.
 - Drag to move around, the wheel or + / − to zoom, the fit button to see
   everything, and **Find in the map** opens the branches that lead to what
   matches and marks it.
@@ -816,7 +880,7 @@ the message box, so you can just start typing. There's no popup on first launch.
 
 **The menu on the left** (the menu button in the top corner shows or hides it):
 - **Quick help** at the top: 16 one-tap questions for urgent situations
-- **Sections**: Prometheus (chat), Search, Survival, Medical, Electronics,
+- **Sections**: Prometheus (chat), Library, Survival, Medical, Electronics,
   Navigate, Farm, Build, Chemistry, and **Review** (things to confirm about
   you — shows a count when something's waiting). **+** adds your own section.
 - Under them, the open section's **chats**: New chat, search, and the list.
@@ -864,6 +928,10 @@ How it's built (for anyone changing the look):
   colour has one job — amber = selected / main action, green = done,
   orange = needs a look, red = destroys something or an emergency. Text
   reaches 4.5:1 against every background and coloured marks 3:1, in both themes.
+- What's selected (the open section, the open chat, a chosen answer, a
+  menu item, an icon you picked) has a **filled background, and its icon
+  turns amber** — no coloured bar beside it. Bars are kept for notes and
+  alerts, which aren't selections.
 - Buttons come in fixed heights: 28 (chips), 32 (in a row or card, list rows),
   40 (dialog actions, header), 42 (search boxes), 54 (Quick help tiles,
   situation-check answers). On a phone everything you tap is at least 48.
@@ -1275,9 +1343,9 @@ prometheus/
 │
 ├── core/
 │   ├── pipeline.py            # Decision layers in one place (no UI code)
-│   ├── wiki_lookup.py         # Wikipedia by title (chat background, Search tab)
+│   ├── wiki_lookup.py         # Wikipedia by title (chat background, Library)
 │   ├── library_index.py       # word search over every book passage (SQLite FTS5) + rank merging
-│   ├── search_all.py          # Search tab: books + notes + Wikipedia, each with its source
+│   ├── search_all.py          # Library search: books + notes + Wikipedia, each with its source
 │   ├── wiki_index.py          # Full-text search over every article (SQLite FTS5)
 │   ├── tone.py                # Reads the tone of each chat message
 │   ├── embedder.py            # One shared text-embedding model, offline once cached
@@ -1317,7 +1385,7 @@ prometheus/
 │   ├── workers.py             # LLMWorker, TrainingWorker, InitWorker
 │   ├── chat_view.py           # Messages, timing stamp, "Researching…" line, sources + page images
 │   ├── welcome.py             # Empty-tab welcome panel
-│   ├── wiki_search.py         # Search tab: books, notes, Wikipedia — read, ask about it
+│   ├── wiki_search.py         # Library → Search view: books, notes, Wikipedia — read, ask about it
 │   ├── dev_panel.py           # Ctrl+D observability
 │   ├── assessment.py          # Situation assessment mode
 │   ├── doc_context.py         # Personal document manager

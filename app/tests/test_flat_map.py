@@ -1,0 +1,185 @@
+"""
+The flat map, redrawn from real data (owner, 2026-12-03: "redraw please").
+core/app/map_layers.py (what's drawn) and ui/dialogs/flat_map.py (drawing it).
+"""
+
+import json
+import math
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def _app():
+    from PySide6.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])
+
+
+class TestPositions(unittest.TestCase):
+    def test_degrees_and_world_fractions_round_trip(self):
+        from core.app.map_layers import to_lonlat, to_world
+        for lon, lat in ((-4.076, 53.068), (151.2, -33.87), (0, 0), (179.9, 84.0)):
+            x, y = to_world(lon, lat)
+            back = to_lonlat(float(x), float(y))
+            self.assertAlmostEqual(back[0], lon, places=6)
+            self.assertAlmostEqual(back[1], lat, places=6)
+        self.assertEqual(tuple(map(float, to_world(-180, 0))), (0.0, 0.5))
+
+
+class TestTrimming(unittest.TestCase):
+    def _inside(self, ring, points):
+        from PySide6.QtCore import QPointF, Qt
+        from PySide6.QtGui import QPainterPath, QPolygonF
+        path = QPainterPath()
+        path.setFillRule(Qt.WindingFill)
+        path.addPolygon(QPolygonF([QPointF(a, b) for a, b in ring]))
+        return [path.contains(QPointF(a, b)) for a, b in points]
+
+    def test_trimming_never_changes_what_is_filled_inside_the_tile(self):
+        _app()
+        from core.app.map_layers import trim_to_box
+        rng = np.random.default_rng(4)
+        box = (0.4, 0.4, 0.6, 0.6)
+        grid = [(0.4 + i * 0.2 / 24, 0.4 + j * 0.2 / 24) for i in range(1, 24) for j in range(1, 24)]
+        for _ in range(25):
+            # A wiggly coastline-like ring, much bigger than the tile
+            t = np.linspace(0, 2 * math.pi, 900, endpoint=False)
+            r = 0.3 + 0.08 * np.sin(t * rng.integers(3, 9)) + rng.normal(0, 0.01, t.size)
+            ring = np.column_stack([0.5 + r * np.cos(t) + rng.normal(0, 0.05),
+                                    0.5 + r * np.sin(t) + rng.normal(0, 0.05)])
+            trimmed = trim_to_box(ring, *box, pixel=1e-9)
+            self.assertLess(len(trimmed), len(ring))
+            self.assertEqual(self._inside(ring, grid), self._inside(trimmed, grid))
+
+    def test_a_ring_all_around_the_tile_still_covers_it(self):
+        _app()
+        from core.app.map_layers import trim_to_box
+        t = np.linspace(0, 2 * math.pi, 5000, endpoint=False)
+        ring = np.column_stack([0.5 + 0.4 * np.cos(t), 0.5 + 0.4 * np.sin(t)])
+        trimmed = trim_to_box(ring, 0.49, 0.49, 0.51, 0.51, pixel=1e-9)
+        self.assertLess(len(trimmed), 20)
+        self.assertEqual(self._inside(trimmed, [(0.5, 0.5)]), [True])
+
+
+class TestRelief(unittest.TestCase):
+    def test_flat_ground_and_slopes_facing_the_light(self):
+        from core.app.map_layers import hillshade
+        flat = hillshade(np.full((256, 256), 100.0), 12, 53)
+        self.assertAlmostEqual(float(flat.mean()), math.sin(math.radians(45)), places=3)
+        rows = np.arange(256, dtype=np.float64)[:, None].repeat(256, axis=1)
+        facing_north = hillshade(rows * 5.0, 12, 53)            # rising to the south → faces north(-west light)
+        facing_south = hillshade((255 - rows) * 5.0, 12, 53)
+        self.assertGreater(facing_north[128, 128], facing_south[128, 128])
+
+
+class TestLayers(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        (self.dir / "vector").mkdir()
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_heights_fall_back_to_a_coarser_tile(self):
+        from core.app import map_heights, map_layers
+        db = map_heights.open_store(self.dir / "heights.sqlite")
+        h = np.tile(np.arange(256, dtype=np.float64), (256, 1))      # rises to the east
+        db.execute("INSERT INTO tiles VALUES (2,1,1,?)", (map_heights.pack(h),))
+        db.commit()
+        db.close()
+        layers = map_layers.Layers(self.dir)
+        self.assertTrue(np.array_equal(layers.heights(2, 1, 1), h))
+        piece = layers.heights(4, 5, 4)              # the north-east quarter of the level-2 tile, enlarged
+        self.assertEqual(piece.shape, (256, 256))
+        self.assertEqual(piece[0, 0], 64)
+        self.assertIsNone(layers.heights(4, 0, 0))   # nothing covers it
+
+    def test_place_names_prefer_geonames_else_natural_earth(self):
+        from core.app import map_layers
+        towns = {"features": [
+            {"properties": {"name": "Big City", "pop_max": 3_000_000}, "geometry": {"coordinates": [-6.26, 53.35]}},
+            {"properties": {"name": "Village", "pop_max": 900}, "geometry": {"coordinates": [-6.3, 53.3]}}]}
+        (self.dir / "vector" / "ne_10m_populated_places_simple.geojson").write_text(json.dumps(towns))
+        places = map_layers.Places(self.dir)
+        self.assertEqual([p[0] for p in places.visible(-7, 53, -6, 54, zoom=4)], ["Big City"])
+        self.assertEqual([p[0] for p in places.visible(-7, 53, -6, 54, zoom=12)], ["Big City", "Village"])
+        db = sqlite3.connect(self.dir / "locations.db")
+        db.execute("CREATE TABLE locations (id INTEGER, name TEXT, lat REAL, lon REAL, feature TEXT, country TEXT,"
+                   " population INTEGER, elevation INTEGER, timezone TEXT)")
+        db.execute("INSERT INTO locations VALUES (1,'Tobar',53.3,-6.4,'SPNG','IE',0,0,'')")
+        db.commit()
+        db.close()
+        self.assertEqual([p[0] for p in places.visible(-7, 53, -6, 54, zoom=12)], ["Tobar"])
+
+    def test_the_close_up_comes_from_openstreetmap_when_zoomed_in(self):
+        from core.app import map_heights, map_layers
+        from tools.bootstrap_map import store_local
+        store_local({"elements": [
+            {"type": "node", "id": 1, "lat": 53.07, "lon": -4.07, "tags": {"natural": "spring"}},
+            {"type": "way", "id": 2, "tags": {"waterway": "stream"},
+             "geometry": [{"lat": 53.06, "lon": -4.08}, {"lat": 53.075, "lon": -4.06}]}]},
+            self.dir / "local.sqlite")
+        layers = map_layers.Layers(self.dir)
+        x, y, _, _ = map_heights.tile_of(53.07, -4.07, 13)
+        shapes, points = layers.local(13, x, y)
+        self.assertEqual([s[0] for s in shapes], ["stream"])
+        self.assertEqual([p[0] for p in points], ["water"])
+        x9, y9, _, _ = map_heights.tile_of(53.07, -4.07, 9)
+        self.assertEqual(layers.local(9, x9, y9), ([], []))          # too far out
+
+    def test_the_summary_says_what_is_there(self):
+        from core.app.map_layers import summary
+        line = summary(self.dir)
+        self.assertIn("Outlines: built-in", line)
+        self.assertIn("Heights: not downloaded", line)
+        self.assertIn("tools/bootstrap_map.py", line)
+
+
+class TestDrawing(unittest.TestCase):
+    def test_a_tile_from_the_built_in_world(self):
+        _app()
+        from core.app import map_layers
+        from ui import theme
+        from ui.dialogs import flat_map
+        theme.state.name = "dark"
+        layers = map_layers.Layers(Path(tempfile.mkdtemp()))
+        c = flat_map._colours()
+        img = flat_map.render_tile(layers, 3, 4, 2, c)          # Europe
+        self.assertEqual((img.width(), img.height()), (256, 256))
+        colours = {img.pixel(x, y) for x in range(0, 256, 16) for y in range(0, 256, 16)}
+        self.assertIn(c["ocean"].rgb(), colours)
+        self.assertIn(c["land"].rgb(), colours)
+
+    def test_clicking_tells_where(self):
+        _app()
+        from PySide6.QtCore import QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtCore import QEvent
+        from core.app import map_layers
+        from ui.dialogs.flat_map import FlatMap
+        m = FlatMap(map_layers.Layers(Path(tempfile.mkdtemp())))
+        m.resize(600, 400)
+        m.go_to(53.0, -4.0, 9)
+        got = []
+        m.location_clicked.connect(lambda lat, lon: got.append((lat, lon)))
+        centre = QPointF(300, 200)
+        for kind in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease):
+            ev = QMouseEvent(kind, centre, centre, Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+            (m.mousePressEvent if kind == QEvent.MouseButtonPress else m.mouseReleaseEvent)(ev)
+        self.assertAlmostEqual(got[0][0], 53.0, places=3)
+        self.assertAlmostEqual(got[0][1], -4.0, places=3)
+        self.assertEqual(m.marker, got[0])
+        for _ in range(40):
+            m.zoom_in()
+        self.assertEqual(m.zoom, 15)
+
+
+if __name__ == "__main__":
+    unittest.main()

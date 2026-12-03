@@ -1,5 +1,5 @@
 """
-Search tab — your books, your notes and Wikipedia in one list
+Library → Search view — your books, your notes and Wikipedia in one list
 (core/library/search_all.py).
 
 Results come in groups — In your books / Your notes / Wikipedia — and each

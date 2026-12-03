@@ -59,8 +59,9 @@ class MapBounds:
 
 # ── Biome definitions ──────────────────────────────────────────────────────
 
-# Simplified biome classification from lat/lon
-# Real biome data would come from land cover raster — this is a good approximation
+# The biome comes from the climate zone (core/app/climate.py, worked out from
+# the month-by-month normals) — these latitude bands are only the fallback
+# for a spot the climate data doesn't cover (out at sea)
 BIOME_RULES = [
     # (lat_min, lat_max, description, color_hint)
     (66.5,  90.0, "Arctic / Tundra",           "#e8f4f8"),
@@ -127,6 +128,34 @@ SURVIVAL_CONTEXT = {
         "shelter": "Elevated off ground. Rainproof essential.",
         "hazards": "Infections, parasites, snakes, insects, navigation loss.",
         "season": "Year-round warmth. Wet/less wet rather than seasons.",
+    },
+    "Cold Desert": {
+        "water": "CRITICAL PRIORITY. Snowmelt streams in spring, springs at the foot of hills.",
+        "food": "Sparse — small game, nomads' herds, few plants.",
+        "shelter": "Out of the wind; insulate from frozen ground in winter.",
+        "hazards": "Dehydration in summer, severe cold in winter, dust storms.",
+        "season": "Hot days and freezing nights; harsh winters.",
+    },
+    "Steppe / Dry Grassland": {
+        "water": "Scarce. Rivers, springs, wells; follow green lines of vegetation.",
+        "food": "Grazing game, grass seeds, roots. Herding country.",
+        "shelter": "Little timber — earth, sod, felt, hides. Break the wind.",
+        "hazards": "Drought, grass fires, exposure to wind, temperature swings.",
+        "season": "Short wet season; long dry one. Plan around water.",
+    },
+    "Mountain Tundra": {
+        "water": "Snowmelt and streams. Purify — animals graze up here too.",
+        "food": "Very little above the tree line. Go down for food.",
+        "shelter": "Below the ridge, out of the wind; rock and snow.",
+        "hazards": "Hypothermia, altitude sickness, sudden weather, avalanches, falls.",
+        "season": "Cold even in summer. Weather changes within the hour.",
+    },
+    "Ice Cap": {
+        "water": "Melt snow/ice. Never eat it raw.",
+        "food": "Nothing. Carry it.",
+        "shelter": "Snow construction essential.",
+        "hazards": "Extreme cold, crevasses, whiteout.",
+        "season": "Frozen all year. Get off the ice.",
     },
     "Subantarctic": {
         "water": "Glacial melt. Purify.",
@@ -335,7 +364,15 @@ class MapEngine:
     # ── Biome and survival context ─────────────────────────────────────────
 
     def get_biome(self, lat: float, lon: float) -> str:
-        """Get biome name for coordinates."""
+        """Biome for a spot: from its climate zone, else the latitude band."""
+        try:
+            from core.app import climate
+            n = climate.normals(lat, lon)
+            biome = climate.biome_for(n.zone, lat) if n else ""
+            if biome:
+                return biome
+        except Exception:
+            pass
         for lat_min, lat_max, biome, _ in BIOME_RULES:
             if lat_min <= lat <= lat_max:
                 return biome
@@ -370,7 +407,7 @@ class MapEngine:
             "nearby_resources": resource_summary,
         }
 
-    def context_for_prompt(self, lat: float, lon: float) -> str:
+    def context_for_prompt(self, lat: float, lon: float, with_weather: bool = True) -> str:
         """
         Format location context for injection into LLM prompt.
         Used when user's location is known.
@@ -396,6 +433,13 @@ class MapEngine:
             for category, names in list(resources.items())[:3]:
                 lines.append(f"Nearby {category}: {', '.join(names[:2])}")
 
+        # The weather: this month's normal, sun and moon, and anything reported
+        if with_weather:
+            try:
+                from core.app import weather
+                lines.append(weather.here(lat, lon, weather.shared_log()).for_prompt())
+            except Exception:
+                pass
         return "\n".join(lines)
 
     # ── Utility ────────────────────────────────────────────────────────────

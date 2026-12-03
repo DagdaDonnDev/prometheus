@@ -473,7 +473,8 @@ class QueryPipeline:
         context = self.mem_filter.filter(
             memory_data=self.memory.data, query=user_input, tab_id=tab.id,
         )
-        map_context = self._map_context()
+        from core.app import weather as _weather
+        map_context = self._map_context(_weather.wanted(tab.id, user_input))
         if map_context:
             context = context + "\n\n" + map_context
 
@@ -935,6 +936,14 @@ class QueryPipeline:
         elif wants_recall(user_input):
             parts.append(RECALL_NOTE)
 
+        # Step 4f: the weather where they are, only when they ask about it
+        # ("when does it get dark?", "will it freeze tonight?")
+        from core.app import weather as _weather
+        if _weather.wanted("prometheus", user_input):
+            today = self._weather_here()
+            if today:
+                parts.append("Where they are today:\n" + today)
+
         # Step 5: how to sound right now — read from their message in code,
         # last in the prompt (a small model can't pick tone up on its own)
         from core.ai.tone import detect_tone
@@ -1064,15 +1073,37 @@ class QueryPipeline:
                 "(lore, plot, names, events), say that's all you've got on it — never fill in.")
         return text, [f"Wikipedia — {title}" for title, _ in found]
 
-    def _map_context(self) -> str:
+    def _my_point(self):
+        """(lat, lon) of where they are: set on the Map, else the place they named."""
+        u = self.memory.data["user"]
+        point = u.get("location_point")
+        if point and len(point) == 2:
+            return float(point[0]), float(point[1])
+        loc = u.get("location_estimate", "")
+        if loc and self.map_engine and self.map_engine.is_ready():
+            results = self.map_engine.search_locations(loc, limit=1)
+            if results:
+                return results[0].lat, results[0].lon
+        return None
+
+    def _weather_here(self) -> str:
+        """The weather lines for where they are (core/app/weather.py), or ''."""
+        try:
+            here = self._my_point()
+            if here:
+                from core.app import weather
+                return weather.here(here[0], here[1], weather.shared_log()).for_prompt()
+        except Exception:
+            pass
+        return ""
+
+    def _map_context(self, with_weather: bool = False) -> str:
         if not self.map_engine:
             return ""
         try:
-            loc = self.memory.data["user"].get("location_estimate", "")
-            if loc and self.map_engine.is_ready():
-                results = self.map_engine.search_locations(loc, limit=1)
-                if results:
-                    return self.map_engine.context_for_prompt(results[0].lat, results[0].lon)
+            here = self._my_point()
+            if here:
+                return self.map_engine.context_for_prompt(here[0], here[1], with_weather)
         except Exception:
             pass
         return ""

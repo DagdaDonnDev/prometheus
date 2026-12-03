@@ -1,5 +1,5 @@
 """
-One search over everything the app knows — the Search tab.
+One search over everything the app knows — the Library section.
 
     "plants" →  In your books   Edible Wild Plants, p. 12 — "…"
                 Your notes      Obsidian — Garden plan

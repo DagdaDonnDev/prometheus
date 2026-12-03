@@ -382,8 +382,7 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
 - Sandbox reaches GitHub raw + s3.amazonaws.com (tested for real: z0–4 world + a 5 km close-up of
   Snowdon, 48 MB); GeoNames, Overpass, figshare are blocked here → tested via a local server
   (tests/test_bootstrap_map.py, 13 tests). Terrain data smooths peaks (Snowdon reads 1037–1040 m vs 1085).
-- NOT done yet: the map screen still draws the old shapefile path / rough continents — next step is the
-  renderer (built-in world first, then vectors/heights/local on a thread as you zoom).
+- The flat map draws all of this since 2026-12-03 (see "Flat map redrawn").
 
 ## Getting around, library mind map, globe, themes (2026-12-02, owner approved the mockups: "that is sick")
 - Info panel: `Sidebar.close_requested` (× in its "Your situation" heading), Ctrl+I → `_toggle_sidebar`;
@@ -402,8 +401,8 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   `ui/panels/library_map.py`: `MindMap` (QGraphicsView, two-sided tree, cubic lines in `theme.branch(i)`,
   `_Card` painted with `theme.qfont`), `LibraryMapPanel` (Find / zoom / fit / collapse + `_Details`).
   `ui/panels/library_panel.LibraryPanel` = QTabBar Search | Mind map over WikiSearchWidget + map; it IS
-  `MainWindow._wiki_widget` (loaders `_library_tree/_library_chapters/_library_used`). Section still named
-  "Search" — owner hasn't decided on renaming it Library. 154 cards draw in ~45 ms.
+  `MainWindow._wiki_widget` (loaders `_library_tree/_library_chapters/_library_used`). Section renamed
+  "Library" on 2026-12-03 (owner). 154 cards draw in ~45 ms.
 - Themes: THEMES + THEME_INFO {label, base (map colours), font SANS|MONO, retro}: dark, light,
   contrast_dark, contrast_light, terminal, crt; `@font_family` in style.qss; BRANCHES per theme (≥3:1).
   `ui/crt_overlay.CrtOverlay(main window)`: scan lines + darker corners when `theme.scanlines()` (retro
@@ -412,11 +411,78 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
 - Globe: `ui/dialogs/globe_view.GlobeWidget` (orthographic, numpy; built-in world_50m; points behind pushed
   to the rim; solid = gradient sea + land + shine, wireframe = graticule 15°, coasts accent, rivers branch(2),
   borders dashed). MapWidget: QTabBar Flat map | Globe over a QStackedWidget; `config.globe_style`
-  (Settings → Appearance). Flat map still the old renderer (next step).
+  (Settings → Appearance). Flat map redrawn 2026-12-03 (below).
 - Tests: tests/test_navigation.py (9), test_theme sizes include the mind map and switcher.
+
+## Flat map redrawn + Library (2026-12-03, owner: "redraw please, and i think library is better")
+- Section "Search" → "Library" (`DEFAULT_TABS` name; id still "wikipedia"; icon library-big; window title).
+  Names come from DEFAULT_TABS on load, so saved installs pick it up.
+- `core/app/map_layers.py` (numpy, no Qt): Web-Mercator world fractions (`to_world/to_lonlat/tile_box`);
+  `Shapes` (rings + boxes, `within`); `trim_to_box(ring, box, pixel)` — drops points whose neighbours
+  are past the SAME edge, one edge at a time (all edges at once cut diagonals across tiles — the test
+  fails on that version), then merges sub-pixel points; Eurasia tiles 7–50 ms. `Layers`: builtin 50m,
+  fine 10m (FINE_FROM_ZOOM 5) loaded on a thread → `on_fine_ready`; `heights(z,x,y)` (coarser tile piece
+  enlarged); `local(z,x,y)` (local.sqlite shapes from z10, points from z12); `Places` (locations.db by
+  population thresholds `POPULATION_FOR_ZOOM`, else NE 10m/50m towns); `hillshade` (standard formula,
+  exaggerated zoomed out); `summary()` = the Map screen's foot line.
+- `ui/dialogs/flat_map.py`: `render_tile` (sea → land mask with `_relief` height tint + shade, or flat
+  land → ice/lakes/rivers/borders → OSM woods/water/streams/roads/tracks/points) on a QThreadPool (3),
+  `_TileJob`/`_Done` signal, LRU 160 tiles, generation per theme, fallback = coarser cached tile piece.
+  `FlatMap` (same API as the old MapCanvas: location_clicked, go_to(lat, lon, zoom), zoom_in/out/world,
+  set_marker): drag/wheel/double-click/arrows; overlays place names (halo, no overlaps, flipped left at
+  the edge), marker, scale bar, "© OpenStreetMap contributors" when close-up data shows. Old MapCanvas +
+  ShapeRenderer deleted. Map colours (incl. highland/ice/wood/road/track) in theme.MAP.
+- LocationInfoPanel shows the height at the tapped spot (`map_heights.height_at`), biome line hidden when
+  it's the title. bootstrap adds ne_10m_populated_places_simple. APK: "gz" included (built-in world),
+  `map/*` excluded by pattern (not a dir name — assets/map must stay).
+- Sandbox map/ (gitignored): outlines, world heights level 6 (131 MB), Snowdonia to 12 — real renders in
+  scratchpad/uishots/flat. tests/test_flat_map.py (10).
+
+## Weather, grid, coordinates (2026-12-03, owner: "assume rtc, normal weather for time of year per zone,
+## the user can report weather… sunrise and sunset"; "a grid… type in coordinates… tapping gives coordinates")
+- `tools/geotiff.py`: numpy GeoTIFF reader (strips/tiles, none/LZW/Deflate, predictor 2, int/float, both
+  byte orders; tiepoint + scale). WorldClim 10m: tmin/tmax float32 LZW, prec int16 Deflate, 1 row/strip.
+- `core/app/climate.py`: `normals(lat, lon, map_dir)` → Normals(low/high/rain ×12, detail "10′"|"1°", zone);
+  map/climate.sqlite (bootstrap `climate_store`: rows(row, zlib 36×cols int16, delta from the west), 19 MB)
+  else `assets/map/climate_1deg.npz` (land mask + uint8 (t+75)×2, 0.6 MB, committed); nearest land within
+  2 cells (coasts). `koppen()` = Beck 2018 rules (E first, then B); `biome_for(zone, lat)` → map_engine
+  SURVIVAL_CONTEXT keys (added Cold Desert, Steppe / Dry Grassland, Mountain Tundra, Ice Cap);
+  `MapEngine.get_biome` uses it (latitude bands only at sea). Bootstrap climate part = WorldClim
+  (geodata.ucdavis.edu; Beck/figshare dropped), `--pack-builtin` rebuilds the 1° copy too.
+- `core/app/sky.py`: sunrise equation (checked: London 03:43/20:21 UTC midsummer, Sydney equinox),
+  civil twilight, polar day/night, moon age/lit/name. `local_offset_hours(lon)`: device clock if within 2 h
+  of the sun zone, else round(lon/15).
+- `core/app/weather.py`: `WeatherLog` memory/weather.sqlite (add/near/delete; near = 25 km, 3 days; "now" =
+  12 h). `here(lat, lon, log)` → Today(lines(), for_prompt() — "not a forecast", "nobody has reported…
+  ask them"). `wanted(tab_id, text)`: WEATHER_TABS survival/navigation/farming/build or weather words.
+  `MapEngine.context_for_prompt(…, with_weather)`; pipeline `_my_point()` (memory.user.location_point,
+  else location_estimate searched), `_weather_here()` → companion Step 4f when asked.
+- `core/app/coords.py`: `parse` (token walk: [letter] deg [min [sec]] [letter]; a decimal ends a coordinate,
+  so "51.9 9.0" is two), `decimal`, `dms`, `grid_step`, `grid_label`.
+- UI: `ui/panels/weather_block.WeatherBlock` (icon lines); map `LocationInfoPanel` scrolls, coords + copy,
+  Today here, buttons Report weather here / This is where I am (`location_set` → `_set_my_location` writes
+  memory.user.location_point + location_estimate) / Survive here (adds month, frost, sun, report) / Find
+  resources; `ui/dialogs/weather_report.WeatherReportDialog` (temperature only when "I measured it",
+  recent reports with delete). Sidebar "Today" section (`Sidebar(memory, where=_my_point)`).
+  FlatMap: `show_grid` (`config.map_grid`, toolbar grid button), `hovered` → status line coordinates;
+  search box parses coordinates first.
+- Library mind map *Read it* → `LibraryPanel._read(node_id, title)`: "b:domain/source" → `book_file` →
+  QDesktopServices.openUrl; else Search view.
+- Custom sections: `TabManager.remove_custom_tab`, NavPanel right-click / press-and-hold → Delete section
+  → `MainWindow._on_remove_tab` (confirm_danger, counts chats).
+- Black window flashing every few seconds (owner, Windows): our `ollama serve` had CREATE_NO_WINDOW (no
+  console), so every runner it starts per model load got a NEW visible console — with the two models
+  swapping on the 8 GB card that's every message. `core/app/quiet.py`: `server()` = CREATE_NEW_CONSOLE +
+  SW_HIDE (children share the hidden console), `tool()` = CREATE_NO_WINDOW; hardware's nvidia-smi /
+  PowerShell and voice_manager's Piper now quiet too. Test scans core/ui for unquiet subprocess calls.
+  Not checked on real Windows here.
 
 ## Conventions (owner's standing preferences)
 - Colour never on text — use left bars, borders, small bar widgets. No pills/badges.
+- Selected / checked / chosen = `@raised` fill + amber icon (owner's option 4 of 4, 2026-12-03), never
+  a coloured left bar. `icons.put` gives checkable buttons an amber QIcon On state (`_on_tone`);
+  situation-check chosen answers re-put with "accent". Bars stay for notes/alerts. A test scans
+  style.qss for accent/danger borders on :selected/:checked/chosen.
 - Dark dialog backdrops; plain, short wording in the UI.
 - Readable step-by-step comments ("Step 1: …").
 - Keep README current with every change.
@@ -447,8 +513,16 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   bars/borders/fills.
   `QLabel { background: transparent }`. Small square buttons need `padding: 0`.
 - Layout: header (☰ `_chats_btn` → `_toggle_chats`, logo, name, day; Situation check, Skills, Map,
-  Info, Settings, More ▾) / splitter: `NavPanel` (ui/chat/nav_panel.py: Quick help, Sections list, then the
-  embedded ChatsPanel) | `_chat_pane` (ChatView + InputBar) | Sidebar. Wiki/Review widgets are
+  Info, Settings, More ▾) / splitter: `NavPanel` | `_chat_pane` (ChatView + InputBar) | Sidebar.
+  NavPanel = layout "B" (owner, 2026-12-03, after 4 mockups): `#navRail` (56 px desktop icon-only
+  QToolButtons `_RailItem` #railItem, tooltip = name; phone 88 px, names under icons, 56 high) —
+  railQuick on top, chat sections (not NOT_CHATS) + railAdd, Library/Review pinned at the bottom
+  (`set_label("review", "Review (4)")` → `dot`); `column` = section icon + name + `blurb(tab)`
+  (SECTION_BLURBS / custom "focused on: …") + ChatsPanel (New chat + search toggle `_find_btn`).
+  `show_section` hides the column for NOT_CHATS (desktop nav shrinks to the rail). Phone: picking a
+  chat section keeps the menu open on its chats (`_on_tab_selected`). Custom sections: menu Change
+  icon… (`ui/chat/icon_picker` IconGrid/ChangeIconDialog, 50 Lucide CHOICES; NewTabDialog uses the
+  grid too) → `TabManager.set_custom_icon`, Rename… → `rename_custom_tab`, Delete section. Wiki/Review widgets are
   inserted at splitter index 1 and hide `_chat_pane`. `self.tab_bar` IS the NavPanel (same API as the
   old TabBar: set_active/set_label/refresh/_buttons; ui/tab_bar.py deleted).
 - Phone: ☰ swaps the whole screen to the menu; picking a section/chat closes it. Day label hidden.
