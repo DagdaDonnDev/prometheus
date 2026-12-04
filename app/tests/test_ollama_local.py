@@ -339,3 +339,82 @@ class TestRemovingAModel(unittest.TestCase):
             self.assertFalse((store / "blobs" / "sha256-aaa").exists())
             self.assertTrue((store / "blobs" / "sha256-shared").exists())   # the other model needs it
             self.assertEqual(ol.remove("qwen3:4b"), 1)                 # already gone
+
+
+class TestRunnersLeftBehind(unittest.TestCase):
+    """Owner's log, 2026-12-03: model runners from a closed Prometheus kept the
+    graphics card, so the next session read its prompt at processor speed."""
+
+    def test_only_orphaned_runners_of_a_prometheus_copy(self):
+        from core.ai import ollama_local as ol
+        procs = [
+            # a closed Prometheus's runner (its serve is gone) — Windows path
+            {"pid": 11, "ppid": 4, "exe": r"C:\Users\x\prometheus\app\ollama\ollama.exe",
+             "cmd": r'"C:\Users\x\prometheus\app\ollama\ollama.exe" runner --model x --port 5000'},
+            # the running copy: serve and its runner (parent alive) — kept
+            {"pid": 20, "ppid": 3, "exe": r"E:\prometheus\app\ollama\ollama.exe", "cmd": "ollama.exe serve"},
+            {"pid": 21, "ppid": 20, "exe": r"E:\prometheus\app\ollama\ollama.exe", "cmd": "ollama.exe runner --model y"},
+            # the user's own Ollama install — never touched
+            {"pid": 30, "ppid": 1, "exe": r"C:\Program Files\Ollama\ollama.exe", "cmd": "ollama.exe runner --model z"},
+            # Linux path, orphaned
+            {"pid": 40, "ppid": 1, "exe": "/home/u/prometheus/app/ollama/bin/ollama", "cmd": "ollama runner --model q"},
+        ]
+        self.assertEqual([p["pid"] for p in ol.orphans(procs)], [11, 40])
+
+    def test_reading_windows_process_list(self):
+        from core.ai import ollama_local as ol
+        one = json.dumps({"ProcessId": 5, "ParentProcessId": 2, "ExecutablePath": "a", "CommandLine": "b"})
+        self.assertEqual(ol.parse_windows_processes(one), [{"pid": 5, "ppid": 2, "exe": "a", "cmd": "b"}])
+        many = json.dumps([{"ProcessId": 5, "ParentProcessId": 2, "ExecutablePath": None, "CommandLine": None}] * 2)
+        self.assertEqual(len(ol.parse_windows_processes(many)), 2)
+        self.assertEqual(ol.parse_windows_processes(""), [])
+        self.assertEqual(ol.parse_windows_processes("not json"), [])
+
+    @unittest.skipIf(os.name == "nt", "the real-process check uses /proc")
+    def test_a_real_orphan_is_found_and_stopped(self):
+        from core.ai import ollama_local as ol
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "prometheus" / "app" / "ollama" / "ollama"
+            fake.parent.mkdir(parents=True)
+            shutil_copy = __import__("shutil").copy
+            shutil_copy(sys.executable, fake)                 # a program called "ollama" in a Prometheus folder
+            env = dict(os.environ, PYTHONHOME=sys.base_prefix)    # the copy still finds its library
+            proc = subprocess.Popen([str(fake), "-c", "import time; time.sleep(60)", "runner", "--model", "x"],
+                                    env=env)
+            try:
+                time.sleep(0.5)
+                mine = [p for p in ol.orphans(ol._ollama_processes()) if p["pid"] == proc.pid]
+                self.assertEqual(len(mine), 1)                 # its parent (this test) isn't an ollama
+                said = ol.clear_orphans()
+                self.assertTrue(any(str(proc.pid) in s for s in said))
+                self.assertIsNotNone(proc.wait(timeout=5))
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+    @unittest.skipIf(os.name == "nt", "process groups are the POSIX side")
+    def test_stop_ends_the_runners_too(self):
+        from core.ai import ollama_local as ol
+        # A stand-in serve: starts a "runner", and on SIGTERM leaves without stopping it
+        script = ("import signal, subprocess, sys, time\n"
+                  "child = subprocess.Popen(['sleep', '60'])\n"
+                  "print(child.pid, flush=True)\n"
+                  "signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))\n"
+                  "time.sleep(60)\n")
+        serve = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True,
+                                 start_new_session=True)
+        runner = int(serve.stdout.readline())
+        old = ol._proc
+        try:
+            ol._proc = serve
+            ol.stop()
+            time.sleep(0.3)
+            alive = os.path.exists(f"/proc/{runner}") and \
+                "Z" not in Path(f"/proc/{runner}/stat").read_text().split(")")[1].split()[0]
+            self.assertFalse(alive)                            # the runner went with it
+        finally:
+            ol._proc = old
+            try:
+                os.kill(runner, 9)
+            except OSError:
+                pass

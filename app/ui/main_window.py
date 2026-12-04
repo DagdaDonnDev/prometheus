@@ -99,6 +99,7 @@ class MainWindow(QMainWindow):
         self._setup_shortcuts()
         self._check_ollama()
         self._start_background_init()
+        self._start_updates()
 
         # First launch: no popup. Each empty tab shows a welcome panel
         # (Survival offers the situation check). The cursor starts in the
@@ -106,16 +107,24 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self.input_bar.focus_input)
 
     def _generate_print_reference(self):
-        """Generate printable emergency reference PDF."""
-        self._say("Generating printable reference...", 0)
+        """
+        You › Print › Emergency reference: six A4 pages of the essentials,
+        black on white for printing and laminating → saved in the app folder
+        and opened (print it from there).
+        It imported `generate_reference` — the file has lived in tools/ since the
+        November tidy-up (owner, 2026-12-04: "no module named generate_reference").
+        """
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        from core.app.paths import PROJECT_DIR
         try:
-            from generate_reference import generate_pdf
-            generate_pdf()
-            self._say(
-                "✓ Prometheus_Emergency_Reference.pdf generated — ready to print", 5000
-            )
+            from tools.generate_reference import generate_pdf
+            path = generate_pdf(str(PROJECT_DIR / "Prometheus_Emergency_Reference.pdf"))
         except Exception as e:
-            self._say(f"PDF generation failed: {e}", 5000)
+            self._say(f"⚠ Couldn't make the PDF: {e}", 8000)
+            return
+        opened = QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+        self._say(f"✓ Emergency reference saved: {path}" + (" — opened for printing" if opened else ""), 10000)
 
     # ── Pages (layout "C", owner picked 2026-12-03) ────────────────────────
     #
@@ -290,6 +299,10 @@ class MainWindow(QMainWindow):
         elif page == "Settings":
             bar.set_checked(key)
             self._settings_page.show_section(key)
+            if key == "updates":                       # seen: the dot on Settings goes
+                self._page_btns["Settings"].dot = False
+                self._page_btns["Settings"].setToolTip("Settings")
+                self._page_btns["Settings"].update()
 
     def _you_page(self, key: str):
         """Situation check and Skills start fresh each time; Review is kept."""
@@ -419,7 +432,81 @@ class MainWindow(QMainWindow):
             rv.addWidget(btn, 0, Qt.AlignLeft)
         rv.addStretch()
         page.add_section("reset", "Reset", "rotate-ccw", r, note=False)
+        # Updates: from GitHub, when there's a connection (core/app/updater.py)
+        from ui.panels.updates_panel import UpdatesPanel
+        self._updates_panel = UpdatesPanel(self.config.auto_update_check)
+        self._updates_panel.update_requested.connect(self._start_update)
+        self._updates_panel.undo_requested.connect(lambda: self._start_update("", undo=True))
+        self._updates_panel.auto_changed.connect(lambda on: self._remember_map("auto_update_check", on))
+        if getattr(self, "_update_found", None) is not None:
+            self._updates_panel.show_result(self._update_found)
+        page.add_section("updates", "Updates", "refresh-cw", self._updates_panel, note=False)
         page.add_about()                               # last in the list
+
+    # ── Updates (core/app/updater.py) ─────────────────────────────────────
+
+    def _start_updates(self):
+        """
+        Once a day, the first time there's a connection: a quiet check on a
+        thread (owner, 2026-12-04). Tried 20 s after opening, then every 15
+        minutes until today's check has reached GitHub. Never installs anything
+        by itself — it says an update is ready.
+        Also: what the last update did, said once after the restart.
+        """
+        from core.app import updater
+        state = updater.read_state()
+        if state.get("now") and not state.get("shown"):
+            if state.get("ok"):
+                n = state.get("changes", 0)
+                what = "Undone: back to the version before" if state.get("undo") else \
+                    f"Updated ({n} update{'s' if n != 1 else ''})"
+                if state.get("packages") and not state.get("packages_ok", True):
+                    what += " — some new packages didn't install (Settings › Updates)"
+                self._say(f"✓ {what}", 10000)
+            else:
+                self._say(f"⚠ The update didn't finish, nothing changed: {state.get('error', '')[:120]}", 12000)
+            state["shown"] = True
+            updater._write_state(state)
+        self._update_timer = QTimer(self)
+        self._update_timer.setInterval(15 * 60 * 1000)
+        self._update_timer.timeout.connect(self._daily_update_check)
+        self._update_timer.start()
+        QTimer.singleShot(20000, self._daily_update_check)
+
+    def _daily_update_check(self):
+        from core.app import updater
+        if not self.config.auto_update_check or not updater.due_today() or updater.top_dir() is None:
+            return
+        if getattr(self, "_update_thread", None) is not None and self._update_thread.isRunning():
+            return
+        from ui.panels.updates_panel import UpdateCheck
+        self._update_thread = UpdateCheck(self)
+        self._update_thread.done.connect(self._update_checked)
+        self._update_thread.start()
+
+    def _update_checked(self, c):
+        from core.app import updater
+        if not c.ok:
+            return                              # offline (or GitHub unreachable): try again later
+        updater.remember_check(c)
+        self._update_found = c
+        if getattr(self, "_updates_panel", None) is not None:
+            self._updates_panel.show_result(c)
+        if c.available:
+            self._page_btns["Settings"].dot = True
+            self._page_btns["Settings"].setToolTip("Settings — an update is ready")
+            self._page_btns["Settings"].update()
+            self._say(f"💡 {c.commits} update{'s' if c.commits != 1 else ''} waiting — Settings › Updates", 10000)
+
+    def _start_update(self, sha: str, undo: bool = False):
+        """Update and restart: a helper waits for this window to close (everything
+        saved), brings the code to that version, and opens Prometheus again."""
+        from core.app import updater
+        if not updater.start(sha, undo=undo):
+            self._say("⚠ Couldn't start the update (logs/update.log)", 8000)
+            return
+        self._say("Updating — Prometheus will open again by itself", 0)
+        QTimer.singleShot(300, self.close)
 
     def _after_settings(self):
         """A setting changed on the Settings page: apply it now (no restart)."""
@@ -1521,12 +1608,43 @@ class MainWindow(QMainWindow):
         self._learned_note = ""
         self._say(note, 8000 if note else 0)
         self._notice_facts(getattr(self, "_last_user_text", ""))
+        self._check_gpu_share()
         # The models kept swapping in and out of the graphics card → say so once
         if getattr(self.llm, "thrashing", False) and not getattr(self, "_told_thrashing", False):
             self._told_thrashing = True
             self._say(
                 "Graphics card memory is nearly full (other programs are using it) — "
                 "using one model for now so replies stay quick", 15000)
+
+    def _check_gpu_share(self):
+        """
+        After a reply, on a thread: is the speaker all on the graphics card?
+        If part of it runs on the processor, say so — once per change, not after
+        every reply (owner, 2026-12-04: "why is the models sometimes fast and
+        sometimes not").
+        """
+        import threading
+        from core.app import hardware
+        url, model = self.llm.base_url, self.config.speaker_model
+        if not hasattr(self, "_gpu_bridge"):
+            self._gpu_bridge = _GpuBridge()
+            self._gpu_bridge.measured.connect(self._gpu_measured)
+
+        def work():
+            share = hardware.gpu_share(url, model)
+            if share is not None:
+                self._gpu_bridge.measured.emit(share)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _gpu_measured(self, share: float):
+        from core.app import hardware
+        was = getattr(self, "_gpu_share", None)
+        self._gpu_share = share
+        bad, used_to_be_bad = share < 0.95, was is not None and was < 0.95
+        if bad and (not used_to_be_bad or abs(share - was) > 0.15):
+            self._say(hardware.slow_note(share, had_card=bool(getattr(self.config, "hardware_summary", ""))), 20000)
+        elif not bad and used_to_be_bad:
+            self._say("✓ The AI is back on the graphics card", 6000)
 
     def _notice_facts(self, text: str):
         """
@@ -1943,6 +2061,11 @@ class _NoticedBridge(QObject):
 class _NoticeBridge(QObject):
     """Carries what the startup model check found to the window."""
     said = Signal(str)
+
+
+class _GpuBridge(QObject):
+    """How much of the speaker is on the graphics card (0–1), from a thread."""
+    measured = Signal(float)
 
 
 class _PowerBridge(QObject):

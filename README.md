@@ -194,7 +194,16 @@ works on any PC; the sizes are listed. If you know which card it'll run on,
 `python tools/make_portable.py --gpu nvidia` (or `amd`, `intel`) keeps only that
 one's — other cards then fall back to the slower Vulkan or CPU versions, which
 are always kept. Running it again finishes anything left half-done (for
-example the Python packages after a dropped connection). Format the stick
+example the Python packages after a dropped connection).
+
+**The portable Python's packages** go in this order: what the window needs
+(PySide6, requests, numpy) first, then every other package on its own — one
+that won't install is named with what you'd be missing (e.g. voice input), and
+the rest still go in. A package only counts if it's in `runtime\python`
+itself: one this PC's own Python has doesn't count, because it won't be on
+the next computer. (Run from the Microsoft Store Python, the first version
+saw the Store's packages, installed nothing and said "ready" at 36 MB.)
+Prometheus started from the stick also ignores this PC's per-user packages. Format the stick
 exFAT (FAT32 can't hold files over 4 GB).
 
 Not copied: an Obsidian vault elsewhere (copy it and set it again in
@@ -506,6 +515,11 @@ until then:
   *Report weather here*, *This is where I am* (sets your location — the Info
   panel and the assistant use it), *Survive here* (asks Survival with this
   spot's month, frost and daylight in the question) and *Find resources*.
+- **Search** a place by name: the exact name comes first, then names starting
+  with it; accents don't matter (`sao paulo`), and a country after a comma picks
+  between same-named places (`Dublin, US`, `Cork, Ireland`). With the place list
+  downloaded (`tools/bootstrap_map.py`) every town of 1,000+ people is there;
+  without it, the ~7,300 towns the map draws.
 - **Coordinates**: type them into the search box instead of a place — decimal
   (`53.068, -4.076`), with letters (`53.068N 4.076W`), degrees-minutes-seconds
   (`53°04'05"N 4°04'34"W`, `53 4 5 N, 4 4 34 W`) or GPS minutes (`53°4.08'N`).
@@ -942,7 +956,7 @@ button (folds it to icons only; remembered per page), and its parts:
 | **Chat** | The sections rail and the open section's chats (see below) |
 | **Library** | Search · Mind map · Personal documents |
 | **Map** | View: Flat map / Globe · Show: Wireframe, Heights, Rivers, Lakes, Borders, Ice, Place names, Grid · You: Go to where I am, Report weather |
-| **You** | Situation check (5 questions → a priority list) · Skills (57 skills, 8 stages) · Review (a dot on You when something's waiting) · Print: emergency reference (PDF) |
+| **You** | Situation check (5 questions → a priority list) · Skills (57 skills, 8 stages) · Review (a dot on You when something's waiting) · Print: emergency reference (six A4 pages, black on white, saved as `app/Prometheus_Emergency_Reference.pdf` and opened for printing) |
 | **Settings** | About you · Assistant · Model · Voice · Appearance · Obsidian · Map data · Developer (Ctrl+D) · Reset · About |
 
 **Settings is a page, not a window**, and it saves as you go: a moment after
@@ -988,9 +1002,36 @@ How it's built (for anyone changing the look):
   rendered button heights on desktop (dark and light) and phone. Every theme
   (all six) passes the same contrast rules.
 
+### Updates
+**Settings › Updates** looks for a newer Prometheus on GitHub
+(github.com/DagdaDonnDev/prometheus) and says how many updates are waiting
+(each push to `main` is one). If you say so, it updates itself:
+**Update and restart** saves everything, closes, brings the program to the
+new version, installs any new packages, and opens Prometheus again.
+**Undo last update** goes back the same way.
+
+- Only the program changes. Chats, notes, memory, models, the map, books and
+  Wikipedia are untouched (git leaves them alone).
+- Once a day, the first time there's an internet connection, it checks by
+  itself in the background (switch it off in Settings › Updates). It never
+  installs anything on its own: a dot appears on **Settings** and the status
+  line says an update is ready.
+- Nothing is sent; it only downloads the new code (a few MB).
+- Needs the `.git` folder (a copy made with `git clone`). No git program is
+  needed: it uses dulwich, a small Python git (in requirements.txt), or git if
+  that's installed.
+- Code files edited by hand on a copy are saved to
+  `memory/backups/code_before_update_<time>.zip` before they're replaced.
+- From a command prompt in `app\`: `python -m core.app.updater --check`.
+  What each update did: `logs/update.log`.
+
 ### Where the model lives
 Once `prometheus/models` has a model in it, Prometheus starts its own Ollama
-for it in the background (port 11435) and stops it when you close the app.
+for it in the background (port 11435) and stops it when you close the app —
+together with the model processes it started, which hold the graphics card's
+memory (on Windows they're tied to Prometheus, so they also go if it crashes).
+Any left behind by an earlier session are cleared at the next start; the debug
+log's status lists them as "Left behind".
 An Ollama app already running on your PC isn't touched, and the two don't
 clash. If `prometheus/models` is empty, Prometheus uses your normal Ollama as
 before.
@@ -1166,6 +1207,17 @@ a note in the chat says why. It keeps answers quick by:
 **Settings → Model → Performance**: *Automatic* (recommended), *Full* or
 *Low power*. The same page shows what was found ("8 cores · 16 GB memory · no
 graphics card found"). The note only appears when the automatic choice changes.
+
+### Why replies are sometimes quick and sometimes slow
+Almost always: whether the AI fits on the graphics card. On the card it reads
+a 1,300-word prompt in a fifth of a second; when the card's memory is full,
+Ollama quietly runs part (or all) of the model on the processor, many times
+slower (the owner's logs: 0.19 s on the card, 6.3 s otherwise, for the same
+length). After each reply Prometheus asks Ollama how much of the speaker is on
+the card, and when part of it isn't, the status line says so (once, not after
+every reply) — close programs using the card, or choose a smaller speaker.
+Also slower: the first reply after starting (the model loads), long library
+answers (more to read), and *Think it through*.
 
 ### Choosing the models
 Settings → Model has a box for the **speaker** and one for the **librarian**,

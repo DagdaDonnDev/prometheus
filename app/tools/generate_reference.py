@@ -7,7 +7,7 @@ Formatted for printing and laminating.
 
 Usage:
     python tools/generate_reference.py
-    Or from within the app: Settings → Generate Print Reference
+    Or from within the app: You › Print › Emergency reference (PDF)
 """
 
 import os
@@ -352,187 +352,86 @@ REFERENCE_CONTENT = {
 
 
 # ── PDF Generation ─────────────────────────────────────────────────────────
+#
+# Drawn with Qt (already part of Prometheus) — no extra package, works offline
+# and from the USB stick. (It used reportlab, which wasn't in requirements.txt
+# and was pip-installed while running; owner, 2026-12-04: "no module named
+# generate_reference" — and the PDF it made had the page title cut off, an
+# overflowing column and white-on-black pages, three-quarters empty.)
+# Black on white: it's for printing and laminating.
 
-def generate_pdf(output_path: str = OUTPUT_PATH):
-    """Generate the printable reference PDF."""
-    try:
-        from reportlab.lib.pagesizes import A4
-        from reportlab.lib.units import mm
-        from reportlab.lib.colors import (
-            HexColor, black, white, grey
-        )
-        from reportlab.platypus import (
-            SimpleDocTemplate, Paragraph, Spacer,
-            Table, TableStyle, PageBreak
-        )
-        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-        from reportlab.lib.enums import TA_LEFT, TA_CENTER
-
-        _generate_with_reportlab(output_path)
-
-    except ImportError:
-        print("reportlab not installed. Installing...")
-        import subprocess
-        subprocess.run([sys.executable, "-m", "pip",
-                       "install", "reportlab", "--break-system-packages"],
-                      capture_output=True)
-        try:
-            _generate_with_reportlab(output_path)
-        except Exception as e:
-            print(f"Could not generate PDF: {e}")
-            _generate_text_fallback(output_path.replace(".pdf", ".txt"))
+def _title(text: str) -> str:
+    """'FOOD AND PLANTS' → 'Food and Plants'."""
+    if not text.isupper():
+        return text
+    small = {"and", "of", "the", "to", "from", "for", "in", "on", "a"}
+    words = text.lower().split()
+    return " ".join(w if (i and w in small) else w[:1].upper() + w[1:] for i, w in enumerate(words))
 
 
-def _generate_with_reportlab(output_path: str):
-    from reportlab.lib.pagesizes import A4
-    from reportlab.lib.units import mm
-    from reportlab.lib.colors import HexColor, black, white
-    from reportlab.platypus import (
-        SimpleDocTemplate, Paragraph, Spacer,
-        Table, TableStyle, PageBreak, KeepTogether
-    )
-    from reportlab.lib.styles import ParagraphStyle
-    from reportlab.lib.enums import TA_LEFT, TA_CENTER
+def build_html(content: dict = None, generated: str = "") -> str:
+    """The reference as HTML: one A4 page per part, its four sections in two columns."""
+    import html as h
+    content = content or REFERENCE_CONTENT
+    pages = list(content.values())
+    out = ["<html><body>"]
+    for i, page in enumerate(pages):
+        brk = ' style="page-break-before: always"' if i else ""
+        out.append(f'<div{brk}>')
+        out.append(f'<h1>{h.escape(_title(page["title"]))}</h1>')
+        out.append(f'<p class="sub">{h.escape(page.get("subtitle", ""))}</p><hr/>')
+        out.append('<table width="100%" cellspacing="0" cellpadding="8">')
+        sections = page["sections"]
+        for r in range(0, len(sections), 2):
+            out.append("<tr>")
+            for sec in sections[r:r + 2]:
+                items = "".join(f"<li>{h.escape(line)}</li>" for line in sec["content"] if line.strip())
+                out.append(f'<td width="50%" valign="top"><h2>{h.escape(sec["heading"])}</h2><ul>{items}</ul></td>')
+            out.append("</tr>")
+        out.append("</table>")
+        out.append(f'<p class="foot">Prometheus emergency reference · {h.escape(generated)} · '
+                   f'page {i + 1} of {len(pages)}</p></div>')
+    out.append("</body></html>")
+    return "".join(out)
 
-    # Colours
-    AMBER    = HexColor("#F0A500")
-    DARK     = HexColor("#1A1A1A")
-    DARKGREY = HexColor("#2A2A2A")
-    MIDGREY  = HexColor("#666666")
-    LIGHT    = HexColor("#E8E8E8")
-    WARNING  = HexColor("#8B0000")
 
-    # Styles
-    styles = {
-        "page_title": ParagraphStyle(
-            "PageTitle",
-            fontSize=20, fontName="Helvetica-Bold",
-            textColor=white, spaceAfter=2*mm,
-        ),
-        "page_subtitle": ParagraphStyle(
-            "PageSubtitle",
-            fontSize=9, fontName="Helvetica",
-            textColor=LIGHT, spaceAfter=4*mm,
-        ),
-        "section_heading": ParagraphStyle(
-            "SectionHeading",
-            fontSize=10, fontName="Helvetica-Bold",
-            textColor=AMBER, spaceBefore=3*mm, spaceAfter=1*mm,
-        ),
-        "bullet": ParagraphStyle(
-            "Bullet",
-            fontSize=8, fontName="Helvetica",
-            textColor=LIGHT, leftIndent=3*mm,
-            spaceBefore=0.5*mm, spaceAfter=0.5*mm,
-            leading=10,
-        ),
-        "warning": ParagraphStyle(
-            "Warning",
-            fontSize=8, fontName="Helvetica-Bold",
-            textColor=HexColor("#FF6666"),
-            leftIndent=3*mm, spaceBefore=0.5*mm,
-        ),
-    }
+CSS = """
+body { color: #000; }
+h1 { font-size: 20pt; font-weight: bold; margin: 0; }
+p.sub { font-size: 11pt; font-style: italic; margin-top: 2px; }
+h2 { font-size: 13pt; font-weight: bold; margin: 0 0 5px 0; }
+ul { margin: 0 0 8px 14px; }
+li { font-size: 11pt; margin-bottom: 3px; }
+p.foot { font-size: 7.5pt; color: #555; margin-top: 10px; }
+"""
 
-    doc = SimpleDocTemplate(
-        output_path,
-        pagesize=A4,
-        leftMargin=10*mm, rightMargin=10*mm,
-        topMargin=10*mm, bottomMargin=10*mm,
-    )
 
-    story = []
-
-    for page_key, page_data in REFERENCE_CONTENT.items():
-        # Page header
-        header_data = [[
-            Paragraph(f"⚡ PROMETHEUS — {page_data['title']}",
-                     styles["page_title"]),
-            Paragraph(page_data["subtitle"], styles["page_subtitle"]),
-        ]]
-        header_table = Table(header_data, colWidths=[190*mm])
-        header_table.setStyle(TableStyle([
-            ("BACKGROUND", (0,0), (-1,-1), DARK),
-            ("TOPPADDING",    (0,0), (-1,-1), 4*mm),
-            ("BOTTOMPADDING", (0,0), (-1,-1), 2*mm),
-            ("LEFTPADDING",   (0,0), (-1,-1), 4*mm),
-            ("RIGHTPADDING",  (0,0), (-1,-1), 4*mm),
-            ("ROWBACKGROUNDS", (0,0), (-1,-1), [DARKGREY]),
-        ]))
-        story.append(header_table)
-        story.append(Spacer(1, 3*mm))
-
-        # Sections in two columns
-        left_sections = page_data["sections"][:2]
-        right_sections = page_data["sections"][2:]
-
-        def build_section(section):
-            items = []
-            items.append(Paragraph(section["heading"], styles["section_heading"]))
-            for line in section["content"]:
-                if not line:
-                    items.append(Spacer(1, 1*mm))
-                    continue
-                style = styles["warning"] if "DEADLY" in line or "deadly" in line or "RULE:" in line else styles["bullet"]
-                prefix = "• " if not line.startswith(" ") and not line.startswith("  ") else ""
-                items.append(Paragraph(prefix + line, style))
-            return items
-
-        left_content = []
-        for s in left_sections:
-            left_content.extend(build_section(s))
-
-        right_content = []
-        for s in right_sections:
-            right_content.extend(build_section(s))
-
-        # Two column layout
-        from reportlab.platypus import Frame, NextPageTemplate
-        col_data = [[left_content, right_content]]
-
-        # Pad to equal length
-        max_len = max(len(left_content), len(right_content))
-        left_content  += [Spacer(1, 1*mm)] * (max_len - len(left_content))
-        right_content += [Spacer(1, 1*mm)] * (max_len - len(right_content))
-
-        col_table = Table(
-            [[left_content, right_content]],
-            colWidths=[93*mm, 93*mm],
-            hAlign="LEFT"
-        )
-        col_table.setStyle(TableStyle([
-            ("VALIGN",        (0,0), (-1,-1), "TOP"),
-            ("LEFTPADDING",   (0,0), (-1,-1), 2*mm),
-            ("RIGHTPADDING",  (0,0), (-1,-1), 2*mm),
-            ("TOPPADDING",    (0,0), (-1,-1), 0),
-            ("BOTTOMPADDING", (0,0), (-1,-1), 0),
-            ("LINEAFTER",     (0,0), (0,-1), 0.5, MIDGREY),
-            ("BACKGROUND",    (0,0), (-1,-1), DARK),
-        ]))
-        story.append(col_table)
-
-        # Footer
-        footer_style = ParagraphStyle(
-            "Footer", fontSize=7, textColor=MIDGREY,
-            alignment=1  # center
-        )
-        generated = datetime.now().strftime("%Y-%m-%d")
-        story.append(Spacer(1, 2*mm))
-        story.append(Paragraph(
-            f"Prometheus Emergency Reference | Generated {generated} | "
-            f"Print double-sided, laminate for waterproofing",
-            footer_style
-        ))
-
-        if page_key != list(REFERENCE_CONTENT.keys())[-1]:
-            story.append(PageBreak())
-
-    # Build PDF
-    doc.build(story)
-    size = Path(output_path).stat().st_size / 1024
-    print(f"✓ Generated: {output_path} ({size:.0f} KB)")
-    print(f"  Print double-sided on 3 sheets of paper")
-    print(f"  Laminate for waterproofing")
+def generate_pdf(output_path: str = OUTPUT_PATH) -> str:
+    """
+    Step 1: a Qt app if there isn't one (run from the command line)
+    Step 2: the HTML laid out on A4 pages, 12 mm margins
+    Step 3: written as a PDF; returns its path
+    """
+    from PySide6.QtCore import QMarginsF
+    from PySide6.QtGui import QFont, QGuiApplication, QPageLayout, QPageSize, QPdfWriter, QTextDocument
+    app = QGuiApplication.instance()
+    if app is None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        app = QGuiApplication([])
+    writer = QPdfWriter(str(output_path))
+    writer.setPageSize(QPageSize(QPageSize.A4))
+    writer.setPageMargins(QMarginsF(12, 12, 12, 12), QPageLayout.Millimeter)
+    writer.setTitle("Prometheus emergency reference")
+    doc = QTextDocument()
+    font = QFont("Arial")
+    font.setPointSizeF(10)
+    doc.setDefaultFont(font)
+    doc.setDefaultStyleSheet(CSS)
+    doc.setHtml(build_html(generated=datetime.now().strftime("%d %B %Y")))
+    doc.print_(writer)
+    del writer                                   # finishes the file
+    print(f"✓ Generated: {output_path}")
+    return str(output_path)
 
 
 def _generate_text_fallback(output_path: str):

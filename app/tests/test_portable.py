@@ -107,9 +107,15 @@ class TestPortable(unittest.TestCase):
             self.assertTrue(mp.step_python(check=False))
             install.assert_called_once()
             (rt / "Lib" / "site-packages" / "PySide6").mkdir(parents=True)
+            (self.root / "requirements.txt").write_text("PySide6-Essentials\nfaster-whisper  # voice\n")
             install.reset_mock()
-            self.assertTrue(mp.step_python(check=False))
-            install.assert_not_called()
+            with mock.patch.object(mp, "missing_packages", return_value=[]):
+                self.assertTrue(mp.step_python(check=False))          # all there: nothing to do
+                install.assert_not_called()
+            with mock.patch.object(mp, "missing_packages", return_value=["faster-whisper"]):
+                self.assertTrue(mp.step_python(check=True))           # can start; the extra is named
+                self.assertTrue(mp.step_python(check=False))
+                install.assert_called_once()                          # a rerun fills in what's missing
 
     def test_piper_and_whisper_come_in(self):
         from core.voice import voice_manager
@@ -161,3 +167,65 @@ class TestPortable(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPortablePythonPackages(unittest.TestCase):
+    """Owner, 2026-12-04: run from the Microsoft Store Python, the portable one
+    saw the Store's own packages — pip installed nothing and said "ready"."""
+
+    def test_requirements_and_names(self):
+        specs = mp.requirements()
+        self.assertIn("PySide6-Essentials>=6.6.0", specs)
+        self.assertFalse(any(s.startswith("#") or not s for s in specs))
+        self.assertEqual(mp._name("PySide6-Essentials>=6.6.0"), "PySide6-Essentials")
+        self.assertEqual(mp._name("lxml"), "lxml")
+        self.assertEqual(set(mp.CORE_PACKAGES) <= {mp._name(s) for s in specs}, True)
+
+    def test_its_own_python_never_reads_a_pcs_packages(self):
+        with mock.patch.dict(os.environ, {"PYTHONPATH": "x", "PIP_USER": "1", "PYTHONHOME": "y"}):
+            env = mp._own_env()
+        self.assertEqual(env["PYTHONNOUSERSITE"], "1")
+        for key in ("PYTHONPATH", "PIP_USER", "PYTHONHOME"):
+            self.assertNotIn(key, env)
+
+    def test_a_package_only_counts_if_its_in_the_portable_folder(self):
+        import sys
+        import numpy
+        home = Path(numpy.__file__).resolve().parents[2]          # …/lib/python3.x
+        self.assertEqual(mp.missing_packages(Path(sys.executable), ["numpy", "no-such-thing-xyz"], inside=home),
+                         ["no-such-thing-xyz"])
+        # seen somewhere else on this computer = missing from the portable folder
+        self.assertEqual(mp.missing_packages(Path(sys.executable), ["numpy"], inside=Path(tempfile.gettempdir())),
+                         ["numpy"])
+
+    def test_pyside_must_load_from_the_portable_folder(self):
+        import sys
+        import PySide6
+        with mock.patch.object(mp, "RUNTIME", Path(PySide6.__file__).resolve().parents[2]):
+            self.assertTrue(mp.loads_own_pyside(Path(sys.executable)))
+        with mock.patch.object(mp, "RUNTIME", Path(tempfile.gettempdir()) / "elsewhere"):
+            self.assertFalse(mp.loads_own_pyside(Path(sys.executable)))      # the owner's case: from the PC
+
+    def test_core_first_then_each_extra_and_failures_named(self):
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / "Lib" / "site-packages" / "pip").mkdir(parents=True)
+        calls = []
+
+        def pip(exe, specs):
+            calls.append(list(specs))
+            return 1 if any(s.startswith("faster-whisper") for s in specs) else 0
+
+        everything = [mp._name(s) for s in mp.requirements()]
+        with mock.patch.object(mp, "RUNTIME", tmp), mock.patch.object(mp, "_pip", pip), \
+                mock.patch.object(mp, "missing_packages", lambda exe, names, inside=None: list(names)), \
+                mock.patch.object(mp, "loads_own_pyside", lambda exe: True), \
+                mock.patch.object(mp, "enable_site_packages", lambda d: None):
+            self.assertTrue(mp._install_packages(tmp / "python.exe"))
+        self.assertEqual({mp._name(s) for s in calls[0]}, set(mp.CORE_PACKAGES))    # together, first
+        self.assertTrue(all(len(c) == 1 for c in calls[1:]))                         # then one at a time
+        self.assertEqual({mp._name(c[0]) for c in calls[1:]}, set(everything) - set(mp.CORE_PACKAGES))
+        # the window's packages failing stops it (nothing to start with)
+        with mock.patch.object(mp, "RUNTIME", tmp), mock.patch.object(mp, "_pip", lambda e, s: 1), \
+                mock.patch.object(mp, "missing_packages", lambda exe, names, inside=None: list(names)), \
+                mock.patch.object(mp, "enable_site_packages", lambda d: None):
+            self.assertFalse(mp._install_packages(tmp / "python.exe"))

@@ -21,6 +21,12 @@ MAP_DIR = Path("map")
 
 # ── Data classes ───────────────────────────────────────────────────────────
 
+def _fold(text: str) -> str:
+    """Lower case without accents: "São Paulo" → "sao paulo"."""
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKD", text or "") if not unicodedata.combining(c)).lower()
+
+
 @dataclass
 class Location:
     name:       str
@@ -246,21 +252,77 @@ class MapEngine:
         query: str,
         limit: int = 10
     ) -> List[Location]:
-        """Search for places by name."""
-        if not self._locations_db:
+        """
+        Places by name (owner, 2026-12-04: "searching on the map still doesn't work" —
+        it only looked in GeoNames' list, which isn't there until the map data
+        is downloaded, and took the biggest place merely CONTAINING the words).
+        Step 1: "Cork, Ireland" / "Cork, IE" → the name, and a country to prefer
+        Step 2: GeoNames' list (map/locations.db) if there, else the Natural
+                Earth towns the map already draws (~7,300)
+        Step 3: exact name first, then names starting with it, then containing
+                it; the wanted country first; then the biggest. Accents don't
+                matter ("sao paulo" finds São Paulo).
+        """
+        name, _, where = query.partition(",")
+        name, where = name.strip(), _fold(where.strip())
+        if not name:
             return []
+        want = _fold(name)
+        found: List[Location] = []
+        if self._locations_db:
+            try:
+                rows = self._locations_db.execute(
+                    "SELECT * FROM locations WHERE name LIKE ? ORDER BY population DESC LIMIT 500",
+                    (f"%{name}%",)).fetchall()
+                found = [self._row_to_location(r) for r in rows]
+            except Exception:
+                found = []
+        if not found:
+            found = [loc for loc in self._natural_earth_towns() if want in _fold(loc.name)]
+        countries = self._country_names()
 
-        try:
-            rows = self._locations_db.execute(
-                """SELECT * FROM locations
-                   WHERE name LIKE ?
-                   ORDER BY population DESC
-                   LIMIT ?""",
-                (f"%{query}%", limit)
-            ).fetchall()
-            return [self._row_to_location(r) for r in rows]
-        except Exception:
-            return []
+        def rank(loc: Location):
+            got = _fold(loc.name)
+            how = 0 if got == want else 1 if got.startswith(want) else 2
+            here = 0 if not where or where in (_fold(loc.country), _fold(countries.get(loc.country, ""))) else 1
+            return (here, how, -(loc.population or 0))
+        return sorted(found, key=rank)[:limit]
+
+    def _natural_earth_towns(self) -> List[Location]:
+        """The towns in map/vector (fine list if there, else medium), read once."""
+        if getattr(self, "_ne_towns", None) is None:
+            towns, self._ne_countries = [], {}
+            for stem in ("ne_10m_populated_places_simple", "ne_50m_populated_places_simple"):
+                path = MAP_DIR / "vector" / f"{stem}.geojson"
+                if not path.exists():
+                    continue
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                from core.app.map_layers import place_name
+                for f in data.get("features", []):
+                    pr = f.get("properties") or {}
+                    lon, lat = ((f.get("geometry") or {}).get("coordinates") or [None, None])[:2]
+                    if lon is None or not pr.get("name"):
+                        continue
+                    code = pr.get("iso_a2") or ""
+                    if code and pr.get("adm0name"):
+                        self._ne_countries[code] = pr["adm0name"]
+                    towns.append(Location(name=place_name(pr["name"]), lat=float(lat), lon=float(lon),
+                                          feature="PPL", country=code, population=int(pr.get("pop_max") or 0),
+                                          elevation=0))
+                break
+            self._ne_towns = towns
+        return self._ne_towns
+
+    def _country_names(self) -> Dict[str, str]:
+        """Country code → name (from the Natural Earth towns), for "Cork, Ireland"."""
+        self._natural_earth_towns()
+        return getattr(self, "_ne_countries", {}) or {}
+
+    def has_place_list(self) -> bool:
+        return self._locations_db is not None
 
     def reverse_geocode(
         self,

@@ -504,7 +504,9 @@ class MapWidget(QWidget):
             self.info_panel.update_location(loc.lat, loc.lon)
             self._say(f"Found: {loc.name}, {loc.country}")
         else:
-            self._say(f"Not found: {query} — try another spelling, or coordinates")
+            hint = "" if self.engine.has_place_list() else \
+                " (only larger towns until the place list is downloaded: python tools/bootstrap_map.py --only places)"
+            self._say(f"Not found: {query} — try another spelling, or coordinates{hint}")
 
     def go_to_location(self, lat: float, lon: float):
         """Navigate map to specific coordinates (the globe turns to face them too)."""

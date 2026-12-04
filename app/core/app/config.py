@@ -71,6 +71,8 @@ class Config:
     map_grid: bool = False              # the flat map's latitude / longitude grid
     # What the map shows (switches on the Map screen); missing keys = shown
     map_layers: Dict[str, bool] = field(default_factory=dict)
+    # Look for a newer Prometheus once a day, the first time there's a connection
+    auto_update_check: bool = True
     # Each page's left bar: folded to icons or not (the fold button), by page name
     bar_folded: Dict[str, bool] = field(default_factory=dict)
     scanlines: bool = True              # retro themes: scan lines over the window (optional)

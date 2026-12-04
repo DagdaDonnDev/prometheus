@@ -570,6 +570,75 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   places per copy (shared overlap list), marker per copy (`_near`), grid parallels per row.
   Icons added: flag, type, spline (lucide-static 1.86.0 via npm pack).
 
+## Model runners left on the graphics card (owner's USB debug log, 2026-12-03 16:55)
+- nvidia-smi: 3 ollama.exe from the PC copy (C:\…\app\ollama) still on the card while the USB copy ran;
+  its prompt read at CPU speed (6.3 s / 1,100 tokens vs 0.19 s). Cause: `stop()` = terminate() = hard kill
+  of `ollama serve` only on Windows; its per-model runner processes survived, each holding VRAM.
+- `stop()`: Windows `taskkill /PID /T /F` (tree); POSIX terminate → 5 s → `killpg` (serve started with
+  `start_new_session`). `_bind_to_us(proc)`: Windows job object, KILL_ON_JOB_CLOSE (struct 144 bytes, checked
+  against x64 layout) → serve + runners die with Prometheus even on a crash. Untested on real Windows.
+- `orphans(procs)`: runners (" runner" in the command line) of a Prometheus copy (`_is_ours`: "/app/ollama/" in
+  the exe path — never the user's own install) whose parent isn't an ollama process; `_ollama_processes()`
+  (PowerShell Get-CimInstance Win32_Process → `parse_windows_processes`; /proc elsewhere); `clear_orphans()`
+  in start() before launching; `--status` prints "Left behind: N model runner(s)". Tests incl. a real
+  orphan (copied python named ollama) and a stand-in serve whose child must die with stop().
+- Same log: the USB run used the Microsoft Store Python on that PC — the USB has no runtime\python yet
+  (make_portable's Python step; untested in the sandbox).
+
+## Portable Python installed nothing (owner, 2026-12-04: "[OK] Portable Python ready (36 MB)")
+- Run from the Store Python, the portable python's pip said "Requirement already satisfied … in …\Packages\
+  PythonSoftwareFoundation.Python.3.13…\LocalCache\local-packages" for everything (Store redirection of the
+  per-user site for child processes; both 3.13) → nothing installed; the probe imported PySide6 from there too.
+  Exact mechanism not reproduced (a ._pth should isolate it).
+- make_portable: `_own_env()` (PYTHONNOUSERSITE=1, PYTHONPATH/HOME/USERBASE/PIP_USER/TARGET/PREFIX removed) + `-s`
+  on every portable-python call; `missing_packages(exe, names, inside=RUNTIME)` counts a package only if its
+  dist is under the runtime; `_pip` = `--prefer-binary --ignore-installed`, only for what's missing;
+  `loads_own_pyside` requires PySide6.__file__ under RUNTIME (prints sys.path otherwise). `_install_packages`:
+  pip → CORE_PACKAGES together → each extra alone, failures named via WHAT_FOR, returns True if core OK.
+  step_python: PySide6 dir there → missing extras listed (check) / installed (run). main.py drops
+  `site.getusersitepackages()` from sys.path when sys.prefix is app/runtime. Tests: tests/test_portable.py.
+
+## Updating itself (owner, 2026-12-04: "check for updates and it will update itself, i.e. auto close pull and
+## then reopen"; "check when the app has an internet connection for the first time each day")
+- Repo is PUBLIC (api: private false, default main) → no token. `core/app/updater.py` (no Qt): `top_dir()` (.git
+  above app/), `repo_url()` (origin http url else REPO_URL), `online()` (HEAD github.com), backends `_Dulwich`
+  (porcelain.fetch → refs, get_walker log, status untracked_files="no", reset hard, tree_lookup_path) and
+  `_GitProgram` (CLI, quiet); dulwich first. `check()` → Check(ok, current, latest, changes, edited, error, how).
+  `apply(sha, undo)`: edited tracked files → memory/backups/code_before_update_<ts>.zip, reset --hard,
+  requirements.txt changed → `install_packages()` (portable: make_portable._install_packages; else pip -r);
+  memory/update_state.json {ok, error, came_from, now, changes, backup, packages(_ok), undo_to, shown,
+  checked_on, latest, waiting}. `due_today()`/`remember_check(c)` (only when GitHub was reached).
+  Helper: `start(sha, pid, undo)` spawns `python -m core.app.updater --apply SHA --wait PID --restart` (detached;
+  Windows DETACHED|NEW_GROUP|NO_WINDOW) → `_wait_for` (OpenProcess/WaitForSingleObject; POSIX kill 0 + zombie
+  check) → apply → `relaunch()` (Prometheus.exe on Windows, else pythonw/python main.py) → logs/update.log.
+- UI: `ui/panels/updates_panel.UpdatesPanel` (Settings › Updates, before About): where from, daily switch
+  (`config.auto_update_check`), Check (UpdateCheck QThread), changes (≤15), edited note, Update and restart,
+  Undo last update. MainWindow `_start_updates()` (end of __init__): last result said once; QTimer 20 s then
+  every 15 min → `_daily_update_check` (if due & enabled & .git) → `_update_checked` → Settings PageButton dot +
+  status line; dot cleared on opening Settings › updates. `_start_update` → updater.start then close().
+- Only the COUNT is shown (owner, 2026-12-04: "just show the amount of updates" — commit messages like
+  "minro changes" say little; a WHATS_NEW.md notes file was tried and dropped). `Check.commits` = commits behind
+  (decides `available`); `changes` (commit subjects) only for `--check`; state `waiting` = commits.
+- requirements.txt += dulwich; make_portable WHAT_FOR. Tests: tests/test_updater.py (6: dulwich + git program on
+  real repos — changes, edited backup, ignored files kept, deleted/new files, undo; helper waits for a pid then
+  reopens; new packages; no .git / offline). Real check against GitHub from the sandbox: dulwich, 1.2 s.
+
+## Emergency reference, map search, why slow (owner, 2026-12-04)
+- "no module named generate_reference": the button imported it from the top level; it's `tools.generate_reference`
+  since the Nov-09 tidy-up. Its reportlab PDF was also broken (title cut off, column overflow, white on black,
+  ¾ empty) and pip-installed reportlab at run time. Now Qt: `build_html()` (one A4 page per part, 2×2 table,
+  `_title`), `CSS`, `generate_pdf(path)` = QPdfWriter A4 12 mm + QTextDocument.print_ (QGuiApplication made if
+  none) → returns the path. Window saves app/Prometheus_Emergency_Reference.pdf and opens it
+  (QDesktopServices). tests/test_reference.py (6 pages, every section's last line, nothing off the edge).
+- Map search only read map/locations.db (GeoNames) — absent until bootstrap's places part → nothing found, and
+  LIKE %q% by population picked bigger names merely containing the words. `MapEngine.search_locations`:
+  "name, country" → GeoNames rows (≤500) else `_natural_earth_towns()` (map/vector 10m/50m populated places,
+  `_ne_countries` code→name); rank (wanted country, exact/starts/contains via `_fold` accent-free, −population);
+  `has_place_list()` → the "not found" hint names `bootstrap_map.py --only places`.
+- Speed: `hardware.gpu_share(url, model)` (/api/ps size_vram/size) + `slow_note(share)`; MainWindow
+  `_check_gpu_share()` after every reply (thread → `_GpuBridge`) → `_gpu_measured` says it when it drops
+  below 95 % (or moves 15 points), and when it's back. tests in tests/test_map_search.py.
+
 ## Layout "C": pages along the top (owner, 2026-12-03: "pages on the top… sub pages on the left bar… dont
 ## use a popup setup for settings"; picked C of 4 mockups)
 - Header: logo, `PAGES` Chat Library Map You Settings (`nav_panel.PageButton` #pageBtn, `dot`), stretch, day,

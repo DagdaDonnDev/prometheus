@@ -336,6 +336,141 @@ def clear_stale() -> List[str]:
     return done
 
 
+# ── Model runners left behind ───────────────────────────────────────────────
+#
+# Owner's log, 2026-12-03: three ollama.exe from the PC copy still held the
+# graphics card while the USB copy ran, and its prompt was read at processor
+# speed (6.3 s for 1,100 tokens; 0.19 s before). `ollama serve` starts one
+# "runner" process per loaded model; stop() used to end only serve (on
+# Windows terminate() is a hard kill, so serve never stopped its runners),
+# and the runners lived on, each holding its model in video memory.
+
+def _is_ours(exe: str) -> bool:
+    """An Ollama from a Prometheus folder (…/app/ollama/…) — never the user's own install."""
+    e = (exe or "").replace("\\", "/").lower()
+    return "/app/ollama/" in e
+
+
+def orphans(procs: List[Dict], alive_ids=None) -> List[Dict]:
+    """
+    Runners of a Prometheus copy whose serve is gone: procs are
+    {pid, ppid, exe, cmd}; a runner is orphaned when its parent isn't an
+    ollama process any more (a reused pid can't fool this).
+    """
+    ollama_ids = {p["pid"] for p in procs}
+    return [p for p in procs if _is_ours(p.get("exe", "")) and " runner" in f" {p.get('cmd', '')} "
+            and p.get("ppid") not in ollama_ids]
+
+
+def _ollama_processes() -> List[Dict]:
+    """Every ollama process: pid, parent, program path, command line."""
+    out = []
+    if os.name == "nt":
+        script = ("Get-CimInstance Win32_Process -Filter \"Name='ollama.exe'\" | "
+                  "Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine | "
+                  "ConvertTo-Json -Compress")
+        try:
+            from core.app import quiet
+            raw = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True,
+                                 text=True, timeout=30, **quiet.tool()).stdout.strip()
+        except Exception:
+            return []
+        return parse_windows_processes(raw)
+    for d in Path("/proc").glob("[0-9]*"):
+        try:
+            if not (d / "comm").read_text().strip().lower().startswith("ollama"):
+                continue
+            cmd = (d / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
+            stat = (d / "stat").read_text()
+            ppid = int(stat[stat.rindex(")") + 2:].split()[1])
+            out.append({"pid": int(d.name), "ppid": ppid, "exe": os.readlink(d / "exe"), "cmd": cmd})
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def parse_windows_processes(raw: str) -> List[Dict]:
+    """PowerShell's JSON (one object, or a list) → {pid, ppid, exe, cmd}."""
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return []
+    if isinstance(data, dict):
+        data = [data]
+    return [{"pid": d.get("ProcessId"), "ppid": d.get("ParentProcessId"),
+             "exe": d.get("ExecutablePath") or "", "cmd": d.get("CommandLine") or ""} for d in data]
+
+
+def clear_orphans() -> List[str]:
+    """Stop runners a Prometheus copy left behind (they hold the graphics card)."""
+    done = []
+    for p in orphans(_ollama_processes()):
+        try:
+            if os.name == "nt":
+                from core.app import quiet
+                subprocess.run(["taskkill", "/PID", str(p["pid"]), "/T", "/F"], capture_output=True,
+                               timeout=15, **quiet.tool())
+            else:
+                os.kill(p["pid"], 9)
+            done.append(f"stopped a model runner left behind by {p['exe']} (pid {p['pid']})")
+        except Exception as e:
+            done.append(f"couldn't stop the runner {p['pid']}: {e}")
+    return done
+
+
+_job = None          # Windows: the job that ties our Ollama to this program
+
+
+def _bind_to_us(proc) -> bool:
+    """
+    Windows: put our serve in a job that closes with Prometheus, so serve and
+    every runner it starts end with it — even if Prometheus crashes or is
+    killed. (Untested on real Windows here; any failure just skips it.)
+    """
+    global _job
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+        class _Basic(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class _Io(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_uint64) for n in ("Read", "Write", "Other", "ReadBytes", "WriteBytes",
+                                                       "OtherBytes")]
+
+        class _Extended(ctypes.Structure):
+            _fields_ = [("Basic", _Basic), ("Io", _Io), ("ProcessMemoryLimit", ctypes.c_size_t),
+                        ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        job = k32.CreateJobObjectW(None, None)
+        if not job:
+            return False
+        info = _Extended()
+        info.Basic.LimitFlags = 0x2000                    # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            return False
+        if not k32.AssignProcessToJobObject(job, int(proc._handle)):
+            return False
+        _job = job                                        # kept open until this program ends
+        return True
+    except Exception:
+        return False
+
+
 def gpu_report() -> List[str]:
     """For the debug log: graphics card memory, and what's using it (NVIDIA)."""
     if not shutil.which("nvidia-smi"):
@@ -405,6 +540,7 @@ def start(wait: float = 0) -> bool:
     if _proc is not None and _proc.poll() is None:
         return True
     clear_stale()
+    clear_orphans()                # runners an earlier session left on the graphics card
     _use(_pick_port())
     if answering():
         return True               # ours, already running
@@ -424,7 +560,9 @@ def start(wait: float = 0) -> bool:
         # share it instead of each flashing up a window (core/app/quiet.py)
         _proc = subprocess.Popen([exe, "serve"], env=_env(), stdout=out,
                                  stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                 start_new_session=os.name != "nt",      # (stop() ends the whole group)
                                  **quiet.server())
+        _bind_to_us(_proc)
     except OSError as e:
         _proc = None
         if out is not subprocess.DEVNULL:
@@ -447,14 +585,36 @@ def active_url() -> str:
 
 
 def stop():
-    """Stop the server we started (never someone else's)."""
+    """
+    Stop the server we started (never someone else's) AND the model runners
+    it started — they hold the graphics card.
+    Windows: taskkill /T ends the whole tree (terminate() ended serve only).
+    Elsewhere: serve stops its runners on SIGTERM; anything left in its
+    process group after 5 s is killed.
+    """
     global _proc
     if _proc is not None and _proc.poll() is None:
-        _proc.terminate()
+        if os.name == "nt":
+            from core.app import quiet
+            try:
+                subprocess.run(["taskkill", "/PID", str(_proc.pid), "/T", "/F"], capture_output=True,
+                               timeout=15, **quiet.tool())
+            except Exception:
+                _proc.kill()
+        else:
+            _proc.terminate()
+            try:
+                _proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            try:
+                os.killpg(_proc.pid, 9)
+            except (OSError, AttributeError):
+                pass
         try:
             _proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            _proc.kill()
+            pass
     _proc = None
 
 
@@ -543,6 +703,10 @@ def status() -> int:
                   + ("ours (has these models)" if serves_ours(url) else "NOT ours (other models; skipped)"))
     for line in gpu_report():
         print(line)
+    left = orphans(_ollama_processes())
+    if left:
+        print(f"Left behind:        {len(left)} model runner(s) from a closed Prometheus, holding memory "
+              "(cleared when Prometheus next starts): " + ", ".join(str(p["pid"]) for p in left[:8]))
     try:
         tail = SERVE_LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-15:]
         if tail:

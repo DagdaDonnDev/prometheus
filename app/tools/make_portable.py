@@ -308,11 +308,20 @@ def step_python(check: bool) -> bool:
         return True
 
     if exe.exists() and _has_packages():
-        ok(f"Portable Python is in the folder with its packages ({_gb(_size(RUNTIME))})")
-        return True
+        missing = missing_packages(exe, [_name(s) for s in requirements()])
+        if not missing:
+            ok(f"Portable Python is in the folder with its packages ({_gb(_size(RUNTIME))})")
+            return True
+        if check:
+            ok("Portable Python is in the folder and Prometheus can start from it")
+            for name in missing:
+                warn(f"{name} isn't installed in it — without it: {WHAT_FOR.get(name, 'one extra')}")
+            return True
+        info("Portable Python is there; installing what's missing: " + ", ".join(missing))
+        return _install_packages(exe)
     if check:
-        warn("Portable Python is only half set up (no packages yet)" if exe.exists()
-             else "Python and its packages are outside the folder")
+        warn("Portable Python is only half set up (no packages yet) — run this without --check"
+             if exe.exists() else "Python and its packages are outside the folder")
         return False
     if exe.exists():
         info("Portable Python is there but its packages aren't — finishing the setup")
@@ -344,8 +353,113 @@ def _has_packages() -> bool:
     return (RUNTIME / "Lib" / "site-packages" / "PySide6").is_dir()
 
 
+# What Prometheus can't start without — installed first, on their own, so one
+# troublesome extra can't stop the window from opening (owner, 2026-12-04:
+# "Portable Python is only half set up (no packages yet)" — one pip run for
+# everything had installed nothing)
+CORE_PACKAGES = ("PySide6-Essentials", "requests", "numpy")
+# What each extra gives, for the report when one won't install
+WHAT_FOR = {
+    "chromadb": "search by meaning (word search still works)",
+    "sentence-transformers": "search by meaning (word search still works)",
+    "faster-whisper": "voice input",
+    "sounddevice": "voice input",
+    "PyMuPDF": "showing PDF pages in the reader, importing PDFs",
+    "python-docx": "importing Word documents",
+    "beautifulsoup4": "importing web pages",
+    "lxml": "importing web pages",
+    "dulwich": "updating itself (unless git is installed)",
+}
+
+
+def requirements(path: Path = None) -> list:
+    """requirements.txt as a list of package specs (comments and blanks dropped)."""
+    path = path or ROOT / "requirements.txt"
+    specs = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        spec = line.split("#", 1)[0].strip()
+        if spec:
+            specs.append(spec)
+    return specs
+
+
+def _name(spec: str) -> str:
+    import re
+    return re.split(r"[<>=!~\[; ]", spec, 1)[0]
+
+
+def _own_env() -> dict:
+    """
+    For running the portable Python: only its own packages, never this PC's.
+    Owner, 2026-12-04: run from the Microsoft Store Python, the portable one
+    read the Store's per-user package folder (Windows redirects a Store app's
+    folders for everything it starts), so pip said "already satisfied" for
+    every package, installed nothing, and the check passed anyway.
+    """
+    env = dict(os.environ)
+    for key in ("PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PIP_USER", "PIP_TARGET", "PIP_PREFIX"):
+        env.pop(key, None)
+    env["PYTHONNOUSERSITE"] = "1"
+    return env
+
+
+def missing_packages(exe: Path, names, inside: Path = None) -> list:
+    """
+    Which of these packages the given Python doesn't have IN ITS OWN FOLDER
+    (asked of that Python itself; one it can see elsewhere on the PC counts
+    as missing — it won't be there on the next computer).
+    """
+    inside = Path(inside or RUNTIME).resolve()
+    code = ("import importlib.metadata as m, os, sys\n"
+            "home = os.path.normcase(sys.argv[1])\n"
+            "for n in sys.argv[2:]:\n"
+            "    try:\n"
+            "        where = os.path.normcase(os.path.abspath(str(m.distribution(n).locate_file(''))))\n"
+            "        if not where.startswith(home): print(n)\n"
+            "    except m.PackageNotFoundError:\n"
+            "        print(n)\n")
+    try:
+        out = subprocess.run([str(exe), "-s", "-c", code, str(inside), *names], capture_output=True, text=True,
+                             timeout=60, env=_own_env()).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return list(names)
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def loads_own_pyside(exe: Path) -> bool:
+    """The portable Python loads PySide6 — from its OWN folder (not a PC's)."""
+    probe = subprocess.run([str(exe), "-s", "-c",
+                            "import sys; print(sys.path)\nimport PySide6, requests, numpy; print(PySide6.__file__)"],
+                           capture_output=True, text=True, env=_own_env())
+    lines = probe.stdout.strip().splitlines()
+    where = lines[-1] if len(lines) > 1 else ""
+    if not where:
+        bad("The portable Python can't load PySide6:\n" + probe.stderr[-400:])
+        return False
+    if not os.path.normcase(os.path.abspath(where)).startswith(os.path.normcase(str(RUNTIME.resolve()))):
+        bad(f"The portable Python loads PySide6 from outside its folder ({where}). "
+            f"Where it looks: {lines[0] if lines else '?'} — send me this line")
+        return False
+    return True
+
+
+def _pip(exe: Path, specs) -> int:
+    # --prefer-binary: an older version with a ready-made build beats a newer
+    # one that has to be compiled (the portable Python can't compile anything).
+    # --ignore-installed: put it in the portable folder even if pip can see a
+    # copy somewhere else on this PC (only ever used for what's missing there)
+    return subprocess.call([str(exe), "-s", "-m", "pip", "install", "--no-warn-script-location",
+                            "--prefer-binary", "--ignore-installed", *specs], env=_own_env())
+
+
 def _install_packages(exe: Path) -> bool:
-    """Step 4b: pip, then every package in requirements.txt (safe to run again)."""
+    """
+    Step 4b (safe to run again):
+      1. pip itself
+      2. what Prometheus needs to start (CORE_PACKAGES), together
+      3. every other package on its own; one that fails is named with what
+         it's for, and the rest still go in
+    """
     enable_site_packages(RUNTIME)
     has_pip = (RUNTIME / "Lib" / "site-packages" / "pip").is_dir()
     try:
@@ -354,21 +468,32 @@ def _install_packages(exe: Path) -> bool:
     except Exception as e:
         bad(f"Couldn't download pip ({e})")
         return False
-    if not has_pip and subprocess.call([str(exe), str(RUNTIME / "get-pip.py"), "--no-warn-script-location"]):
+    if not has_pip and subprocess.call([str(exe), "-s", str(RUNTIME / "get-pip.py"),
+                                        "--no-warn-script-location"], env=_own_env()):
         bad("pip didn't install into the portable Python — run this again; if it keeps "
             "failing, send the lines above")
         return False
-    info("Installing Prometheus's packages into it (a few GB, several minutes)…")
-    if subprocess.call([str(exe), "-m", "pip", "install", "--no-warn-script-location",
-                        "-r", "requirements.txt"]):
-        bad("Some packages didn't install — scroll up to see which")
+    specs = requirements()
+    core = [s for s in specs if _name(s) in CORE_PACKAGES]
+    extras = [s for s in specs if _name(s) not in CORE_PACKAGES]
+    missing_core = set(missing_packages(exe, [_name(s) for s in core]))
+    if missing_core:
+        info("Installing what Prometheus needs to start…")
+        if _pip(exe, [s for s in core if _name(s) in missing_core]):
+            bad("The window's packages didn't install: " + ", ".join(core) + " — scroll up for why")
+            return False
+    if not loads_own_pyside(exe):
         return False
-    probe = subprocess.run([str(exe), "-c", "import PySide6, requests, numpy; print('ok')"],
-                           capture_output=True, text=True)
-    if "ok" not in probe.stdout:
-        bad("The portable Python can't load PySide6:\n" + probe.stderr[-400:])
-        return False
+    ok("Prometheus can start from the portable Python")
+    gone = set(missing_packages(exe, [_name(s) for s in extras]))
+    if gone:
+        info(f"Installing the other {len(gone)} packages, one at a time (a few GB, several minutes)…")
+    failed = [s for s in extras if _name(s) in gone and _pip(exe, [s])]
     ok(f"Portable Python ready ({_gb(_size(RUNTIME))})")
+    if failed:
+        for s in failed:
+            warn(f"{_name(s)} didn't install — without it: {WHAT_FOR.get(_name(s), 'one extra')}")
+        warn("Run this again to retry those (send the lines above if they keep failing)")
     return True
 
 

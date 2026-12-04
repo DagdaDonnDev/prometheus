@@ -131,6 +131,42 @@ def ollama_on_gpu(base_url: str) -> Optional[bool]:
     return any(int(m.get("size_vram", 0) or 0) > 0 for m in models)
 
 
+def gpu_share(base_url: str, model: str = "") -> Optional[float]:
+    """
+    How much of a loaded model is on the graphics card, 0–1 (None if Ollama
+    can't say or it isn't loaded). Below 1 = part of it runs on the processor —
+    the usual reason one reply is quick and the next is many times slower
+    (owner's logs, 2026-12-03/04: 1,314 tokens read in 0.19 s on the card,
+    1,100 in 6.3 s once the card was full).
+    """
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(f"{base_url.rstrip('/')}/api/ps", timeout=5) as r:
+            models = json.loads(r.read()).get("models", [])
+    except Exception:
+        return None
+    for m in models:
+        if model and model not in (m.get("name"), m.get("model")):
+            continue
+        size = int(m.get("size", 0) or 0)
+        if size:
+            return min(1.0, int(m.get("size_vram", 0) or 0) / size)
+    return None
+
+
+def slow_note(share: Optional[float], had_card: bool = True) -> str:
+    """What to tell them, or '' when all of it is on the card (or nobody knows)."""
+    if share is None or share >= 0.95:
+        return ""
+    if share <= 0.0:
+        return ("⚠ The AI is running on the processor, not the graphics card — replies are much slower. "
+                + ("Other programs may be using the card's memory; closing them (or restarting Prometheus) "
+                   "frees it." if had_card else ""))
+    return (f"⚠ Only {share:.0%} of the AI fits on the graphics card; the rest runs on the processor, so "
+            "replies are slower. The card's memory is nearly full — close programs using it (browsers, games) "
+            "or choose a smaller speaker model in Settings › Model.")
+
+
 # ── Step 3 ──────────────────────────────────────────────────────────────────
 
 def recommend(hw: Hardware, on_gpu: Optional[bool]) -> Tuple[str, str]:

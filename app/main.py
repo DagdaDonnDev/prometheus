@@ -9,6 +9,15 @@ import os
 # Ensure we're running from project root
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
+# The portable Python (app\runtime\python, on a USB stick): only its own
+# packages. Python also reads a per-user package folder, which comes BEFORE
+# its own in the search order — a PC's Python could stand in for, or clash
+# with, what's on the stick (owner, 2026-12-04).
+if os.path.normcase(sys.prefix).startswith(os.path.normcase(os.path.join(os.getcwd(), "runtime"))):
+    import site
+    _user = os.path.normcase(site.getusersitepackages())
+    sys.path[:] = [p for p in sys.path if os.path.normcase(p) != _user]
+
 # Offline app: if the search model is already downloaded, never ask Hugging Face
 from core.ai.embedder import use_offline_cache_if_present
 use_offline_cache_if_present()
