@@ -824,6 +824,29 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   and rings >400 points reaching past the screen go through `map_layers.trim_to_box` (60 px margin).
   Fine data at zoom 6/20/40: 49/30/26 ms solid, 25/15/18 wireframe (was 115–190 before culling).
 
+## Setup on a new PC (owner, 2026-12-04: "it fails on ollama even though ollama is on the usb")
+- setup.bat checked `where ollama` (PATH only) → the USB's app\ollama copy was never seen. Now
+  `ollama_local --find` (find_ollama: own copy → PATH → installer places) in setup.bat/sh, and
+  `--get-missing` (only the configured models not in models/; was hard-coded qwen3:1.7b + LFM).
+  setup.bat sets PYTHONNOUSERSITE=1 with the portable runtime. Not run on real Windows here.
+- Owner: "ollama not recognised … as a command" → `app/ollama.bat` → `ollama_local --cli ARGS` (`run_cli`:
+  find_ollama, our port/models, temporary serve unless `_NO_SERVER`; `pull` uses it). cmd runs ollama.bat from
+  the current folder before PATH, so `find_ollama` asks which() for "ollama.exe" and refuses .bat/.cmd, and
+  debug_run.bat uses `where $PATH:ollama.exe` (SYS_OLLAMA) for an installed copy. `kill_ollama.bat` (taskkill
+  /F /T: ollama app.exe, ollama.exe, ollama_llama_server.exe) / `kill_ollama.sh` (pkill -9).
+- Then "runtime\python\python.exe: … No module named 'core'": the embeddable Python's ._pth replaces
+  sys.path and `-m` adds no cwd. `enable_site_packages` also inserts `..\..` (APP_ON_PATH, relative to the
+  ._pth = app\), returns changed; `make_portable --fix-runtime` (first thing in main) run by setup.bat,
+  ollama.bat, debug_run.bat when they use the runtime. Reproduced + fixed on Linux with a real python._pth.
+- Then "cant see my graphics card": serve log = Ollama 0.20.5, `inference compute … library=cpu`, "Vulkan
+  support disabled. To enable, set OLLAMA_VULKAN=1"; 15.2 GB RAM with 1.3 GB free, 4B + LFM evicting each other
+  on CPU, 50–60 s model loads from the USB. `start()` → `_launch()`; per PC (`_machine()` = hostname) in
+  memory/ollama_gpu.json: `needs_check` (none, or cpu/unknown older than RECHECK_DAYS 7) → `_wait_for_discovery`
+  (≤ DISCOVERY_WAIT 45 s reading SERVE_LOG, `found_devices` parses the lines) → card → "gpu"; cpu → stop,
+  `_vulkan` = True (`_env` sets OLLAMA_VULKAN=1), relaunch → "vulkan"/"cpu"; no report → "unknown".
+  A user's own OLLAMA_VULKAN skips it. `--status` prints the route + app\ollama\lib\ollama folders.
+  Tests: setUpModule marks the PC "gpu" in a temp state file (real stand-in-serve tests mustn't wait).
+
 ## Conventions (owner's standing preferences)
 - Colour never on text — use left bars, borders, small bar widgets. No pills/badges.
 - Selected / checked / chosen = `@raised` fill + amber icon (owner's option 4 of 4, 2026-12-03), never

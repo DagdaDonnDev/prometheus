@@ -20,6 +20,7 @@ Standard library only — setup.bat runs this before the packages are installed.
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -61,8 +62,10 @@ def find_ollama() -> Optional[str]:
     for own in (PROJECT_DIR / "ollama" / "ollama.exe", PROJECT_DIR / "ollama" / "bin" / "ollama"):
         if own.is_file() and (os.name == "nt" or os.access(own, os.X_OK)):
             return str(own)
-    found = shutil.which("ollama")
-    if found:
+    # ollama.exe by name on Windows: Python's which() looks in the current folder
+    # first, and app\\ollama.bat (which calls back here) must never count
+    found = shutil.which("ollama.exe" if os.name == "nt" else "ollama")
+    if found and Path(found).suffix.lower() not in (".bat", ".cmd"):
         return found
     candidates = []
     if os.name == "nt":
@@ -520,7 +523,105 @@ def _env() -> Dict[str, str]:
     env["OLLAMA_MODELS"] = str(MODELS_DIR)
     env["OLLAMA_HOST"] = HOST
     env.setdefault("OLLAMA_KV_CACHE_TYPE", KV_CACHE_TYPE)    # a user's own choice wins
+    if _vulkan:
+        env.setdefault("OLLAMA_VULKAN", "1")
     return env
+
+
+# ── Which graphics card route works on this PC ──────────────────────────────
+# Owner, 2026-12-04, the USB on a new PC: "it cant see my graphics card".
+# Ollama only looks for NVIDIA (CUDA) and AMD (ROCm) by itself; Intel graphics
+# and many AMD cards need Vulkan, which is off unless OLLAMA_VULKAN=1 — the
+# log said "inference compute … library=cpu" and "Vulkan support disabled".
+# So: the first time on a PC, start normally and read what Ollama found; only
+# the processor → start again with Vulkan. The answer is remembered per PC
+# (the USB moves between them) in memory/ollama_gpu.json; "cpu" (neither
+# worked) is tried again after RECHECK_DAYS, in case a driver was installed.
+
+GPU_STATE = PROJECT_DIR / "memory" / "ollama_gpu.json"
+RECHECK_DAYS = 7
+DISCOVERY_WAIT = 45          # seconds; from a slow USB stick it took 12 s
+_vulkan = False
+_FOUND = re.compile(r'msg="inference compute".*?\blibrary=("?)([^"\s]+)\1(?:.*?\bname=("?)([^"\s]*)\3)?'
+                    r'(?:.*?\bdescription="([^"]*)")?')
+
+
+def found_devices(log_text: str) -> List[Dict[str, str]]:
+    """What Ollama's GPU discovery reported ("inference compute" lines):
+    [{"library": "CUDA"|"ROCm"|"Vulkan"|"cpu", "name": …}]."""
+    out = []
+    for line in log_text.splitlines():
+        m = _FOUND.search(line)
+        if m:
+            out.append({"library": m.group(2), "name": m.group(5) or m.group(4) or ""})
+    return out
+
+
+def uses_card(devices: List[Dict[str, str]]) -> bool:
+    return any(d["library"].lower() != "cpu" for d in devices)
+
+
+def _machine() -> str:
+    import platform
+    return platform.node() or "this computer"
+
+
+def _gpu_state() -> Dict:
+    try:
+        return json.loads(GPU_STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def gpu_choice() -> Dict:
+    """This PC's remembered result: {"how": "gpu"|"vulkan"|"cpu"|"unknown", "checked": date,
+    "found": …} or {}. "unknown" = Ollama never said what it found (another log format?) —
+    not waited for again until RECHECK_DAYS have passed."""
+    return _gpu_state().get(_machine(), {})
+
+
+def _remember_gpu(how: str, devices: List[Dict[str, str]]):
+    state = _gpu_state()
+    state[_machine()] = {"how": how, "checked": time.strftime("%Y-%m-%d"),
+                         "found": ", ".join(f'{d["library"]} {d["name"]}'.strip() for d in devices
+                                            if d["library"].lower() != "cpu") or "processor only"}
+    try:
+        GPU_STATE.parent.mkdir(exist_ok=True)
+        GPU_STATE.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def needs_check(choice: Dict, today: Optional[str] = None) -> bool:
+    """True when this PC's card route isn't known yet (or "cpu" is getting old)."""
+    how = choice.get("how")
+    if how in ("gpu", "vulkan"):
+        return False
+    if how in ("cpu", "unknown"):
+        import datetime as _dt
+        try:
+            then = _dt.date.fromisoformat(choice.get("checked", ""))
+            now = _dt.date.fromisoformat(today) if today else _dt.date.today()
+            return (now - then).days >= RECHECK_DAYS
+        except ValueError:
+            return True
+    return True
+
+
+def _wait_for_discovery(seconds: float) -> Optional[List[Dict[str, str]]]:
+    """Read our serve log until Ollama reports its devices (None = it never did)."""
+    end = time.time() + seconds
+    while time.time() < end:
+        if _proc is not None and _proc.poll() is not None:
+            return None
+        try:
+            found = found_devices(SERVE_LOG.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            found = []
+        if found:
+            return found
+        time.sleep(0.5)
+    return None
 
 
 def compact_cache(url: str) -> bool:
@@ -534,7 +635,7 @@ def start(wait: float = 0) -> bool:
     True if it's answering (or starting). Already running with our models →
     reused; one serving other models is left alone and another port is used.
     """
-    global _proc
+    global _proc, _vulkan
     if not has_local_models():
         return False
     if _proc is not None and _proc.poll() is None:
@@ -547,6 +648,39 @@ def start(wait: float = 0) -> bool:
     exe = find_ollama()
     if not exe:
         return False
+    # Step 1: this PC's card route — remembered, or found out below
+    choice = gpu_choice()
+    _vulkan = choice.get("how") == "vulkan"
+    if not _launch(exe):
+        return False
+    # Step 2: first time on this PC (or "processor only" a while ago): what did
+    # Ollama find? Only the processor → once more with Vulkan switched on
+    if needs_check(choice) and "OLLAMA_VULKAN" not in os.environ:
+        found = _wait_for_discovery(DISCOVERY_WAIT)
+        if found is not None:
+            if uses_card(found):
+                _remember_gpu("gpu", found)
+            elif not _vulkan:
+                stop()
+                _vulkan = True
+                if not _launch(exe):
+                    return False
+                again = _wait_for_discovery(DISCOVERY_WAIT)
+                # Vulkan found nothing either → "cpu": the plain start next time
+                _remember_gpu("vulkan" if again and uses_card(again) else "cpu", again or found)
+            else:
+                _remember_gpu("cpu", found)
+        else:
+            _remember_gpu("unknown", [])
+    end = time.time() + wait
+    while time.time() < end and not answering():
+        time.sleep(0.25)
+    return True
+
+
+def _launch(exe: str) -> bool:
+    """Start `ollama serve` (output → logs/ollama_serve.log). False if it couldn't."""
+    global _proc
     from core.app import quiet
     # What Ollama says goes to logs/ollama_serve.log — if it won't start or
     # can't read the models, the reason is there (shown by --status)
@@ -569,9 +703,6 @@ def start(wait: float = 0) -> bool:
             out.write(f"Couldn't start {exe}: {e}\n")
             out.close()
         return False
-    end = time.time() + wait
-    while time.time() < end and not answering():
-        time.sleep(0.25)
     return True
 
 
@@ -620,26 +751,74 @@ def stop():
 
 def pull(name: str) -> int:
     """Download a model straight into prometheus/models."""
+    return run_cli(["pull", name])
+
+
+# Commands that don't talk to a server (anything else needs one answering)
+_NO_SERVER = {"serve", "--version", "-v", "help", "--help", "-h"}
+
+
+def run_cli(args: List[str]) -> int:
+    """
+    The ollama command, run on Prometheus's own copy and models (app\\ollama.bat:
+    owner, 2026-12-04 — typing `ollama` said "not recognised", the USB copy isn't
+    on PATH). Step 1: find the program. Step 2: our port and models folder.
+    Step 3: a command that needs a server gets one for its length (ours if it's
+    already running). Step 4: run it with the same arguments.
+    """
     exe = find_ollama()
     if not exe:
         print("[X] Ollama isn't installed — https://ollama.com/download")
         return 1
     MODELS_DIR.mkdir(exist_ok=True)
     started = None
-    _use(_pick_port())
-    if not answering():
-        from core.app import quiet
-        started = subprocess.Popen([exe, "serve"], env=_env(), stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, **quiet.server())
-        for _ in range(60):
-            if answering():
-                break
-            time.sleep(0.5)
+    if args and args[0] not in _NO_SERVER:
+        _use(_pick_port())
+        if not answering():
+            from core.app import quiet
+            started = subprocess.Popen([exe, "serve"], env=_env(), stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, **quiet.server())
+            for _ in range(60):
+                if answering():
+                    break
+                time.sleep(0.5)
     try:
-        return subprocess.call([exe, "pull", name], env=_env())
+        return subprocess.call([exe, *args], env=_env())
+    except KeyboardInterrupt:
+        return 130
     finally:
         if started is not None:
             started.terminate()
+
+
+def find_program() -> int:
+    """
+    setup.bat/setup.sh ask here instead of `where ollama` (owner, 2026-12-04:
+    "it fails on ollama even though ollama is on the usb") — PATH never has the
+    copy inside the folder, and a console opened before installing Ollama
+    doesn't have the new PATH either.
+    """
+    exe = find_ollama()
+    if exe:
+        print(f"[OK] Ollama: {exe}")
+        return 0
+    print("[X] Ollama was not found (not in this folder's ollama\\, not on PATH,\n"
+          "    not where its installer puts it).")
+    return 1
+
+
+def get_missing() -> int:
+    """Step 1: the models Settings uses. Step 2: download the ones not in
+    prometheus/models (a USB copy that already has them downloads nothing)."""
+    failed = 0
+    for name in _configured_models():
+        if _find_manifest(MODELS_DIR, name):
+            print(f"[OK] {name} is here")
+            continue
+        print(f"[..] Downloading {name} into {MODELS_DIR} - first time only")
+        if pull(name) != 0:
+            failed += 1
+    return 1 if failed else 0
 
 
 def _configured_models() -> List[str]:
@@ -703,6 +882,17 @@ def status() -> int:
                   + ("ours (has these models)" if serves_ours(url) else "NOT ours (other models; skipped)"))
     for line in gpu_report():
         print(line)
+    choice = gpu_choice()
+    if choice:
+        route = {"gpu": "graphics card found by Ollama itself", "vulkan": "graphics card through Vulkan",
+                 "cpu": "processor only (no card route worked)"}.get(choice.get("how"), choice.get("how"))
+        print(f"This PC ({_machine()}): {route} — {choice.get('found', '')}, checked {choice.get('checked', '')}")
+    try:
+        libs = sorted(p.name for p in (PROJECT_DIR / "ollama" / "lib" / "ollama").iterdir() if p.is_dir())
+        if libs:
+            print(f"Card support in app\\ollama: {', '.join(libs)}")
+    except OSError:
+        pass
     left = orphans(_ollama_processes())
     if left:
         print(f"Left behind:        {len(left)} model runner(s) from a closed Prometheus, holding memory "
@@ -724,6 +914,9 @@ def main(argv: List[str]) -> int:
     python -m core.ai.ollama_local --pull NAME      download one there
     python -m core.ai.ollama_local --remove NAME    delete one from there (not one Settings uses)
     python -m core.ai.ollama_local --has NAME       exit code 0 if it's there
+    python -m core.ai.ollama_local --find           which ollama program (exit 1 if none)
+    python -m core.ai.ollama_local --get-missing    download the models Settings uses that aren't here
+    python -m core.ai.ollama_local --cli ARGS…      the ollama command on Prometheus's copy + models
     python -m core.ai.ollama_local --list           what's there
     python -m core.ai.ollama_local --status         which Ollama, which models, what's running
     """
@@ -738,6 +931,12 @@ def main(argv: List[str]) -> int:
         return 0 if _find_manifest(MODELS_DIR, argv[1]) else 1
     if argv[0] == "--pull" and len(argv) > 1:
         return pull(argv[1])
+    if argv[0] == "--cli":
+        return run_cli(argv[1:])
+    if argv[0] == "--find":
+        return find_program()
+    if argv[0] == "--get-missing":
+        return get_missing()
     if argv[0] == "--remove" and len(argv) > 1:
         return remove(argv[1], force="--force" in argv[2:])
     if argv[0] == "--list":

@@ -146,7 +146,8 @@ class TestPortable(unittest.TestCase):
         self.assertIn("import site", lines)
         self.assertNotIn("#import site", lines)
         self.assertEqual(lines[0], r"Lib\site-packages")
-        mp.enable_site_packages(d)                                   # running twice changes nothing
+        self.assertEqual(lines[1], "..\\..")                          # the app folder: python -m core.…
+        self.assertFalse(mp.enable_site_packages(d))                 # running twice changes nothing
         self.assertEqual((d / "python313._pth").read_text().splitlines(), lines)
 
     def test_launchers(self):

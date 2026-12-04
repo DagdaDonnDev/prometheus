@@ -128,6 +128,8 @@ prometheus/
 └── app/
 ├── main.py                                  what both of those run
 ├── setup.bat, setup.sh, debug_run.bat       first-time setup / a run with a saved log
+├── ollama.bat                              the ollama command on the folder's copy and models
+├── kill_ollama.bat, kill_ollama.sh         force-stop every Ollama process
 ├── tools/        commands you run: ingest (library), setup_voice, make_portable,
 │                 bootstrap (downloads), bootstrap_map, generate_reference,
 │                 build_exe (Prometheus.exe), build_apk, move_into_app,
@@ -183,6 +185,10 @@ Your chats, memory, settings, library and its search index are already inside
 and don't depend on where the folder is. On the new computer just double-click
 **`Prometheus.exe`** (or run `./prometheus.sh`) — no installing. `setup.bat` and
 `debug_run.bat` use the folder's Python too. Expect the folder to be several GB.
+(The portable Python only looks in the folders its `python313._pth` file lists;
+`make_portable` adds the app folder there, and `setup.bat`, `ollama.bat` and
+`debug_run.bat` check it every time with `tools\make_portable.py --fix-runtime`
+— without it a copy made earlier stops with "No module named 'core'".)
 
 **Size.** It's meant for a 64 GB SD card or USB stick (about 56 GB as Windows
 counts it) — the 1-million-article Wikipedia alone is ~25 GB. `make_portable`
@@ -1123,9 +1129,32 @@ before.
 | `python -m core.ai.ollama_local --pull <name>` | Download a model straight into `prometheus/models` |
 | `python -m core.ai.ollama_local --remove <name>` | Delete a model from `prometheus/models` (not one Settings uses) |
 | `python -m core.ai.ollama_local --list` | What's in `prometheus/models` |
+| `python -m core.ai.ollama_local --find` | Which Ollama Prometheus will use (the copy in `app\ollama` first — setup uses this, so a USB copy is found) |
+| `python -m core.ai.ollama_local --get-missing` | Download only the models Settings uses that aren't in `prometheus/models` |
 
 If `--move` says the old copy is still in use, quit Ollama (tray icon → Quit)
 and run it again to free the space.
+
+**Typing `ollama` in a command window.** When Ollama only lives inside the
+folder (a USB copy), Windows says "'ollama' is not recognized" — it isn't on
+PATH, and Prometheus doesn't need it to be. Open the command window in `app\`
+instead: `ollama list`, `ollama ps`, `ollama pull <name>` there run
+`app\ollama.bat`, which uses the folder's Ollama and `app\models`
+(PowerShell: `.\ollama list`). Same as `python -m core.ai.ollama_local --cli <args>`.
+
+**Graphics card on a new PC.** Ollama finds NVIDIA and AMD cards by itself,
+but Intel graphics and many AMD cards only work through Vulkan, which Ollama
+leaves off. The first time Prometheus's own Ollama starts on a PC it reads what
+Ollama found; if that was only the processor, it starts it again with Vulkan
+switched on. The answer is remembered for that PC in `memory/ollama_gpu.json`
+(a USB stick moves between PCs); "processor only" is checked again after a
+week, in case a driver was installed. That first start can take up to a minute
+longer. The debug log's Ollama status says which route this PC uses.
+
+**Ollama stuck?** `app\kill_ollama.bat` (Linux/macOS: `app/kill_ollama.sh`)
+force-stops every Ollama process — the server, its model runners and the tray
+app, whichever copy they came from — and frees the graphics card. Nothing is
+deleted; Prometheus starts its own again next time.
 
 ### Two models: a speaker and a librarian
 Prometheus runs two models side by side:

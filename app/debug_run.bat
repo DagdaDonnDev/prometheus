@@ -24,6 +24,8 @@ REM from the Python install manager with nothing in it.)
 set "PY="
 REM The portable Python inside this folder comes first (tools\make_portable.py)
 if exist "runtime\python\Lib\site-packages\PySide6\" set "PY=runtime\python\python.exe"
+REM ...and make it see this folder's code (its ._pth file lists only what it reads)
+if defined PY %PY% tools\make_portable.py --fix-runtime
 for %%P in ("python" "py -3" "python3") do (
   if not defined PY (
     %%~P -c "import PySide6, requests" >nul 2>nul && set "PY=%%~P"
@@ -40,6 +42,10 @@ for /f %%i in ('powershell -NoProfile -Command "Get-Date -Format yyyy-MM-dd_HH-m
 if not exist logs mkdir logs
 set "LOG=logs\run_%TS%.log"
 
+REM An installed Ollama on PATH (not this folder's ollama.bat, which "ollama" alone runs here)
+set "SYS_OLLAMA="
+for /f "delims=" %%o in ('where $PATH:ollama.exe 2^>nul') do if not defined SYS_OLLAMA set "SYS_OLLAMA=%%o"
+
 echo Running Prometheus. Close the window when you're done - the log saves then.
 echo Log: %LOG%
 
@@ -52,13 +58,16 @@ REM -- Step 1: versions --------------------------------------------
   %PY% -c "import PySide6, sys; print('PySide6', PySide6.__version__); print(sys.executable)"
   echo.
   echo --- Ollama ---
-  ollama --version
+  %PY% -m core.ai.ollama_local --find
+  %PY% -m core.ai.ollama_local --cli --version
   echo Prometheus's own Ollama ^(app\models^):
   %PY% -m core.ai.ollama_local --status
-  echo Models in Ollama's usual folder:
-  ollama list
-  echo Loaded right now:
-  ollama ps
+  if defined SYS_OLLAMA (
+    echo Installed Ollama on PATH - models in its usual folder:
+    "%SYS_OLLAMA%" list
+    echo Loaded right now:
+    "%SYS_OLLAMA%" ps
+  )
   echo.
   echo --- Settings ^(memory\config.json^) ---
   if exist memory\config.json ( type memory\config.json ) else ( echo none yet )
@@ -79,7 +88,7 @@ REM -- Step 3: what happened -----------------------------------------
   %PY% -m core.answers.tracer 10
   echo.
   echo --- Ollama after the run ---
-  ollama ps
+  %PY% -m core.ai.ollama_local --status
 ) >> "%LOG%" 2>&1
 
 echo.

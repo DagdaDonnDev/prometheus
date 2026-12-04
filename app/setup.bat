@@ -26,6 +26,11 @@ REM ("py" can open a different install, so packages would land elsewhere.)
 set "PY="
 REM The portable Python inside this folder comes first (tools\make_portable.py)
 if exist "runtime\python\Lib\site-packages\pip\" set "PY=runtime\python\python.exe"
+REM Its packages stay inside the folder (another Python's user packages ignored)
+if defined PY set "PYTHONNOUSERSITE=1"
+REM It only sees folders its python313._pth lists - add this one, or "python -m core..."
+REM can't find Prometheus's code ("No module named 'core'")
+if defined PY %PY% tools\make_portable.py --fix-runtime
 if not defined PY ( where python >nul 2>nul && set "PY=python" )
 if not defined PY ( where py >nul 2>nul && set "PY=py -3" )
 if not defined PY (
@@ -60,34 +65,28 @@ if errorlevel 1 (
 echo [OK] pip
 
 REM -- Step 3: Ollama -------------------------------------------
-where ollama >nul 2>nul
+REM Asks Prometheus where Ollama is: the copy inside this folder (ollama\,
+REM put there for a USB stick) first, then PATH, then where the installer puts it.
+REM ("where ollama" alone missed the USB copy, and a window opened before
+REM installing Ollama doesn't see the new PATH.)
+%PY% -m core.ai.ollama_local --find
 if errorlevel 1 (
-    echo [X] Ollama was not found.
     echo     The download page is opening. Install Ollama, then run this again.
     start "" https://ollama.com/download
     pause
     exit /b 1
 )
-echo [OK] Ollama installed
 
 REM -- Step 4: models ---------------------------------------------
-REM Two models, kept in prometheus\models (not your user folder):
-REM   speaker   qwen3:1.7b  - talks to you            (about 1.4 GB)
-REM   librarian LFM2.5 1.2B - reads the library only  (about 730 MB)
+REM The models Settings uses (speaker + librarian), kept in prometheus\models.
 REM Step 4a: already downloaded into Ollama's usual folder? Move them here.
-REM Step 4b: otherwise download them straight into prometheus\models.
-%PY% -m core.ai.ollama_local --move
-for %%M in (qwen3:1.7b hf.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF:latest) do (
-    %PY% -m core.ai.ollama_local --has %%M
-    if errorlevel 1 (
-        echo [..] Downloading %%M into prometheus\models - first time only
-        %PY% -m core.ai.ollama_local --pull %%M
-        if errorlevel 1 (
-            echo [X] Model download failed. Check your internet connection and run this again.
-            pause
-            exit /b 1
-        )
-    )
+REM Step 4b: download only the ones still missing (a USB copy usually has them).
+%PY% -m core.ai.ollama_local --move >nul 2>nul
+%PY% -m core.ai.ollama_local --get-missing
+if errorlevel 1 (
+    echo [X] Model download failed. Check your internet connection and run this again.
+    pause
+    exit /b 1
 )
 echo [OK] Models ready in prometheus\models
 

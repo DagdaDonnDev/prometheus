@@ -46,25 +46,19 @@ if "$PY" -m pip install --help 2>/dev/null | grep -q -- "--break-system-packages
     PIP_EXTRA="--break-system-packages"
 fi
 
-# Step 3: Ollama
-if ! command -v ollama >/dev/null 2>&1; then
-    info "Ollama not found — installing it"
+# Step 3: Ollama — the copy inside this folder (ollama/, for a USB stick) first,
+# then PATH, then the usual install places; install it only when none is found
+if ! "$PY" -m core.ai.ollama_local --find; then
+    info "Installing Ollama"
     curl -fsSL https://ollama.com/install.sh | sh || fail "Ollama install failed. See https://ollama.com/download"
 fi
-ok "Ollama installed"
+ok "Ollama ready"
 
-# Step 4: models — kept in prometheus/models, not your home folder.
-#   speaker   qwen3:1.7b  — talks to you            (about 1.4 GB)
-#   librarian LFM2.5 1.2B — reads the library only  (about 730 MB)
+# Step 4: models — the ones Settings uses, kept in prometheus/models.
 #   4a: already downloaded into Ollama's usual folder? Move them here.
-#   4b: otherwise download them straight into prometheus/models.
-"$PY" -m core.ai.ollama_local --move || true
-for MODEL in "qwen3:1.7b" "hf.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF:latest"; do
-    if ! "$PY" -m core.ai.ollama_local --has "$MODEL"; then
-        info "Downloading $MODEL into prometheus/models (first time only)"
-        "$PY" -m core.ai.ollama_local --pull "$MODEL" || fail "Model download failed. Check your connection and run this again."
-    fi
-done
+#   4b: download only the ones still missing (a USB copy usually has them).
+"$PY" -m core.ai.ollama_local --move >/dev/null 2>&1 || true
+"$PY" -m core.ai.ollama_local --get-missing || fail "Model download failed. Check your connection and run this again."
 ok "Models ready in prometheus/models"
 
 # Step 5: requirements

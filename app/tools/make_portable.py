@@ -273,19 +273,35 @@ def _download(url: str) -> bytes:
         return r.read()
 
 
-def enable_site_packages(python_dir: Path):
+# The app folder, as the ._pth file sees it (paths there are relative to the
+# file itself: app\runtime\python → ..\..)
+APP_ON_PATH = "..\\.."
+
+
+def enable_site_packages(python_dir: Path) -> bool:
     """
     The portable build ignores installed packages until its ._pth file says
     otherwise: switch on `import site` and add Lib\\site-packages.
+    It also ignores the folder it's run from, so `python -m core.…` found no
+    `core` (owner, 2026-12-04 setup on a new PC: "No module named 'core'") —
+    the app folder goes in too. True if the file changed.
     """
+    changed = False
     for pth in python_dir.glob("python*._pth"):
-        lines = pth.read_text(encoding="utf-8").splitlines()
+        before = pth.read_text(encoding="utf-8")
+        lines = before.splitlines()
         lines = ["import site" if ln.strip() == "#import site" else ln for ln in lines]
         if "import site" not in lines:
             lines.append("import site")
         if not any(ln.strip().lower() == r"lib\site-packages" for ln in lines):
             lines.insert(0, r"Lib\site-packages")
-        pth.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        if not any(ln.strip().replace("/", "\\") == APP_ON_PATH for ln in lines):
+            lines.insert(1, APP_ON_PATH)
+        after = "\n".join(lines) + "\n"
+        if after != before:
+            pth.write_text(after, encoding="utf-8")
+            changed = True
+    return changed
 
 
 def step_python(check: bool) -> bool:
@@ -576,6 +592,14 @@ def step_report(card_gb: int = CARD_GB):
 
 
 def main() -> int:
+    # --fix-runtime: just make the folder's Python see Prometheus's own code
+    # (setup.bat and the other .bat files run this first)
+    if "--fix-runtime" in sys.argv:
+        if not RUNTIME.is_dir():
+            return 0
+        if enable_site_packages(RUNTIME):
+            ok("Portable Python now finds Prometheus's code")
+        return 0
     check = "--check" in sys.argv
     gpu = "all"                          # portable: every graphics card keeps working
     if "--gpu" in sys.argv:              # --gpu nvidia|amd|intel|none|auto|all

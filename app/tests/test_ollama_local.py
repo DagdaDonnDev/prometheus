@@ -117,6 +117,22 @@ http.server.HTTPServer((host, int(port)), H).serve_forever()
 '''
 
 
+def setUpModule():
+    # start() reads/writes which graphics-card route this PC uses: never the real
+    # memory/ollama_gpu.json, and the stand-in servers below are "known" PCs
+    # (no waiting for Ollama's device report)
+    global _gpu_patch
+    tmp = tempfile.mkdtemp()
+    state = Path(tmp) / "ollama_gpu.json"
+    state.write_text(json.dumps({ol._machine(): {"how": "gpu", "checked": "2026-01-01"}}))
+    _gpu_patch = mock.patch.object(ol, "GPU_STATE", state)
+    _gpu_patch.start()
+
+
+def tearDownModule():
+    _gpu_patch.stop()
+
+
 class TestOwnServer(unittest.TestCase):
     def test_start_connect_stop(self):
         # A stand-in for `ollama serve`: run as `python serve` from a temp folder
@@ -305,8 +321,9 @@ class TestNoFlashingWindows(unittest.TestCase):
                 if "quiet." in call or "creationflags" in call:
                     continue
                 line = text[:m.start()].count("\n") + 1
-                # Not Windows-only paths: Linux/mac players, lsof, sysctl, `ollama pull` in a terminal
-                if re.search(r'"(aplay|paplay|afplay|mpg123|lsof|sysctl)"|player, path|\[exe, "pull"', call):
+                # Not Windows-only paths: Linux/mac players, lsof, sysctl, the ollama command typed
+                # in a console (pull, ollama.bat)
+                if re.search(r'"(aplay|paplay|afplay|mpg123|lsof|sysctl)"|player, path|\[exe, \*args\]', call):
                     continue
                 loud.append(f"{path.relative_to(root)}:{line}")
         self.assertEqual(loud, [])
@@ -418,3 +435,140 @@ class TestRunnersLeftBehind(unittest.TestCase):
                 os.kill(runner, 9)
             except OSError:
                 pass
+
+
+class TestOllamaCommand(unittest.TestCase):
+    """app\\ollama.bat → `--cli`: the folder's copy, our models and port (owner,
+    2026-12-04: "ollama not recognised" — the USB copy isn't on PATH)."""
+
+    def test_cli_runs_the_folder_copy_with_our_models(self):
+        import os, stat, subprocess, tempfile
+        from pathlib import Path
+        from unittest import mock
+        from core.ai import ollama_local as ol
+        if os.name == "nt":
+            self.skipTest("stand-in program is a shell script")
+        with tempfile.TemporaryDirectory() as d:
+            exe = Path(d) / "ollama"
+            out = Path(d) / "out.txt"
+            exe.write_text(f'#!/bin/sh\necho "$@|$OLLAMA_MODELS|$OLLAMA_HOST" > "{out}"\n')
+            exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+            with mock.patch.object(ol, "find_ollama", return_value=str(exe)), \
+                 mock.patch.object(ol, "MODELS_DIR", Path(d) / "models"):
+                self.assertEqual(ol.run_cli(["--version"]), 0)      # no server needed
+            args, models, host = out.read_text().strip().split("|")
+            self.assertEqual(args, "--version")
+            self.assertEqual(models, str(Path(d) / "models"))
+            self.assertTrue(host.startswith("127.0.0.1:"))
+
+    def test_a_bat_in_the_current_folder_never_counts_as_ollama(self):
+        from unittest import mock
+        from core.ai import ollama_local as ol
+        with mock.patch.object(ol, "PROJECT_DIR", ol.Path("/nonexistent")), \
+             mock.patch("shutil.which", return_value=r"C:\p\app\ollama.BAT"), \
+             mock.patch.object(ol.Path, "is_file", return_value=False):
+            self.assertIsNone(ol.find_ollama())
+
+
+class TestGraphicsCardRoute(unittest.TestCase):
+    """Owner, 2026-12-04 (USB on a new PC): Ollama found only the processor —
+    Vulkan (Intel / many AMD cards) is off unless OLLAMA_VULKAN=1."""
+
+    LOG_CPU = ('time=2026-12-04T21:28:18.897Z level=INFO source=types.go:60 msg="inference compute" id=cpu '
+               'library=cpu compute="" name=cpu description=cpu libdirs=ollama driver="" pci_id="" type="" '
+               'total="15.2 GiB" available="1.3 GiB"')
+    LOG_VULKAN = ('time=2026-12-04T21:30:00.000Z level=INFO source=types.go:131 msg="inference compute" id=0 '
+                  'library=Vulkan compute=0.0 name=Vulkan0 description="Intel(R) Iris(R) Xe Graphics" '
+                  'libdirs=ollama,vulkan type=iGPU total="7.9 GiB"')
+
+    def test_reads_what_ollama_found(self):
+        from core.ai import ollama_local as ol
+        self.assertEqual(ol.found_devices(self.LOG_CPU), [{"library": "cpu", "name": "cpu"}])
+        self.assertFalse(ol.uses_card(ol.found_devices(self.LOG_CPU)))
+        found = ol.found_devices(self.LOG_CPU + "\n" + self.LOG_VULKAN)
+        self.assertTrue(ol.uses_card(found))
+        self.assertEqual(found[1]["name"], "Intel(R) Iris(R) Xe Graphics")
+
+    def test_silent_ollama_is_not_waited_for_every_start(self):
+        import os, stat, sys, tempfile
+        from pathlib import Path
+        from unittest import mock
+        from core.ai import ollama_local as ol
+        if os.name == "nt":
+            self.skipTest("stand-in program is a script")
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            exe = d / "ollama"
+            exe.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(30)\n")   # says nothing
+            exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+            with mock.patch.multiple(ol, SERVE_LOG=d / "serve.log", GPU_STATE=d / "gpu.json",
+                                     DISCOVERY_WAIT=1, _proc=None, _vulkan=False,
+                                     has_local_models=mock.DEFAULT, clear_stale=mock.DEFAULT,
+                                     clear_orphans=mock.DEFAULT, _pick_port=mock.DEFAULT,
+                                     answering=mock.DEFAULT, find_ollama=mock.DEFAULT) as m:
+                m["has_local_models"].return_value = True
+                m["_pick_port"].return_value = 11435
+                m["answering"].return_value = False
+                m["find_ollama"].return_value = str(exe)
+                self.assertTrue(ol.start())
+                self.assertEqual(ol.gpu_choice()["how"], "unknown")
+                self.assertFalse(ol._vulkan)
+                ol.stop()
+                self.assertFalse(ol.needs_check(ol.gpu_choice()))
+
+    def test_when_to_check_again(self):
+        from core.ai import ollama_local as ol
+        self.assertTrue(ol.needs_check({}))
+        self.assertFalse(ol.needs_check({"how": "vulkan", "checked": "2026-01-01"}, today="2026-12-04"))
+        self.assertFalse(ol.needs_check({"how": "cpu", "checked": "2026-12-01"}, today="2026-12-04"))
+        self.assertTrue(ol.needs_check({"how": "cpu", "checked": "2026-11-20"}, today="2026-12-04"))
+
+    def test_processor_only_starts_again_with_vulkan_and_remembers(self):
+        import os, stat, sys, tempfile, textwrap
+        from pathlib import Path
+        from unittest import mock
+        from core.ai import ollama_local as ol
+        if os.name == "nt":
+            self.skipTest("stand-in program is a script")
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            exe = d / "ollama"
+            # Stand-in `ollama serve`: reports a card only when Vulkan is switched on
+            exe.write_text(textwrap.dedent(f"""\
+                #!{sys.executable}
+                import os, sys, time
+                print({self.LOG_VULKAN!r} if os.environ.get("OLLAMA_VULKAN") == "1" else {self.LOG_CPU!r}, flush=True)
+                time.sleep(30)
+            """))
+            exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+            patches = [mock.patch.object(ol, "SERVE_LOG", d / "serve.log"),
+                       mock.patch.object(ol, "GPU_STATE", d / "gpu.json"),
+                       mock.patch.object(ol, "has_local_models", return_value=True),
+                       mock.patch.object(ol, "clear_stale", return_value=None),
+                       mock.patch.object(ol, "clear_orphans", return_value=[]),
+                       mock.patch.object(ol, "_pick_port", return_value=11435),
+                       mock.patch.object(ol, "answering", return_value=False),
+                       mock.patch.object(ol, "find_ollama", return_value=str(exe)),
+                       mock.patch.object(ol, "_proc", None), mock.patch.object(ol, "_vulkan", False),
+                       mock.patch.dict(os.environ, {}, clear=False)]
+            for p in patches:
+                p.start()
+            os.environ.pop("OLLAMA_VULKAN", None)
+            try:
+                self.assertTrue(ol.start())
+                self.assertTrue(ol._vulkan)                           # second start had Vulkan on
+                self.assertIn("Vulkan", (d / "serve.log").read_text())
+                choice = ol.gpu_choice()
+                self.assertEqual(choice["how"], "vulkan")
+                self.assertIn("Iris", choice["found"])
+                ol.stop()
+                # Next time on this PC: straight in with Vulkan, no second start
+                ol._vulkan = False
+                with mock.patch.object(ol, "_launch", wraps=ol._launch) as launch:
+                    self.assertTrue(ol.start())
+                    self.assertEqual(launch.call_count, 1)
+                self.assertTrue(ol._vulkan)
+                ol.stop()
+            finally:
+                for p in reversed(patches):
+                    p.stop()
