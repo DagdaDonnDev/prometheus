@@ -623,6 +623,25 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   real repos — changes, edited backup, ignored files kept, deleted/new files, undo; helper waits for a pid then
   reopens; new packages; no .git / offline). Real check against GitHub from the sandbox: dulwich, 1.2 s.
 
+## Natural landmarks (owner, 2026-12-04: "how much extra space… natural landmarks", then "run it")
+- Measured on GeoNames' real allCountries (env "prometheus" now allows download.geonames.org): 13,484,704 rows;
+  `bootstrap_map.LANDMARK_FEATURES` (SPNG SPNS SPNT WLL WLLS WTRH FLLS OAS GYSR · PK PKS MT MTS VLC · PASS · GLCR
+  GRGE CNYN CAVE SINK; hills 529k + streams 992k left out) = 787,864 → +105 MB in locations.db, kept source
+  map/geonames/landmarks.txt.gz 26 MB (`LANDMARKS_ESTIMATE` 130 MB). `get_landmarks()` streams the 423 MB zip
+  (or an unpacked allCountries.txt) → gz → zip deleted; `build_locations_db` reads *.txt.gz, keeps KEEP|LANDMARK.
+  `MapSettings.landmarks` (default on), `--no-landmarks`/`--landmarks`, describe + `--check` count them.
+  Fixed on the way: KEEP_FEATURES had "WTRF" — GeoNames' waterfall code is FLLS. Real run here: 172,195 towns +
+  787,864 landmarks = 148 MB.
+- `map_layers`: `LANDMARK_KINDS` water/summit/pass/other, `LANDMARK_WORDS`, `landmark_kind`, `Landmarks.visible`
+  (from z9; water ≤ half, then by elevation; `+feature` so SQLite uses the lat/lon index — feature index walked
+  every mountain: 139 → 1 ms). `Places.visible` = towns only (`feature LIKE 'PPL%'`) and picks the population
+  index for big boxes (>50 deg², `+lat/+lon`) — zoomed out it took 230 ms a redraw → ≤17 ms everywhere.
+- FlatMap layer "landmarks" (LAYERS, mountain-snow icon): `_draw_landmarks(p, taken)` after places — all symbols
+  first (blue dot / triangle / amber diamond / square), then names from z11 (peaks "Name 1,038 m") avoiding names
+  and OTHER symbols. MapEngine `nearby_landmarks(lat, lon, km, limit)` (nearest water always included, ≤30 km),
+  `_toward` 8-point, `describe_landmark`; LocationInfoPanel "Nearby" (6 icon rows; `icon_line` rows now carry
+  `.icon`); `context_for_prompt` "Nearest water on the map: …" + "High ground and passes nearby: …".
+
 ## Emergency reference, map search, why slow (owner, 2026-12-04)
 - "no module named generate_reference": the button imported it from the top level; it's `tools.generate_reference`
   since the Nov-09 tidy-up. Its reportlab PDF was also broken (title cut off, column overflow, white on black,
@@ -638,6 +657,21 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
 - Speed: `hardware.gpu_share(url, model)` (/api/ps size_vram/size) + `slow_note(share)`; MainWindow
   `_check_gpu_share()` after every reply (thread → `_GpuBridge`) → `_gpu_measured` says it when it drops
   below 95 % (or moves 15 points), and when it's back. tests in tests/test_map_search.py.
+
+## Review: gates together, how-to routes, unknown GPU (2026-12-04)
+- `QueryPipeline.decide(query, tab_id, top_score, suff, has_contradiction, intent)` = decision gate →
+  sufficiency override → contradiction never DIRECT (was: good sources that disagreed → DIRECT; the gate
+  only heard "conflict" from a score spread). DIRECT only if SUFFICIENT + score ≥85 + no contradiction;
+  emergency never downgraded. `ContradictionDetector._check_pair` looks for the positive pattern with
+  negation spans removed ("do not boil" counted as "boil" too). `trace.contradiction`.
+- `librarian.steps_part` → (part, "heading"|"lines"|"mention"); `gives_steps` (≥2 numbered/bulleted items
+  or ≥3 sequence words); all "mention" → `NO_STEPS_LEAD` (don't write steps). `trace.steps_from` (also
+  "no book passage on the subject — …"); print_recent shows it.
+- `hardware.recommend(hw, on_gpu, slow_seen)`: Ollama silent → reason starts `hardware.UNSURE` ("Ollama
+  didn't say whether it uses…"), `_apply_power` Step 4 says "💡 Full power — …" every start;
+  `slow_seen` (config.power_slow_seen) → low. `speed_verdict(last_stats)` (reading <500 tok/s on ≥300,
+  writing <25 on ≥30). `MainWindow._gpu_measured(share, slow, how)`: 2 slow in a row (share unknown or
+  <0.95) → auto: `_apply_power("low")`, else status warning; once. tests/test_gates_together.py, test_power.
 
 ## Layout "C": pages along the top (owner, 2026-12-03: "pages on the top… sub pages on the left bar… dont
 ## use a popup setup for settings"; picked C of 4 mockups)

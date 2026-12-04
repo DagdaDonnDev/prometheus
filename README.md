@@ -451,7 +451,8 @@ fetch and how big; `--check` shows what's already here. Choices are saved in
 | Part | What | Kept on disk | Source |
 |---|---|---|---|
 | World outlines | land, lakes, rivers, borders, ice — medium and fine detail | 36 MB | Natural Earth v5.1.2 (public domain) |
-| Places | every town of 1,000+ people worldwide (~150,000) | ~40 MB | GeoNames (CC BY 4.0) |
+| Places | every town of 1,000+ people worldwide (172,195) | ~40 MB | GeoNames (CC BY 4.0) |
+| Natural landmarks | springs, wells, waterholes, waterfalls, peaks, mountains, passes, caves, glaciers, gorges, volcanoes… worldwide (787,864; hills and streams left out). Downloads GeoNames' 423 MB world file once and keeps only these (`--no-landmarks` to skip) | ~130 MB (measured) | GeoNames (CC BY 4.0) |
 | Heights | how high the ground is, whole world, as fine as the card allows: level 8 (~600 m) or 7 (~1.2 km) | ~1.25 / ~0.4 GB | AWS Terrain Tiles (SRTM, GMTED, ETOPO1…) |
 | Climate | each month's usual lows, highs and rain at 10′ (~18 km) — the zones are worked out from them | 19 MB | WorldClim 2.1 (Fick & Hijmans 2017, CC BY 4.0) |
 | Close-up (optional) | one area: heights to ~30 m, and from OpenStreetMap water points, springs, wells, shelters, streams, roads, tracks, woods | ~30 MB for 40 km | AWS Terrain Tiles, OpenStreetMap (ODbL) |
@@ -490,7 +491,14 @@ Switches in the Map page's left bar (kept for next time, both views):
   borders dashed, a 15° grid, and on the flat map the heights as contour
   lines (every 1,000 m zoomed out down to every 20 m close in; every fifth
   line brighter, as on a paper map).
-- **Heights, Rivers, Lakes, Borders, Ice, Place names** — each on or off.
+- **Heights, Rivers, Lakes, Borders, Ice, Place names, Landmarks** — each on or off.
+  Landmarks show from about 25 km across: springs, wells and waterfalls as
+  blue dots, peaks and mountains as triangles (named with their height when
+  closer in), passes as amber diamonds, caves, gorges and glaciers as squares.
+  Tapping a spot lists the nearest ones under **Nearby** ("Carrauntoohil
+  (mountain, 1,038 m) — 0.2 km south-west"), always including the nearest
+  water; the assistant is told the nearest water and high ground too. Town
+  names are towns only.
 - **Grid** — latitude and longitude lines with labels.
 
 The flat map repeats every way: drag past the right edge and you're back at
@@ -1105,11 +1113,28 @@ bench's lye answer ran on into making the soap, after the text it read had
 been cut at step 2). A second book's steps go in only if that book is as much
 about it as the first. (The library stores each page as one line of words, and
 the heading search first only looked at line starts — it never matched a real
-passage. It now finds the "#" headings anywhere in the text.) If the books
-don't actually give the steps, it says so instead of making them up — with
-one sentence on a bow drill in a test library it had invented seven steps. The librarian's summaries of steps lost or mixed them
+passage. It now finds the "#" headings anywhere in the text.) Where there's
+no heading, the stretch from the matching line is used if it lays out steps
+(numbered or bulleted items, or "first… then… finally"). If the books only
+mention the thing and don't give the steps, the speaker is told exactly that
+and asked not to write any steps of its own — with one sentence on a bow drill
+in a test library it had invented seven. The debug trace's "steps from:" line
+shows which route each book took (heading / lines / mention). The librarian's summaries of steps lost or mixed them
 (the bench: soap "with lemon juice" and no lye). It's about a second quicker
 too. Other questions (what, why, tell me about) still go through the librarian.
+
+**How sure it is.** Before the speaker writes, four checks look at what the
+library found: how trustworthy the passages are (confidence), whether there's
+enough of them (sufficiency: enough / weak / conflicting / nothing), whether
+they say opposite things (contradiction: "boil it" vs "do not boil it",
+numbers that don't match), and then the decision: answer **directly**, answer
+**carefully** (says where the library is thin or disagrees), **safe mode**
+(only what's certain, and what it doesn't know), ask a question first, or
+**emergency** (never toned down, even with no library). A plain, direct answer
+needs all three to be good; passages that disagree are never answered
+directly. Every combination is tested together (tests/test_gates_together.py).
+Fixed 2026-12-04: the contradiction check read "do not boil" as also saying
+"boil", and good sources that disagreed still got a direct answer.
 
 **What the speaker is told** is kept short and plain: a few lines on how to
 answer (the steps in order, amounts exactly as written, safety first for
@@ -1207,6 +1232,18 @@ a note in the chat says why. It keeps answers quick by:
 **Settings → Model → Performance**: *Automatic* (recommended), *Full* or
 *Low power*. The same page shows what was found ("8 cores · 16 GB memory · no
 graphics card found"). The note only appears when the automatic choice changes.
+
+**When Ollama can't say** where the models are (an older Ollama, an unusual
+setup), Prometheus says so instead of guessing quietly — every start, in the
+status line: it reads
+"Ollama didn't say whether it uses the graphics card — full power until the
+replies' own speed says otherwise" (or low power straight away on a small
+processor with no graphics card). Then every reply's speed is measured: two
+replies in a row at processor speed (reading under 500 tokens a second, or
+writing under 25 — the graphics card does about 7,000 and 100) and, on
+*Automatic*, it switches to low power with a note saying why. It remembers
+this, so the next start begins in low power while Ollama still can't say. On
+*Full* it tells you instead of switching.
 
 ### Why replies are sometimes quick and sometimes slow
 Almost always: whether the AI fits on the graphics card. On the card it reads

@@ -34,6 +34,7 @@ def icon_line(name: str, text: str, object_name: str, tone: str = "text_muted",
     words.setWordWrap(True)
     lay.addWidget(words, 1)
     row.words = words
+    row.icon = ic
     return row
 
 

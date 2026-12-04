@@ -309,7 +309,7 @@ class TestDownloads(_InTemp):
                        "/countryInfo.txt": b"#info", "/featureCodes_en.txt": b"#codes",
                        "/IE.zip": zipped("IE.txt", country)})
         try:
-            s = self.bm.MapSettings(countries=["IE"])
+            s = self.bm.MapSettings(countries=["IE"], landmarks=False)
             with mock.patch.object(self.bm, "GEONAMES", srv.url + "/"):
                 self.assertEqual(self.bm.get_places(s), [])
             db = sqlite3.connect("map/locations.db")
@@ -319,6 +319,63 @@ class TestDownloads(_InTemp):
             self.assertEqual(self.bm.find_place("macroom")["country"], "IE")
             self.assertEqual(self.bm.country_at(51.95, -9.1), "IE")
             self.assertFalse(os.path.exists("map/_downloads/IE.zip"))      # zip deleted once unpacked
+        finally:
+            srv.close()
+
+    def test_natural_landmarks_worldwide(self):
+        """Owner, 2026-12-04: springs, wells, peaks, passes, caves… everywhere (measured: 787,864, 105 MB)."""
+        def row(gid, name, lat, lon, code, cc, pop=0, elev=""):
+            return "\t".join([str(gid), name, name, "", str(lat), str(lon), "X", code, cc, "", "", "", "", "",
+                              str(pop), elev, "", "Europe/Dublin", "2024-01-01"])
+        world = "\n".join([row(1, "Cork", 51.898, -8.471, "PPLA", "IE", 125000),          # a town: not a landmark
+                           row(2, "Tobar Mhuire", 51.91, -9.0, "SPNG", "IE"),
+                           row(3, "Carrauntoohil", 52.0, -9.74, "MT", "IE", elev="1038"),
+                           row(4, "Torc Waterfall", 52.0, -9.5, "FLLS", "IE"),
+                           row(5, "Ballagh Pass", 51.97, -9.6, "PASS", "IE"),
+                           row(6, "Hill of Nothing", 52.1, -9.2, "HLL", "IE"),            # hills left out
+                           row(7, "A stream", 52.1, -9.2, "STM", "IE")]) + "\n"
+        cities = row(1, "Cork", 51.898, -8.471, "PPLA", "IE", 125000) + "\n"
+
+        def zipped(name, text):
+            b = io.BytesIO()
+            with zipfile.ZipFile(b, "w") as z:
+                z.writestr(name, text)
+            return b.getvalue()
+        srv = _Server({"/cities1000.zip": zipped("cities1000.txt", cities), "/countryInfo.txt": b"#",
+                       "/featureCodes_en.txt": b"#", "/allCountries.zip": zipped("allCountries.txt", world)})
+        try:
+            with mock.patch.object(self.bm, "GEONAMES", srv.url + "/"):
+                self.assertEqual(self.bm.get_places(self.bm.MapSettings()), [])
+            self.assertTrue(os.path.exists("map/geonames/landmarks.txt.gz"))            # kept, small
+            self.assertFalse(os.path.exists("map/_downloads/allCountries.zip"))         # the big one isn't
+            db = sqlite3.connect("map/locations.db")
+            got = dict(db.execute("SELECT name, feature FROM locations").fetchall())
+            db.close()
+            self.assertEqual(got, {"Cork": "PPLA", "Tobar Mhuire": "SPNG", "Carrauntoohil": "MT",
+                                   "Torc Waterfall": "FLLS", "Ballagh Pass": "PASS"})
+            # the map draws them as landmarks, never as town names
+            from core.app import map_layers
+            from pathlib import Path as _P
+            marks = map_layers.Landmarks(_P("map")).visible(-10, 51.5, -8, 52.5, 11)
+            self.assertEqual({m[0] for m in marks}, {"Tobar Mhuire", "Carrauntoohil", "Torc Waterfall", "Ballagh Pass"})
+            self.assertEqual({m[0]: m[3] for m in marks}["Carrauntoohil"], "summit")
+            self.assertEqual(map_layers.Landmarks(_P("map")).visible(-10, 51.5, -8, 52.5, 6), [])   # zoomed out
+            towns = map_layers.Places(_P("map")).visible(-10, 51.5, -8, 52.5, 12)
+            self.assertEqual([t[0] for t in towns], ["Cork"])
+            # nearest landmarks and the AI's map context
+            from core.app import map_engine
+            with mock.patch.object(map_engine, "MAP_DIR", _P("map")):
+                e = map_engine.MapEngine()
+                near = e.nearby_landmarks(52.0, -9.73)
+                self.assertEqual(near[0]["name"], "Carrauntoohil")
+                self.assertEqual(map_engine.describe_landmark(near[0]),
+                                 "Carrauntoohil (mountain, 1,038 m) — 0.7 km west")
+                ctx = e.context_for_prompt(52.0, -9.73, with_weather=False)
+                self.assertIn("Nearest water on the map: Torc Waterfall (waterfall)", ctx)
+                self.assertIn("High ground and passes nearby: Carrauntoohil", ctx)
+            self.assertIn("Natural landmarks (worldwide)", dict(self.bm.estimate(self.bm.MapSettings())))
+            self.assertNotIn("Natural landmarks (worldwide)",
+                             dict(self.bm.estimate(self.bm.MapSettings(landmarks=False))))
         finally:
             srv.close()
 

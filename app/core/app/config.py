@@ -48,6 +48,9 @@ class Config:
     # power_last = the last automatic choice, so the notice only shows when it changes.
     power_mode: str = "auto"
     power_last: str = ""
+    # Replies were measured at processor speed while Ollama couldn't say where the
+    # model runs → Automatic stays in low power until Ollama confirms the card
+    power_slow_seen: bool = False
 
     # After a reply, let the librarian notice things you said about yourself
     # (each one waits in the Review tab until you accept it)

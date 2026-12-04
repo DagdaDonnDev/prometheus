@@ -934,7 +934,10 @@ class MainWindow(QMainWindow):
             from core.app import hardware
             try:
                 hw = hardware.detect()
-                mode, why = hardware.recommend(hw, hardware.ollama_on_gpu(self.llm.base_url))
+                on_gpu = hardware.ollama_on_gpu(self.llm.base_url)
+                mode, why = hardware.recommend(hw, on_gpu, self.config.power_slow_seen)
+                if on_gpu is True:
+                    self.config.power_slow_seen = False       # Ollama confirms the card: start afresh
                 self._power_bridge.decided.emit(mode, why, hw.summary())
             except Exception:
                 pass
@@ -977,6 +980,13 @@ class MainWindow(QMainWindow):
                         f"Full mode is on — {why}. Settings → Model → Performance to change it.")
                 self.chat_view.add_note(note)
                 self._say(note, 12000)
+                return
+        # Step 4: full power on a guess (Ollama couldn't say where the models
+        # are) is said every start, in the status line — never silently
+        # (review, 2026-12-04). Replies' speed may still switch it (_gpu_measured)
+        from core.app import hardware
+        if tell and cfg.power_mode == "auto" and chosen == "full" and why.startswith(hardware.UNSURE):
+            self._say(f"💡 Full power — {why}", 12000)
 
     def _apply_power_limits(self):
         """Library passages per answer: 2 shorter ones in low power, else as set."""
@@ -1621,30 +1631,53 @@ class MainWindow(QMainWindow):
         After a reply, on a thread: is the speaker all on the graphics card?
         If part of it runs on the processor, say so — once per change, not after
         every reply (owner, 2026-12-04: "why is the models sometimes fast and
-        sometimes not").
+        sometimes not"). The reply's own speed is judged too, so it works when
+        Ollama can't say where the model is (older Ollama, odd backends).
         """
         import threading
         from core.app import hardware
         url, model = self.llm.base_url, self.config.speaker_model
+        slow, how = hardware.speed_verdict(getattr(self.llm, "last_stats", None))
         if not hasattr(self, "_gpu_bridge"):
             self._gpu_bridge = _GpuBridge()
             self._gpu_bridge.measured.connect(self._gpu_measured)
 
         def work():
             share = hardware.gpu_share(url, model)
-            if share is not None:
-                self._gpu_bridge.measured.emit(share)
+            self._gpu_bridge.measured.emit(-1.0 if share is None else share, -1 if slow is None else int(slow), how)
         threading.Thread(target=work, daemon=True).start()
 
-    def _gpu_measured(self, share: float):
+    def _gpu_measured(self, share: float, slow: int, how: str):
+        """
+        share −1 = Ollama couldn't say; slow −1 = too short to judge.
+        Step 1: part of it off the card (Ollama says) → say so, once per change
+        Step 2: Ollama silent or partly off, and two slow replies in a row →
+                on Automatic, low power (with the chat note saying why); else say it
+        """
         from core.app import hardware
-        was = getattr(self, "_gpu_share", None)
-        self._gpu_share = share
-        bad, used_to_be_bad = share < 0.95, was is not None and was < 0.95
-        if bad and (not used_to_be_bad or abs(share - was) > 0.15):
-            self._say(hardware.slow_note(share, had_card=bool(getattr(self.config, "hardware_summary", ""))), 20000)
-        elif not bad and used_to_be_bad:
-            self._say("✓ The AI is back on the graphics card", 6000)
+        known = share >= 0
+        if known:
+            was = getattr(self, "_gpu_share", None)
+            self._gpu_share = share
+            bad, used_to_be_bad = share < 0.95, was is not None and was < 0.95
+            if bad and (not used_to_be_bad or abs(share - was) > 0.15):
+                self._say(hardware.slow_note(share, had_card=bool(getattr(self.config, "hardware_summary", ""))),
+                          20000)
+            elif not bad and used_to_be_bad:
+                self._say("✓ The AI is back on the graphics card", 6000)
+        if slow < 0:
+            return
+        self._slow_in_a_row = (getattr(self, "_slow_in_a_row", 0) + 1) if slow else 0
+        if self._slow_in_a_row < 2 or (known and share >= 0.95) or getattr(self, "_told_slow", False):
+            return
+        self._told_slow = True
+        why = f"replies are running at processor speed ({how})"
+        self.config.power_slow_seen = True
+        if self.config.power_mode == "auto" and not getattr(self.config, "low_power_active", False):
+            self._apply_power("low", why, getattr(self.config, "hardware_summary", ""))
+        else:
+            self._say(f"⚠ {why[0].upper() + why[1:]}. Settings › Model › Performance can switch to "
+                      "Low power for leaner, quicker answers.", 20000)
 
     def _notice_facts(self, text: str):
         """
@@ -2064,8 +2097,9 @@ class _NoticeBridge(QObject):
 
 
 class _GpuBridge(QObject):
-    """How much of the speaker is on the graphics card (0–1), from a thread."""
-    measured = Signal(float)
+    """How much of the speaker is on the graphics card (0–1, −1 unknown), whether
+    the reply was slow (1/0, −1 can't tell) and how fast, from a thread."""
+    measured = Signal(float, int, str)
 
 
 class _PowerBridge(QObject):

@@ -110,6 +110,18 @@ class LocationInfoPanel(QFrame):
             setattr(self, attr, row)
             layout.addWidget(row)
 
+        # Natural landmarks nearby: water first, then peaks, passes, caves…
+        self._near_head = QLabel("Nearby")
+        self._near_head.setObjectName("groupHeading")
+        self._near_head.hide()
+        layout.addWidget(self._near_head)
+        self._near_rows = []
+        for _ in range(6):
+            row = icon_line("droplet", "", "infoValue", "text_muted")
+            row.hide()
+            layout.addWidget(row)
+            self._near_rows.append(row)
+
         self._resources_lbl = QLabel("")
         self._resources_lbl.setObjectName("infoLabel")
         self._resources_lbl.setWordWrap(True)
@@ -166,6 +178,18 @@ class LocationInfoPanel(QFrame):
             words = (survival or {}).get(key, "")
             row.words.setText(words)
             row.setVisible(bool(words))
+
+        from core.app.map_engine import describe_landmark
+        marks = self.engine.nearby_landmarks(lat, lon)
+        self._near_head.setVisible(bool(marks))
+        icon_for = {"water": "droplet", "summit": "mountain", "pass": "mountain-snow", "other": "map-pin"}
+        from ui import icons as _icons
+        for row, mark in zip(self._near_rows, marks + [None] * len(self._near_rows)):
+            row.setVisible(mark is not None)
+            if mark is not None:
+                row.words.setText(describe_landmark(mark))
+                symbol = icon_for.get(mark["kind"], "map-pin")
+                _icons.label(row.icon, symbol, "text_muted", "button")
 
         if resources:
             res_lines = []

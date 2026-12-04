@@ -169,6 +169,7 @@ class Layers:
         self._fine_started = False
         self.on_fine_ready = None              # called (from the loading thread) once they're in
         self.places = Places(self.map_dir)
+        self.landmarks = Landmarks(self.map_dir)
 
     # Outlines for a zoom
     def outlines(self, z: int) -> Dict[str, Shapes]:
@@ -324,9 +325,15 @@ class Places:
         if self.db_path.exists():
             db = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
             try:
+                # Towns only: springs, peaks… have their own layer (Landmarks).
+                # A big area → find them by population (few places have millions;
+                # by position it walked ~960k rows: 230 ms a redraw); a small one → by position
+                big = (north - south) * (east - west) > 50
+                lat, lon = ("+lat", "+lon") if big else ("lat", "lon")
                 rows = db.execute(
-                    "SELECT name, lon, lat, population, feature FROM locations WHERE lat BETWEEN ? AND ? "
-                    "AND lon BETWEEN ? AND ? AND population >= ? ORDER BY population DESC LIMIT ?",
+                    f"SELECT name, lon, lat, population, feature FROM locations WHERE {lat} BETWEEN ? AND ? "
+                    f"AND {lon} BETWEEN ? AND ? AND population >= ? AND feature LIKE 'PPL%' "
+                    "ORDER BY population DESC LIMIT ?",
                     (south, north, west, east, need, limit)).fetchall()
             finally:
                 db.close()
@@ -335,6 +342,65 @@ class Places:
                  if west <= t[1] <= east and south <= t[2] <= north and t[3] >= need]
         towns.sort(key=lambda t: -t[3])
         return towns[:limit]
+
+
+# ── Natural landmarks (springs, wells, peaks, passes, caves…) ──────────────
+#
+# In map/locations.db with the towns (tools/bootstrap_map.py, GeoNames).
+# Shown from LANDMARKS_FROM_ZOOM, named from NAMES_FROM_ZOOM.
+
+LANDMARK_KINDS = {
+    "water": {"SPNG", "SPNS", "SPNT", "WLL", "WLLS", "WTRH", "FLLS", "OAS", "GYSR"},
+    "summit": {"PK", "PKS", "MT", "MTS", "VLC"},
+    "pass": {"PASS"},
+    "other": {"GLCR", "GRGE", "CNYN", "CAVE", "SINK"},
+}
+LANDMARK_WORDS = {
+    "SPNG": "spring", "SPNS": "sulphur spring", "SPNT": "hot spring", "WLL": "well", "WLLS": "wells",
+    "WTRH": "waterhole", "FLLS": "waterfall", "OAS": "oasis", "GYSR": "geyser", "PK": "peak", "PKS": "peaks",
+    "MT": "mountain", "MTS": "mountains", "VLC": "volcano", "PASS": "pass", "GLCR": "glacier", "GRGE": "gorge",
+    "CNYN": "canyon", "CAVE": "cave", "SINK": "sinkhole",
+}
+LANDMARKS_FROM_ZOOM = 9
+NAMES_FROM_ZOOM = 11
+
+
+def landmark_kind(feature: str) -> str:
+    for kind, codes in LANDMARK_KINDS.items():
+        if feature in codes:
+            return kind
+    return ""
+
+
+def _codes(kinds) -> str:
+    return ",".join(f"'{c}'" for k in kinds for c in sorted(LANDMARK_KINDS[k]))
+
+
+class Landmarks:
+    def __init__(self, map_dir: Path = MAP_DIR):
+        self.db_path = Path(map_dir) / "locations.db"
+
+    def visible(self, west, south, east, north, zoom: float, limit: int = 300):
+        """[(name, lon, lat, kind, elevation)] in the box: water first, then the highest ground."""
+        if zoom < LANDMARKS_FROM_ZOOM or not self.db_path.exists():
+            return []
+        db = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
+        try:
+            box = (south, north, west, east)
+            # "+feature": look up the area by its latitude index — left to itself SQLite
+            # chose the feature index and walked every mountain in the world (139 ms → 1 ms)
+            water = db.execute(
+                f"SELECT name, lon, lat, feature, elevation FROM locations WHERE lat BETWEEN ? AND ? "
+                f"AND lon BETWEEN ? AND ? AND +feature IN ({_codes(['water'])}) LIMIT ?", box + (limit // 2,)).fetchall()
+            land = db.execute(
+                f"SELECT name, lon, lat, feature, elevation FROM locations WHERE lat BETWEEN ? AND ? "
+                f"AND lon BETWEEN ? AND ? AND +feature IN ({_codes(['summit', 'pass', 'other'])}) "
+                f"ORDER BY elevation DESC LIMIT ?", box + (limit - len(water),)).fetchall()
+        except sqlite3.Error:
+            return []
+        finally:
+            db.close()
+        return [(place_name(n), lon, lat, landmark_kind(f), e or 0) for n, lon, lat, f, e in water + land]
 
 
 def summary(map_dir: Path = MAP_DIR) -> str:

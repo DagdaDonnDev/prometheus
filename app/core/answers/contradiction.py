@@ -81,8 +81,12 @@ class ContradictionDetector:
     def _check_pair(self, text_a: str, text_b: str) -> Optional[str]:
         """One says X, the other says the opposite (and neither says both)."""
         for pos_pat, neg_pat in OPPOSING_PAIRS:
-            a_pos, a_neg = re.search(pos_pat, text_a), re.search(neg_pat, text_a)
-            b_pos, b_neg = re.search(pos_pat, text_b), re.search(neg_pat, text_b)
+            # The plain word is looked for with the negated phrases taken out:
+            # "boil" also matches inside "do not boil", so "boil it" against
+            # "do not boil it" looked like the second said both and was let
+            # through (found 2026-12-04 testing the gates together)
+            a_pos, a_neg = re.search(pos_pat, re.sub(neg_pat, " ", text_a)), re.search(neg_pat, text_a)
+            b_pos, b_neg = re.search(pos_pat, re.sub(neg_pat, " ", text_b)), re.search(neg_pat, text_b)
             if a_pos and not a_neg and b_neg and not b_pos:
                 return f"one says '{a_pos.group(0)}', another says '{b_neg.group(0)}'"
             if a_neg and not a_pos and b_pos and not b_neg:

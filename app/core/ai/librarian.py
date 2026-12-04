@@ -425,27 +425,67 @@ def best_part(text: str, message: str, words: int) -> str:
     return from_heading(text, message, words) or trim_passage(text, message, words)
 
 
-def steps_block(passages: List[Tuple[str, str]], message: str, words: int = 170) -> str:
+_STEP_MARKS = re.compile(r"(?:^|\s)(?:\d{1,2}[.)]|[-•*]|step\s+\d+)\s+[A-Za-z]", re.I)
+_SEQUENCE = re.compile(r"\b(first|then|next|after that|afterwards|finally|once|until|repeat)\b", re.I)
+
+
+def gives_steps(text: str) -> bool:
+    """Does this stretch actually lay out steps — at least two numbered or
+    bulleted items, or "first… then…" prose with three or more of them?"""
+    return len(_STEP_MARKS.findall(text or "")) >= 2 or len(_SEQUENCE.findall(text or "")) >= 3
+
+
+def steps_part(text: str, message: str, words: int) -> Tuple[str, str]:
     """
-    A how-to question: the books' own text — the section whose heading names
-    it (from_heading), else from the line that matches onward
-    (core/answers/confidence.trim_passage) — so the steps stay complete and
-    in order. The librarian's summary of them lost steps and mixed books
-    (the owner's bench: soap with lemon juice and no lye). The first passage
-    gets half as many words again: the bench's lye steps were cut after step 2.
+    The part of a passage a how-to reads, and where it came from:
+      "heading"  the section whose heading names the subject (from_heading)
+      "lines"    else the stretch from the best-matching line (trim_passage),
+                 which does lay out steps
+      "mention"  that stretch only mentions the subject — no steps in it
     """
     from core.answers.confidence import trim_passage
-    parts = []
+    part = from_heading(text, message, words)
+    if part:
+        return part, "heading"
+    part = trim_passage(text, message, words)
+    return part, ("lines" if gives_steps(part) else "mention")
+
+
+STEPS_LEAD = ("The steps as the books give them — give them in order in your own words, keep amounts, "
+              "times and temperatures exactly. Only the steps for what they asked: stop where the book "
+              "moves on to the next job. Use only what is written below: if it doesn't give the steps, "
+              "say what it does say and that your library doesn't have the full steps — never fill "
+              "gaps from memory. ")
+NO_STEPS_LEAD = ("The books mention this but do NOT give the steps for it. Say what they do say, in a "
+                 "sentence or two, and that your library doesn't have the steps. Don't give any steps or "
+                 "numbered list of your own — a made-up method is worse than none. ")
+
+
+def steps_block(passages: List[Tuple[str, str]], message: str, words: int = 170,
+                report: Optional[list] = None) -> str:
+    """
+    A how-to question: the books' own text — the section whose heading names
+    it, else from the line that matches onward — so the steps stay complete
+    and in order. The librarian's summary of them lost steps and mixed books
+    (the owner's bench: soap with lemon juice and no lye). The first passage
+    gets half as many words again: the bench's lye steps were cut after step 2.
+
+    When no passage actually lays out steps (only mentions the subject), the
+    speaker is TOLD so, instead of trusting it to notice: with one sentence
+    on a bow drill a 4B speaker made up seven steps ("melt the wood"). Review,
+    2026-12-04: "that transition is where a 4B model will hallucinate".
+    `report` gets one "heading" / "lines" / "mention" per passage.
+    """
+    parts, hows = [], []
     for n, (label, text) in enumerate(passages):
         room = words * 3 // 2 if n == 0 else words
-        parts.append(f"[{label}] {best_part(text, message, room)}")
-    # Real-model bench: with only a sentence on a bow drill it made up seven
-    # steps ("melt the wood"), and soap got "coconut oil" from its own memory
-    return ("The steps as the books give them — give them in order in your own words, keep amounts, "
-            "times and temperatures exactly. Only the steps for what they asked: stop where the book "
-            "moves on to the next job. Use only what is written below: if it doesn't give the steps, "
-            "say what it does say and that your library doesn't have the full steps — never fill "
-            "gaps from memory. " + NO_LINKS + ":\n" + "\n\n".join(parts))
+        part, how = steps_part(text, message, room)
+        parts.append(f"[{label}] {part}")
+        hows.append(how)
+    if report is not None:
+        report.extend(hows)
+    lead = NO_STEPS_LEAD if hows and all(h == "mention" for h in hows) else STEPS_LEAD
+    return lead + NO_LINKS + ":\n" + "\n\n".join(parts)
 
 
 def loose_block(passages: List[Tuple[str, str]], message: str, words: int = 110) -> str:

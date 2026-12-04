@@ -169,16 +169,61 @@ def slow_note(share: Optional[float], had_card: bool = True) -> str:
 
 # ── Step 3 ──────────────────────────────────────────────────────────────────
 
-def recommend(hw: Hardware, on_gpu: Optional[bool]) -> Tuple[str, str]:
-    """("full" | "low", why — one plain sentence)."""
+UNSURE = "Ollama didn't say whether it uses"     # every reason that's a judgement starts so
+
+def recommend(hw: Hardware, on_gpu: Optional[bool], slow_seen: bool = False) -> Tuple[str, str]:
+    """
+    ("full" | "low", why — one plain sentence).
+    on_gpu None = Ollama couldn't say. slow_seen = replies were measured at
+    processor speed before (config.power_slow_seen) — then low power, rather
+    than guessing full again every start.
+    """
     if hw.ram_gb and hw.ram_gb < 7:
         return "low", f"this computer has {hw.ram_gb:.0f} GB of memory"
     if on_gpu is False:
         return "low", "the AI is running on the processor (no graphics card Ollama can use)"
     if on_gpu is True:
         return "full", "the AI is running on the graphics card"
-    # Ollama couldn't say — judge from the parts
+    # Ollama couldn't say — judge from what was measured, else the parts, and
+    # SAY it's a judgement (review, 2026-12-04: "silently slower than
+    # promised"). The replies' own speed (speed_verdict) settles it after the
+    # first couple of answers.
+    if slow_seen:
+        return "low", ("replies ran at processor speed last time, and Ollama doesn't say whether it "
+                       "uses the graphics card")
     if not hw.gpu_name and (hw.is_arm or (hw.cores and hw.cores < 6)):
-        return "low", "there's no graphics card and the processor is " + \
+        return "low", UNSURE + " a graphics card; there's none and the processor is " + \
             ("an ARM chip" if hw.is_arm else f"{hw.cores}-core")
-    return "full", "this computer looks fast enough"
+    return "full", (UNSURE + " the graphics card — full power until the replies' "
+                    "own speed says otherwise")
+
+
+# Measured on the owner's PC (2026-12-03/04): on the RTX 5070 the prompt was read
+# at ~7,000 tokens a second and the reply written at ~100; on the processor,
+# 60–200 and 17 (the 44-second reply). These sit well between the two.
+SLOW_READING = 500       # tokens a second, judged on prompts of 300+ tokens
+SLOW_WRITING = 25        # tokens a second, judged on replies of 30+ tokens
+
+
+def speed_verdict(stats: Optional[dict]) -> Tuple[Optional[bool], str]:
+    """
+    (slow?, how fast in words) from one reply's timings — whatever Ollama
+    says (or can't say) about where the model is. (None, "") when the reply
+    was too short to judge.
+    """
+    if not stats:
+        return None, ""
+    read_n, read_ms = int(stats.get("prompt_tokens", 0) or 0), float(stats.get("prompt_eval_ms", 0) or 0)
+    gen_n, gen_ms = int(stats.get("gen_tokens", 0) or 0), float(stats.get("gen_ms", 0) or 0)
+    verdicts, words = [], []
+    if read_n >= 300 and read_ms > 0:
+        rate = read_n / (read_ms / 1000)
+        verdicts.append(rate < SLOW_READING)
+        words.append(f"reading {rate:,.0f} tokens a second")
+    if gen_n >= 30 and gen_ms > 0:
+        rate = gen_n / (gen_ms / 1000)
+        verdicts.append(rate < SLOW_WRITING)
+        words.append(f"writing {rate:,.0f}")
+    if not verdicts:
+        return None, ""
+    return any(verdicts), ", ".join(words)

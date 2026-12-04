@@ -70,6 +70,8 @@ class QueryTrace:
 
     # Layer 4: Decision gate
     gate_mode:      str = ""
+    contradiction:  str = ""    # what two passages disagreed about ("one says 'boil', another…")
+    steps_from:     str = ""    # how-to answers: where the steps came from (see librarian.steps_block)
     worst_case:     bool = False
     clarify_triggered: bool = False
     risk_domains:   List[str] = field(default_factory=list)
@@ -329,6 +331,10 @@ def print_recent(n: int = 10):
             print(f"            librarian found: {t.librarian_text}")
         if getattr(t, "recall", ""):
             print(f"            from earlier in the chat: {t.recall}")
+        if t.contradiction:
+            print(f"            passages disagree: {t.contradiction}")
+        if t.steps_from:
+            print(f"            steps from: {t.steps_from}")
         if t.librarian_stats:
             print(f"            librarian time: {t.librarian_stats}")
         if t.response_text:

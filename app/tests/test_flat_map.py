@@ -114,9 +114,13 @@ class TestLayers(unittest.TestCase):
         db.execute("CREATE TABLE locations (id INTEGER, name TEXT, lat REAL, lon REAL, feature TEXT, country TEXT,"
                    " population INTEGER, elevation INTEGER, timezone TEXT)")
         db.execute("INSERT INTO locations VALUES (1,'Tobar',53.3,-6.4,'SPNG','IE',0,0,'')")
+        db.execute("INSERT INTO locations VALUES (2,'Naas',53.2,-6.66,'PPLA','IE',21000,0,'')")
         db.commit()
         db.close()
-        self.assertEqual([p[0] for p in places.visible(-7, 53, -6, 54, zoom=12)], ["Tobar"])
+        # GeoNames' list wins; only towns are written as place names (2026-12-04) —
+        # a spring is a landmark, drawn by its own layer
+        self.assertEqual([p[0] for p in places.visible(-7, 53, -6, 54, zoom=12)], ["Naas"])
+        self.assertEqual([m[0] for m in map_layers.Landmarks(self.dir).visible(-7, 53, -6, 54, 12)], ["Tobar"])
 
     def test_the_close_up_comes_from_openstreetmap_when_zoomed_in(self):
         from core.app import map_heights, map_layers

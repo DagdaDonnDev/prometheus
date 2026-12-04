@@ -21,6 +21,24 @@ MAP_DIR = Path("map")
 
 # ── Data classes ───────────────────────────────────────────────────────────
 
+def _toward(lat1, lon1, lat2, lon2) -> str:
+    """Which way from the first spot to the second: north, north-east, …"""
+    import math
+    y = math.sin(math.radians(lon2 - lon1)) * math.cos(math.radians(lat2))
+    x = (math.cos(math.radians(lat1)) * math.sin(math.radians(lat2))
+         - math.sin(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.cos(math.radians(lon2 - lon1)))
+    bearing = (math.degrees(math.atan2(y, x)) + 360) % 360
+    return ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"][
+        int((bearing + 22.5) // 45) % 8]
+
+
+def describe_landmark(f: Dict) -> str:
+    """'Carrauntoohil (peak, 1,038 m) — 4.5 km south'."""
+    what = f["what"] + (f", {f['height']:,} m" if f["kind"] == "summit" and f["height"] > 0 else "")
+    where = f"{f['km']:.1f} km {f['toward']}" if f["km"] >= 0.1 else "right here"
+    return (f"{f['name']} ({what})" if f["name"] else what.capitalize()) + f" — {where}"
+
+
 def _fold(text: str) -> str:
     """Lower case without accents: "São Paulo" → "sao paulo"."""
     import unicodedata
@@ -321,6 +339,47 @@ class MapEngine:
         self._natural_earth_towns()
         return getattr(self, "_ne_countries", {}) or {}
 
+    def nearby_landmarks(self, lat: float, lon: float, km: float = 15, limit: int = 6) -> List[Dict]:
+        """
+        Natural landmarks near a spot, nearest first: [{name, kind, what,
+        height, km, toward}] — what = "spring", toward = "north-west". The
+        nearest water is always included if there's any within 30 km.
+        """
+        if not self._locations_db:
+            return []
+        from core.app.map_layers import LANDMARK_KINDS, LANDMARK_WORDS, landmark_kind, place_name
+        import math
+
+        def around(radius, codes, n):
+            dlat = radius / 111.0
+            dlon = radius / (111.0 * max(0.05, math.cos(math.radians(lat))))
+            marks = ",".join(f"'{c}'" for c in codes)
+            try:
+                return self._locations_db.execute(
+                    f"SELECT name, lat, lon, feature, elevation FROM locations WHERE lat BETWEEN ? AND ? "
+                    f"AND lon BETWEEN ? AND ? AND +feature IN ({marks}) LIMIT ?",
+                    (lat - dlat, lat + dlat, lon - dlon, lon + dlon, n)).fetchall()
+            except Exception:
+                return []
+        every = set().union(*LANDMARK_KINDS.values())
+        rows = list(around(km, every, 2000))
+        if not any(r["feature"] in LANDMARK_KINDS["water"] for r in rows):
+            rows += around(30, LANDMARK_KINDS["water"], 500)
+        found, seen = [], set()
+        for r in rows:
+            if r[0] in seen:
+                continue
+            d = self._haversine(lat, lon, r["lat"], r["lon"])
+            found.append({"name": place_name(r["name"]), "kind": landmark_kind(r["feature"]),
+                          "what": LANDMARK_WORDS.get(r["feature"], r["feature"].lower()),
+                          "height": r["elevation"] or 0, "km": d, "toward": _toward(lat, lon, r["lat"], r["lon"])})
+        found.sort(key=lambda f: f["km"])
+        out = found[:limit]
+        water = next((f for f in found if f["kind"] == "water"), None)
+        if water and water not in out:
+            out = out[:limit - 1] + [water]
+        return out
+
     def has_place_list(self) -> bool:
         return self._locations_db is not None
 
@@ -495,6 +554,15 @@ class MapEngine:
         if resources:
             for category, names in list(resources.items())[:3]:
                 lines.append(f"Nearby {category}: {', '.join(names[:2])}")
+
+        # Natural landmarks: the nearest water and high ground, with distance and direction
+        marks = self.nearby_landmarks(lat, lon, km=15, limit=6)
+        water = [describe_landmark(f) for f in marks if f["kind"] == "water"][:2]
+        high = [describe_landmark(f) for f in marks if f["kind"] in ("summit", "pass")][:2]
+        if water:
+            lines.append("Nearest water on the map: " + "; ".join(water))
+        if high:
+            lines.append("High ground and passes nearby: " + "; ".join(high))
 
         # The weather: this month's normal, sun and moon, and anything reported
         if with_weather:

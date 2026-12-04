@@ -330,6 +330,36 @@ class QueryPipeline:
 
     # ── Steps 2–10 ─────────────────────────────────────────────────────────
 
+    def decide(self, user_input: str, tab_id: str, top_score: int, suff, has_contradiction: bool,
+               intent=None):
+        """
+        The four checks together → the answer's mode (DIRECT, CAUTIOUS, …):
+          Step 1: the decision gate, from the top confidence score, how many
+                  sources, and the sufficiency verdict (conflict / complete)
+          Step 2: sufficiency can only tighten it (WEAK → at least CAUTIOUS,
+                  NONE / CONFLICTING → SAFE_MODE; emergencies never downgraded)
+          Step 3: passages that say opposite things are never answered DIRECT —
+                  the gate only heard about conflict from the sufficiency check
+                  (a spread in scores), so plenty of good sources that disagreed
+                  went through direct (found 2026-12-04 testing them together)
+        tests/test_gates_together.py holds every combination to this.
+        """
+        verdict = suff.verdict.value
+        plan = self.gate.evaluate(
+            query=user_input,
+            tab_id=tab_id,
+            confidence_score=top_score,
+            sources_found=suff.chunk_count,
+            sources_conflict=verdict == "CONFLICTING",
+            context_complete=verdict == "SUFFICIENT",
+        )
+        override = self.sufficiency.gate_mode_override(suff, plan.mode.value, intent=intent)
+        if override:
+            plan.mode = ResponseMode(override)
+        if has_contradiction and plan.mode == ResponseMode.DIRECT:
+            plan.mode = ResponseMode.CAUTIOUS
+        return plan
+
     def prepare_knowledge(self, tab, user_input: str,
                           routing_plan: RoutingPlan, trace=None, progress=None) -> PreparedAnswer:
         """
@@ -438,20 +468,11 @@ class QueryPipeline:
                 desc, raw_chunks
             )
 
-        # Step 5: decision gate, then let sufficiency tighten the mode
-        plan = self.gate.evaluate(
-            query=user_input,
-            tab_id=tab.id,
-            confidence_score=scores.get("top_score", 75),
-            sources_found=suff.chunk_count,
-            sources_conflict=verdict == "CONFLICTING",
-            context_complete=verdict == "SUFFICIENT",
-        )
-        override = self.sufficiency.gate_mode_override(
-            suff, plan.mode.value, intent=routing_plan.intent
-        )
-        if override:
-            plan.mode = ResponseMode(override)
+        # Step 5: decision gate, then sufficiency and contradiction tighten the mode
+        plan = self.decide(user_input, tab.id, scores.get("top_score", 75), suff,
+                           has_contradiction, routing_plan.intent)
+        if trace:
+            trace.contradiction = desc or ""
         if trace:
             trace.gate_mode           = plan.mode.value
             trace.worst_case          = plan.worst_case_assumed
@@ -576,11 +597,15 @@ class QueryPipeline:
             if len(books) == 2 and weighted_share(about, books[1][3], weights) < \
                     0.8 * weighted_share(about, books[0][3], weights):
                 books = books[:1]
-            knowledge_context = steps_block([(c[2], c[3]) for c in books], user_input, 110 if low else 170)
+            hows = []
+            knowledge_context = steps_block([(c[2], c[3]) for c in books], user_input, 110 if low else 170,
+                                            report=hows)
             shown = [c[1] for c in books]
             wiki_shown = []
             if trace:
                 trace.librarian_text = "(not asked — a how-to: the steps are read from the books directly)"
+                trace.steps_from = "; ".join(f"{c[2]}: {h}" for c, h in zip(books, hows)) + (
+                    " — told the books don't give the steps" if all(h == "mention" for h in hows) else "")
         elif use_librarian and candidates:
             if not on_subject:
                 # Nothing on the subject: don't ask it at all (saves ~0.5 s)
@@ -602,6 +627,9 @@ class QueryPipeline:
                     # are on the subject, so the speaker reads them itself
                     knowledge_context = loose_block([(c[2], c[3]) for c in on_subject], user_input)
 
+        if trace and routing_plan.intent == Intent.PROCEDURE and not trace.steps_from:
+            trace.steps_from = "no book passage on the subject — " + (
+                "the librarian read what there was" if on_subject else "nothing from the library")
         # Step 7e: pictures. Asked for one → the figure pages whose caption or
         # labels name the thing (find_pictures), not the page a text passage
         # happened to come from. Otherwise only pictures on the passages used.

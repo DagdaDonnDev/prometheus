@@ -31,7 +31,7 @@ from collections import OrderedDict
 
 import numpy as np
 from PySide6.QtCore import QObject, QPointF, QRectF, QRunnable, Qt, QThreadPool, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from core.app import map_layers
@@ -41,7 +41,8 @@ TILE = 256
 MAX_ZOOM = 15
 # What can be switched off on the Map screen: (key, words, icon)
 LAYERS = [("heights", "Heights", "mountain"), ("rivers", "Rivers", "waves"), ("lakes", "Lakes", "droplet"),
-          ("borders", "Borders", "flag"), ("ice", "Ice", "snowflake"), ("places", "Place names", "type")]
+          ("borders", "Borders", "flag"), ("ice", "Ice", "snowflake"), ("places", "Place names", "type"),
+          ("landmarks", "Landmarks", "mountain-snow")]
 # Contour spacing (metres) by zoom, for the wireframe: (from zoom, every)
 CONTOURS = [(0, 1000), (4, 500), (6, 250), (8, 100), (10, 50), (12, 20)]
 CACHE_TILES = 160            # ~40 MB of finished tiles kept
@@ -506,8 +507,9 @@ class FlatMap(QWidget):
                         p.drawImage(target, old, part)
         if self.show_grid:
             self._draw_grid(p)
-        if self._shows("places"):
-            self._draw_places(p)
+        taken = self._draw_places(p) if self._shows("places") else []
+        if self._shows("landmarks"):
+            self._draw_landmarks(p, taken)
         self._draw_marker(p)
         self._draw_scale(p)
         if self.zoom >= map_layers.LOCAL_FROM_ZOOM and self.layers.has_local():
@@ -593,6 +595,67 @@ class FlatMap(QWidget):
                 p.setBrush(Qt.NoBrush)
                 p.drawPath(outline)
                 p.fillPath(outline, text_col)
+        return taken
+
+    def _draw_landmarks(self, p: QPainter, taken: list):
+        """
+        Springs, wells, waterfalls (blue drops), peaks and volcanoes (triangles),
+        passes (diamonds), caves, gorges, glaciers (squares) — from zoom 9,
+        named from zoom 11 where there's room (peaks with their height).
+        """
+        wx0, wy0 = self._to_world_at(0, 0)
+        wx1, wy1 = self._to_world_at(self.width(), self.height())
+        font = theme.qfont("caption")
+        fm = QFontMetrics(font)
+        halo = QColor(theme.color("bg"))
+        text_col = QColor(theme.color("text"))
+        marks = {"water": QColor(theme.branch(2)), "summit": QColor(theme.color("text_muted")),
+                 "pass": QColor(theme.color("accent")), "other": QColor(theme.color("text_faint"))}
+        named = self.zoom >= map_layers.NAMES_FROM_ZOOM
+        # Step 1: every symbol (each also keeps names off itself)
+        spots = []
+        for kx, ky in self._copies():
+            west, north = map_layers.to_lonlat(min(1.0, max(0.0, wx0 - kx)), min(1.0, max(0.0, wy0 - ky)))
+            east, south = map_layers.to_lonlat(min(1.0, max(0.0, wx1 - kx)), min(1.0, max(0.0, wy1 - ky)))
+            if east <= west or north <= south:
+                continue
+            for name, lon, lat, kind, height in self.layers.landmarks.visible(west, south, east, north, self.zoom):
+                wx, wy = [float(v) for v in map_layers.to_world(lon, lat)]
+                sx, sy = self._to_screen(wx + kx, wy + ky)
+                p.setPen(QPen(halo, 1.5))
+                p.setBrush(marks.get(kind, marks["other"]))
+                if kind == "summit":
+                    p.drawPolygon(QPolygonF([QPointF(sx, sy - 5), QPointF(sx - 4.5, sy + 3.5), QPointF(sx + 4.5, sy + 3.5)]))
+                elif kind == "pass":
+                    p.drawPolygon(QPolygonF([QPointF(sx, sy - 4), QPointF(sx + 4, sy), QPointF(sx, sy + 4), QPointF(sx - 4, sy)]))
+                elif kind == "water":
+                    p.drawEllipse(QPointF(sx, sy), 3.8, 3.8)
+                else:
+                    p.drawRect(QRectF(sx - 3.2, sy - 3.2, 6.4, 6.4))
+                spots.append((sx, sy, name, kind, height))
+        if not named:
+            return
+        symbols = [QRectF(sx - 5, sy - 5, 10, 10) for sx, sy, *_ in spots]
+        # Step 2: names where they cover no other name or symbol — water first, then the highest
+        for i, (sx, sy, name, kind, height) in enumerate(spots):
+            if not name:
+                continue
+            label = f"{name} {height:,} m" if kind == "summit" and height > 0 else name
+            w, h = fm.horizontalAdvance(label), fm.height()
+            rect = QRectF(sx + 6, sy - h / 2, w, h)
+            if rect.right() > self.width() - 4 or rect.top() < 2 or rect.bottom() > self.height() - 2:
+                continue
+            near = rect.adjusted(-3, -1, 3, 1)
+            if any(near.intersects(r) for r in taken) or \
+                    any(near.intersects(r) for j, r in enumerate(symbols) if j != i):   # (its own is beside it)
+                continue
+            taken.append(rect)
+            outline = QPainterPath()
+            outline.addText(QPointF(rect.left(), rect.top() + fm.ascent()), font, label)
+            p.setPen(_pen(halo, 3))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(outline)
+            p.fillPath(outline, text_col)
 
     def _draw_marker(self, p: QPainter):
         if not self.marker:

@@ -38,6 +38,8 @@ Settings (saved in map/map_settings.json, so a re-run remembers them):
   --local-heights N      close-up heights level (default 12, about 30 m)
   --countries IE,GB      GeoNames country files (default: your area's country)
   --no-local / --no-climate / --all-places   leave out, or add the 1.5 GB world list
+  --no-landmarks         leave out the natural landmarks (springs, wells, peaks,
+                         passes, caves, waterfalls… worldwide, ~105 MB)
 
   --list    what it would fetch and how big, with these settings
   --check   what's already here
@@ -49,6 +51,7 @@ Settings (saved in map/map_settings.json, so a re-run remembers them):
 
 import concurrent.futures
 import gzip
+import io
 import json
 import math
 import os
@@ -98,6 +101,7 @@ class MapSettings:
     local_osm: bool = True
     climate: bool = True
     all_places: bool = False
+    landmarks: bool = True              # springs, wells, peaks, passes, caves… worldwide (~105 MB)
 
     auto_level: Optional[int] = None               # the finest level that fits (worked out in main)
 
@@ -337,12 +341,69 @@ def pack_builtin(vector_dir: Path = VECTOR_DIR, out: Path = BUILTIN, step: float
 KEEP_FEATURES = {
     "PPL", "PPLA", "PPLA2", "PPLA3", "PPLA4", "PPLC", "PPLL", "PPLX", "PPLF",   # towns, villages, farms
     "SPNG", "SPNS", "WLL", "WLLS", "WTRH", "RSV", "DAM",     # springs, wells, waterholes, reservoirs
-    "STM", "STMI", "RV", "LK", "LKS", "PND", "PNDS", "WTRF", "CNL", "BAY", "COVE",
+    "STM", "STMI", "RV", "LK", "LKS", "PND", "PNDS", "FLLS", "CNL", "BAY", "COVE",
     "MT", "MTS", "PK", "PKS", "HLL", "HLLS", "RDGE", "PASS", "CLF", "VAL", "GRGE",
     "CAVE", "HUT", "SHLT", "BDG", "FRD", "RDJCT", "RD", "TRL",
     "FRST", "WOOD", "MOOR", "BOG", "MRSH", "DSRT", "ISL", "ISLS", "CAPE", "BCH",
     "HSP", "HSPC", "CH", "SCH", "PO", "PS", "RSTN", "ADM1", "ADM2", "AIRF", "AIRP",
 }
+
+
+# Natural landmarks worldwide, from GeoNames' world file (owner, 2026-12-04).
+# Measured on the real file: 787,864 of them, 105 MB in locations.db. Hills
+# (529k) and streams (992k) are left out on purpose — too many, too little use.
+LANDMARK_FEATURES = {
+    "SPNG", "SPNS", "SPNT", "WLL", "WLLS", "WTRH", "FLLS", "OAS", "GYSR",   # water
+    "PK", "PKS", "MT", "MTS", "VLC",                                        # summits
+    "PASS",                                                                 # passes
+    "GLCR", "GRGE", "CNYN", "CAVE", "SINK",                                 # the rest
+}
+LANDMARKS_FILE = "landmarks.txt.gz"           # just those lines, kept (compressed) for rebuilds
+LANDMARKS_ESTIMATE = 105_000_000 + 25_000_000
+
+
+def get_landmarks() -> List[str]:
+    """
+    Step 1: GeoNames' world file (423 MB zip; skipped if the 1.5 GB world list is here)
+    Step 2: only the landmark lines → map/geonames/landmarks.txt.gz
+    Step 3: the zip is deleted; build_locations_db adds them
+    """
+    out = MAP_DIR / "geonames" / LANDMARKS_FILE
+    if out.exists():
+        return []
+    out.parent.mkdir(parents=True, exist_ok=True)
+    whole = MAP_DIR / "geonames" / "allCountries.txt"
+    dest = DOWNLOADS / ALL_PLACES[0]
+    if not whole.exists():
+        print(f"  {ALL_PLACES[0]} (423 MB, only while it's sorted)")
+        try:
+            fetch(GEONAMES + ALL_PLACES[0], dest)
+        except ConnectionError as e:
+            print(f"    couldn't get it: {e}")
+            return ["landmarks"]
+    tmp = out.with_name(out.name + ".partial")
+    kept = 0
+    try:
+        if whole.exists():
+            source = open(whole, encoding="utf-8", errors="replace")
+        else:
+            z = zipfile.ZipFile(dest)
+            source = io.TextIOWrapper(z.open("allCountries.txt"), encoding="utf-8", errors="replace")
+        with source, gzip.open(tmp, "wt", encoding="utf-8") as w:
+            for line in source:
+                p = line.split("\t", 8)
+                if len(p) > 7 and p[7] in LANDMARK_FEATURES:
+                    w.write(line)
+                    kept += 1
+    except (OSError, zipfile.BadZipFile, KeyError) as e:
+        print(f"    couldn't read it: {e}")
+        tmp.unlink(missing_ok=True)
+        return ["landmarks"]
+    os.replace(tmp, out)
+    if dest.exists():
+        dest.unlink()
+    print(f"  landmarks: {kept:,}")
+    return []
 
 
 def get_places(settings: MapSettings) -> List[str]:
@@ -363,6 +424,8 @@ def get_places(settings: MapSettings) -> List[str]:
             failed.append(name)
             continue
         _unpack(dest, MAP_DIR / "geonames", only=(unpacked.name,))
+    if settings.landmarks:
+        failed += get_landmarks()
     build_locations_db()
     return failed
 
@@ -390,7 +453,7 @@ def build_locations_db(folder: Path = MAP_DIR / "geonames", db_path: Path = MAP_
     the kinds of place in KEEP_FEATURES (springs, wells, peaks, huts…).
     Rebuilt only when a source file is newer than the database.
     """
-    sources = sorted(p for p in folder.glob("*.txt")
+    sources = sorted(p for p in list(folder.glob("*.txt")) + list(folder.glob("*.txt.gz"))
                      if p.name not in ("countryInfo.txt", "featureCodes_en.txt"))
     if not sources:
         return 0
@@ -405,14 +468,16 @@ def build_locations_db(folder: Path = MAP_DIR / "geonames", db_path: Path = MAP_
     count = 0
     for src in sources:
         towns_only = src.name.startswith("cities")
-        with open(src, encoding="utf-8", errors="replace") as f:
+        keep = KEEP_FEATURES | LANDMARK_FEATURES
+        opener = gzip.open if src.suffix == ".gz" else open
+        with opener(src, "rt", encoding="utf-8", errors="replace") as f:
             rows = []
             for line in f:
                 p = line.rstrip("\n").split("\t")
                 if len(p) < 18:
                     continue
                 feature = p[7]
-                if not towns_only and feature not in KEEP_FEATURES:
+                if not towns_only and feature not in keep:
                     continue
                 try:
                     elevation = int(p[15]) if p[15] else (int(p[16]) if p[16] and p[16] != "-9999" else 0)
@@ -1013,6 +1078,8 @@ def estimate(settings: MapSettings) -> List[tuple]:
     if settings.all_places:
         places += ALL_PLACES[1] * 4
     parts.append(("Places", places))
+    if settings.landmarks:
+        parts.append(("Natural landmarks (worldwide)", LANDMARKS_ESTIMATE))
     level = settings.world_level()
     world = sum(LAND_TILES.get(z, 4 ** z) * PACKED_TILE.get(z, 30_000) for z in range(level + 1))
     parts.append((f"World heights (level {level})", world))
@@ -1079,6 +1146,8 @@ def describe(settings: MapSettings):
           "  close-up: none — the whole world at the same detail (--area PLACE adds one)")
     print(f"  GeoNames countries: {', '.join(settings.countries) or 'none yet'}"
           f"{' + the whole world list' if settings.all_places else ''}")
+    print("  natural landmarks: " + ("springs, wells, peaks, passes, caves… worldwide" if settings.landmarks
+                                     else "off (--landmarks to add)"))
     print("\nWhat it keeps on disk (estimates):")
     for name, size in estimate(settings):
         print(f"  {name:<34} {size / 1e6:8.0f} MB")
@@ -1099,6 +1168,13 @@ def show_check():
             rows = db.execute("SELECT z, COUNT(*) FROM tiles GROUP BY z ORDER BY z").fetchall()
             db.close()
             extra = " · " + ", ".join(f"level {z}: {n:,}" for z, n in rows)
+        if path.name == "locations.db":
+            db = sqlite3.connect(str(path))
+            marks = ",".join(f"'{f}'" for f in LANDMARK_FEATURES)
+            towns = db.execute("SELECT COUNT(*) FROM locations WHERE feature LIKE 'PPL%'").fetchone()[0]
+            lands = db.execute(f"SELECT COUNT(*) FROM locations WHERE feature IN ({marks})").fetchone()[0]
+            db.close()
+            extra = f" · {towns:,} towns, {lands:,} natural landmarks" + ("" if lands else " (not yet)")
         print(f"  ok {label}: {size / 1e6:.0f} MB{extra}")
 
 
@@ -1113,6 +1189,8 @@ def main(argv=None):
     ap.add_argument("--countries", help="GeoNames country codes, e.g. IE,GB")
     ap.add_argument("--no-local", action="store_true", help="no OpenStreetMap detail")
     ap.add_argument("--no-climate", action="store_true")
+    ap.add_argument("--no-landmarks", action="store_true", help="no springs, peaks, passes, caves…")
+    ap.add_argument("--landmarks", action="store_true", help="springs, peaks, passes, caves… (the default)")
     ap.add_argument("--all-places", action="store_true", help="also the 1.5 GB world list of every place")
     ap.add_argument("--only", help="comma list of: " + ", ".join(PARTS))
     ap.add_argument("--list", action="store_true", help="what it would fetch, and sizes")
@@ -1136,6 +1214,10 @@ def main(argv=None):
         s.local_osm = False
     if args.no_climate:
         s.climate = False
+    if args.no_landmarks:
+        s.landmarks = False
+    if args.landmarks:
+        s.landmarks = True
     if args.all_places:
         s.all_places = True
     if args.radius and s.area:
