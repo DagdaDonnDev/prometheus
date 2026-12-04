@@ -412,7 +412,12 @@ def summary(map_dir: Path = MAP_DIR) -> str:
     if heights.exists():
         try:
             db = _sq.connect(f"file:{heights}?mode=ro", uri=True)
-            levels = [z for z, n in db.execute("SELECT z, COUNT(*) FROM tiles GROUP BY z") if n >= 4 ** z * 0.9]
+            # A level is there when (nearly) all its LAND tiles are — the sea
+            # isn't fetched, so counting against 4^z said "level 3" for a
+            # complete level 8 download
+            from core.app.map_heights import LAND_TILES
+            levels = [z for z, n in db.execute("SELECT z, COUNT(*) FROM tiles GROUP BY z")
+                      if n >= 0.9 * min(4 ** z, LAND_TILES.get(z, 4 ** z * 0.35))]
             deepest = max((z for (z,) in db.execute("SELECT DISTINCT z FROM tiles")), default=0)
             db.close()
             world = max(levels, default=0)

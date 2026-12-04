@@ -33,6 +33,12 @@ HEIGHTS_DB = Path("map") / "heights.sqlite"
 
 # ── Packing ────────────────────────────────────────────────────────────────
 
+# World heights fetch only tiles that touch land (tools/bootstrap_map.land_check):
+# how many per level on the 10m outlines (measured 2026-12-03; 87,381 → 42,286
+# tiles to level 8). The Map data summary counts a level complete against these.
+LAND_TILES = {0: 1, 1: 4, 2: 16, 3: 61, 4: 214, 5: 700, 6: 2353, 7: 8312, 8: 30625}
+
+
 def decode_terrarium(png: bytes) -> np.ndarray:
     """A terrarium PNG → heights in metres (float, 256 × 256).
     Read with Qt (already installed) rather than adding an image library."""

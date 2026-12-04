@@ -78,6 +78,7 @@ if str(ROOT_DIR) not in sys.path:
 import numpy as np                  # noqa: E402
 
 from core.app import map_heights   # noqa: E402
+LAND_TILES = map_heights.LAND_TILES   # land tiles per level (only those are fetched)
 
 MAP_DIR = Path("map")
 SETTINGS_FILE = MAP_DIR / "map_settings.json"
@@ -168,9 +169,6 @@ COUNTRY_FILE_ESTIMATE = 15_000_000                 # a country's own list, zippe
 ALL_PLACES = ("allCountries.zip", 400_000_000)     # ~1.5 GB unpacked; only with --all-places
 
 TERRAIN_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
-# Only tiles that touch land are fetched (land_check): how many per level, on
-# the 10m outlines (measured 2026-12-03; 87,381 → 42,286 tiles to level 8).
-LAND_TILES = {0: 1, 1: 4, 2: 16, 3: 61, 4: 214, 5: 700, 6: 2353, 7: 8312, 8: 30625}
 # Packed size of a land tile (bytes), measured on 100–200 random land tiles per
 # level (2026-12-03). Whole world: level 6 ≈ 0.12 GB, 7 ≈ 0.41 GB, 8 ≈ 1.25 GB
 # (each level also needs the coarser ones under it).

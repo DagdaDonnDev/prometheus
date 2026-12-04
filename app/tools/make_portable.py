@@ -5,6 +5,7 @@ Make the prometheus folder self-contained — copy it to another computer
     python tools/make_portable.py            gather everything into the folder
     python tools/make_portable.py --check    only list what's still outside (changes nothing)
     python tools/make_portable.py --card 32  the size check is for a 32 GB card (default 64)
+    python tools/make_portable.py --only ollama   just one step (models, ollama, voice, python, launchers)
 
 Step 1  AI models      both models (speaker + librarian) → prometheus/models
                        (moved from Ollama's usual folder; nothing re-downloaded)
@@ -588,9 +589,21 @@ def main() -> int:
         except (IndexError, ValueError):
             print("--card needs the card's size in GB, e.g. --card 32")
             return 2
+    # --only models,ollama,voice,python,launchers: just those steps (Settings ›
+    # This copy runs one at a time)
+    only = None
+    if "--only" in sys.argv:
+        i = sys.argv.index("--only")
+        only = set(sys.argv[i + 1].split(",")) if i + 1 < len(sys.argv) else set()
+    want = lambda step: only is None or step in only
     print(f"{'Checking' if check else 'Gathering everything into'} {ROOT}\n")
-    results = [step_models(check), step_ollama(check, gpu), step_voice(check), step_python(check)]
-    step_launchers(check)
+    results = [step(check) for name, step in (("models", step_models),
+                                              ("ollama", lambda c: step_ollama(c, gpu)),
+                                              ("voice", step_voice), ("python", step_python)) if want(name)]
+    if want("launchers"):
+        step_launchers(check)
+    if only is not None:
+        return 0 if all(results) else 1
     step_report(card)
     if all(results):
         print("\nReady to move: copy the whole prometheus folder (Prometheus.exe + app) and "

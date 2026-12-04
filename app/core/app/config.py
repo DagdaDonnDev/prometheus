@@ -51,6 +51,7 @@ class Config:
     # Replies were measured at processor speed while Ollama couldn't say where the
     # model runs → Automatic stays in low power until Ollama confirms the card
     power_slow_seen: bool = False
+    map_info_open: bool = True          # the Map page's place panel (Info button there)
 
     # After a reply, let the librarian notice things you said about yourself
     # (each one waits in the Review tab until you accept it)

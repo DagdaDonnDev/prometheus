@@ -39,13 +39,15 @@ EXPECTANT (resources better spent elsewhere — in true mass casualty only):
 
 ## Airway and Breathing
 
-If person is unconscious and not breathing:
-1. Tilt head back, lift chin — opens airway
-2. Look, listen, feel for breathing — 10 seconds
-3. If not breathing: 2 rescue breaths (mouth to mouth)
-4. If no pulse: 30 chest compressions, 2 breaths, repeat
-5. Compress hard and fast — 5cm deep, 100/minute
-6. Do not stop until person breathes, help arrives, or 30 minutes pass
+If person is unconscious and not breathing normally (occasional gasps are NOT normal breathing):
+1. Shout for help — send someone for help and a defibrillator (AED) if anyone can
+2. Tilt head back, lift chin — opens airway
+3. Look, listen, feel for normal breathing — no more than 10 seconds
+4. Not breathing normally: start at once — 30 chest compressions, then 2 rescue breaths, repeat
+5. Compress hard and fast in the centre of the chest — 5-6cm deep, 100-120 a minute, let the chest come fully back up
+6. If you can't or won't give breaths, keep compressing without stopping
+7. Do not stop until they breathe normally, someone trained takes over, or you are too exhausted to continue
+8. Child: 5 rescue breaths first, then 30 compressions and 2 breaths, pressing a third of the chest's depth
 
 Recovery position (unconscious but breathing):
 - Roll onto side

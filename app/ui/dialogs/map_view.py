@@ -34,6 +34,7 @@ class LocationInfoPanel(QFrame):
     navigate_to_tab = Signal(str, str)        # tab_id, pre-filled query
     location_set = Signal(float, float, str)  # "This is where I am": lat, lon, name
     said = Signal(str)                        # a short message for the map's status line
+    waypoints_changed = Signal()              # saved, renamed or deleted a waypoint
 
     def __init__(self, engine: MapEngine, parent=None):
         super().__init__(parent)
@@ -45,6 +46,9 @@ class LocationInfoPanel(QFrame):
         self._current_lat = 0.0
         self._current_lon = 0.0
         self._place = ""
+        self.where = lambda: None                 # (lat, lon) where you are — set by the window
+        from core.app.waypoints import Waypoints
+        self.store = Waypoints()
         self._setup_ui()
 
     def _setup_ui(self):
@@ -91,6 +95,19 @@ class LocationInfoPanel(QFrame):
         where.addWidget(self._copy_btn, 0, Qt.AlignTop)
         layout.addLayout(where)
 
+        # Step 1b: from you — how far, which way, how long, how much climb
+        from ui.chat.chat_view import icon_line
+        self._from_head = QLabel("From you")
+        self._from_head.setObjectName("groupHeading")
+        self._from_head.hide()
+        layout.addWidget(self._from_head)
+        self._from_row = icon_line("compass", "", "infoValue", "text_muted")
+        self._from_row.hide()
+        layout.addWidget(self._from_row)
+        self._waypoint_row = icon_line("flag", "", "infoValue", "accent")
+        self._waypoint_row.hide()
+        layout.addWidget(self._waypoint_row)
+
         # Step 2: today here
         from ui.panels.weather_block import WeatherBlock
         self._today_head = QLabel("Today here")
@@ -100,6 +117,15 @@ class LocationInfoPanel(QFrame):
         self._weather = WeatherBlock()
         self._weather.hide()
         layout.addWidget(self._weather)
+        # The sun compass: which way north is, from the sun (or the stars at night)
+        from ui.panels.sun_compass import SunCompass
+        self._sun_head = QLabel("Sun compass (now)")
+        self._sun_head.setObjectName("groupHeading")
+        self._sun_head.hide()
+        layout.addWidget(self._sun_head)
+        self._sun = SunCompass()
+        self._sun.hide()
+        layout.addWidget(self._sun)
 
         # Step 3: water, food, hazards — each an icon and its words
         from ui.chat.chat_view import icon_line
@@ -142,6 +168,9 @@ class LocationInfoPanel(QFrame):
             return b
         action("Report weather here", "cloud-sun", self._report_weather)
         action("This is where I am", "map-pin", self._set_mine)
+        self._save_btn = action("Save as a waypoint", "flag", self._save_waypoint)
+        self._rename_btn = action("Rename waypoint", "pencil", self._rename_waypoint)
+        self._delete_btn = action("Delete waypoint", "trash-2", self._delete_waypoint)
         action("Survive here", "flame", self._ask_survival)
         action("Find resources", "package", self._ask_resources)
         layout.addStretch()
@@ -172,6 +201,10 @@ class LocationInfoPanel(QFrame):
         self._weather.show_for(lat, lon)
         self._today_head.show()
         self._weather.show()
+        self._sun.show_for(lat, lon)
+        self._sun_head.show()
+        self._sun.show()
+        self._show_from_you()
 
         for row, key in ((self._water_lbl, "water"), (self._food_lbl, "food"),
                          (self._hazard_lbl, "hazards")):
@@ -200,6 +233,64 @@ class LocationInfoPanel(QFrame):
             self._resources_lbl.setText("No known resources nearby")
         for b in self._buttons:
             b.setEnabled(True)
+        self._show_waypoint()
+
+    def _show_from_you(self):
+        """How far, which way and how long from where you are (if that's set)."""
+        from core.app import waypoints
+        me = self.where()
+        self._from_head.show()
+        self._from_row.show()
+        if not me:
+            self._from_row.words.setText("Tap where you are, then This is where I am — distances and "
+                                         "directions start from there.")
+        elif waypoints.km_between(me[0], me[1], self._current_lat, self._current_lon) < 0.02:
+            self._from_row.words.setText("This is where you are.")
+        else:
+            r = waypoints.route(me[0], me[1], self._current_lat, self._current_lon)
+            self._from_row.words.setText(waypoints.describe(r) + " (true north; walking by Naismith's rule — "
+                                         "rough ground and loads take longer)")
+
+    def _show_waypoint(self):
+        """A waypoint here? Its name, and Rename / Delete instead of Save."""
+        w = self.store.near(self._current_lat, self._current_lon)
+        self._here_waypoint = w
+        self._waypoint_row.setVisible(w is not None)
+        if w:
+            self._waypoint_row.words.setText(f"Waypoint: {w.name}")
+        self._save_btn.setVisible(w is None)
+        self._rename_btn.setVisible(w is not None)
+        self._delete_btn.setVisible(w is not None)
+
+    def _save_waypoint(self):
+        from PySide6.QtWidgets import QInputDialog
+        name, ok = QInputDialog.getText(self.window(), "Save as a waypoint", "Name it:",
+                                        text=self._place or "Waypoint")
+        if ok:
+            self.store.add(name, self._current_lat, self._current_lon)
+            self._show_waypoint()
+            self.waypoints_changed.emit()
+            self.said.emit(f"✓ Saved waypoint {name.strip() or 'Waypoint'}")
+
+    def _rename_waypoint(self):
+        from PySide6.QtWidgets import QInputDialog
+        w = self._here_waypoint
+        if not w:
+            return
+        name, ok = QInputDialog.getText(self.window(), "Rename waypoint", "New name:", text=w.name)
+        if ok:
+            self.store.rename(w.id, name)
+            self._show_waypoint()
+            self.waypoints_changed.emit()
+
+    def _delete_waypoint(self):
+        from ui.layout_helpers import confirm_danger
+        w = self._here_waypoint
+        if w and confirm_danger(self.window(), "Delete waypoint", f"Delete the waypoint \"{w.name}\"?", "Delete"):
+            self.store.delete(w.id)
+            self._show_waypoint()
+            self.waypoints_changed.emit()
+            self.said.emit(f"Deleted waypoint {w.name}")
 
     def _copy_coords(self):
         from PySide6.QtWidgets import QApplication
@@ -323,6 +414,7 @@ class MapWidget(QWidget):
         self.info_panel.navigate_to_tab.connect(self.navigate_to_tab)
         self.info_panel.location_set.connect(self.location_set)
         self.info_panel.said.connect(self._say)
+        self.info_panel.waypoints_changed.connect(self.refresh_overlays)
         content.addWidget(self.info_panel)
 
         layout.addLayout(content)
@@ -519,18 +611,85 @@ class MapWidget(QWidget):
             self._say(f"Went to {coords.dms(lat, lon)}")
             return
 
-        results = self.engine.search_locations(query, limit=1)
-        if results:
-            loc = results[0]
-            self.canvas.go_to(loc.lat, loc.lon, zoom=9)
-            self.canvas.set_marker(loc.lat, loc.lon)
-            self.globe.face(loc.lat, loc.lon)
-            self.info_panel.update_location(loc.lat, loc.lon)
-            self._say(f"Found: {loc.name}, {loc.country}")
+        # Names: the nearest ones to what's on screen count first (there are
+        # hundreds of springs called "Spring"). One clear answer → go there;
+        # several → a short list under the box to pick from (Enter = the first)
+        from core.app import map_layers
+        near = map_layers.to_lonlat(self.canvas.cx, self.canvas.cy)[::-1]
+        results = self.engine.search_locations(query, limit=8, near=near)
+        exact = self.engine.exact(results, query)
+        if len(results) == 1 or len(exact) == 1:
+            self._go_to_result(exact[0] if exact else results[0])
+        elif results:
+            self._pick_result(results, near)
         else:
             hint = "" if self.engine.has_place_list() else \
                 " (only larger towns until the place list is downloaded: python tools/bootstrap_map.py --only places)"
             self._say(f"Not found: {query} — try another spelling, or coordinates{hint}")
+
+    def _go_to_result(self, loc):
+        from core.app.map_layers import LANDMARK_WORDS
+        # landmarks are small: come in closer than for a town
+        zoom = 13 if loc.feature in LANDMARK_WORDS else 11 if (loc.population or 0) < 100_000 else 9
+        self.canvas.go_to(loc.lat, loc.lon, zoom=zoom)
+        self.canvas.set_marker(loc.lat, loc.lon)
+        self.globe.face(loc.lat, loc.lon)
+        self.info_panel.update_location(loc.lat, loc.lon)
+        self._say(f"Found: {self.engine.describe_result(loc)}")
+
+    def _pick_result(self, results, near=None):
+        """Several places by that name: a list under the search box."""
+        from PySide6.QtWidgets import QMenu
+        menu = QMenu(self)
+        menu.setObjectName("searchResults")
+        for loc in results:
+            act = menu.addAction(self.engine.describe_result(loc, near))
+            act.triggered.connect(lambda _=False, l=loc: self._go_to_result(l))
+        menu.setActiveAction(menu.actions()[0])
+        self._say(f"{len(results)} places match — pick one")
+        menu.popup(self._search.mapToGlobal(self._search.rect().bottomLeft()))
+        self._results_menu = menu
+
+    def set_where(self, where):
+        """Where you are comes from the window (memory); distances start there."""
+        self.info_panel.where = where
+        self.refresh_overlays()
+
+    def refresh_overlays(self):
+        """You, your trail and your waypoints onto the flat map."""
+        store = self.info_panel.store
+        self.canvas.me = self.info_panel.where()
+        self.canvas.waypoints = [(w.lat, w.lon, w.name) for w in store.all()]
+        self.canvas.trail = [(la, lo) for la, lo, _ in store.trail()]
+        self.canvas.update()
+
+    def waypoint_menu(self, at):
+        """The waypoints, nearest first with how far and which way; pick one to go there."""
+        from PySide6.QtWidgets import QMenu
+        from core.app import waypoints
+        store = self.info_panel.store
+        me = self.info_panel.where()
+        menu = QMenu(self)
+        saved = store.all()
+        if me:
+            saved.sort(key=lambda w: waypoints.km_between(me[0], me[1], w.lat, w.lon))
+        for w in saved:
+            words = w.name
+            if me:
+                r = waypoints.route(me[0], me[1], w.lat, w.lon)
+                words += f" — {waypoints.describe(r).split(' · about')[0]}"
+            act = menu.addAction(icons.icon("flag"), words)
+            act.triggered.connect(lambda _=False, w=w: self.go_to_location(w.lat, w.lon))
+        if not saved:
+            none = menu.addAction("No waypoints yet — tap a spot, then Save as a waypoint")
+            none.setEnabled(False)
+        trail = store.trail()
+        if trail:
+            menu.addSeparator()
+            km = store.trail_km()
+            clear = menu.addAction(icons.icon("trash-2"), f"Clear your trail ({len(trail)} spots, {km:,.1f} km)")
+            clear.triggered.connect(lambda: (store.clear_trail(), self.refresh_overlays()))
+        menu.exec(at)
 
     def go_to_location(self, lat: float, lon: float):
         """Navigate map to specific coordinates (the globe turns to face them too)."""

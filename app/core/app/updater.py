@@ -375,12 +375,16 @@ def relaunch():
                      close_fds=True, start_new_session=os.name != "nt", **quiet.tool())
 
 
-def start(sha: str = "", pid: int = None, undo: bool = False) -> bool:
-    """From the window: the helper takes over; the window closes itself next."""
+def start(sha: str = "", pid: int = None, undo: bool = False, restart_only: bool = False) -> bool:
+    """
+    From the window: the helper takes over; the window closes itself next.
+    restart_only: no update, just open Prometheus again once this one has
+    closed (its own Ollama stopped, everything saved).
+    """
     from core.app import quiet
-    args = [sys.executable, "-m", "core.app.updater", "--undo" if undo else "--apply"]
-    if not undo:
-        args.append(sha)
+    args = [sys.executable, "-m", "core.app.updater"]
+    if not restart_only:
+        args += ["--undo"] if undo else ["--apply", sha]
     args += ["--wait", str(pid or os.getpid()), "--restart"]
     # Windows: no window, and on its own (it outlives the window that started it)
     flags = (quiet.tool().get("creationflags", 0) | 0x00000008 | 0x00000200) if os.name == "nt" else 0
@@ -403,6 +407,12 @@ def main(argv: List[str]) -> int:
         return 0
     if "--wait" in argv:
         _wait_for(int(argv[argv.index("--wait") + 1]))
+    if "--apply" not in argv and "--undo" not in argv:
+        # Just open it again once this one has closed (Settings › This copy,
+        # after a download the running app can't pick up by itself)
+        if "--restart" in argv:
+            relaunch()
+        return 0
     if "--undo" in argv:
         target = undo_target()
         result = apply(target, undo=True) if target else {"ok": False, "error": "nothing to undo"}

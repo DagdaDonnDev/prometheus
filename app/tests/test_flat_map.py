@@ -145,6 +145,20 @@ class TestLayers(unittest.TestCase):
         self.assertIn("Heights: not downloaded", line)
         self.assertIn("tools/bootstrap_map.py", line)
 
+    def test_land_only_heights_count_as_complete(self):
+        # Only land tiles are fetched; a full level 8 download read as "level 3"
+        import sqlite3
+        from core.app.map_heights import LAND_TILES
+        from core.app.map_layers import summary
+        d = Path(tempfile.mkdtemp())
+        db = sqlite3.connect(d / "heights.sqlite")
+        db.execute("CREATE TABLE tiles (z INTEGER, x INTEGER, y INTEGER, data BLOB)")
+        db.executemany("INSERT INTO tiles VALUES (?, ?, 0, x'00')",
+                       [(z, i) for z in range(6) for i in range(LAND_TILES[z])])
+        db.commit()
+        db.close()
+        self.assertIn("Heights: world to level 5", summary(d))
+
 
 class TestDrawing(unittest.TestCase):
     def test_a_tile_from_the_built_in_world(self):

@@ -558,6 +558,8 @@ class AssessmentWidget(QWidget):
 
         self.memory.add_moment("Situation assessment completed")
         self.memory.data["user"]["assessment_done"] = True   # stop offering it
+        # The answers, so the status screen can show the top priorities later
+        self.memory.data["user"]["assessment_answers"] = dict(self.answers)
         self.memory.save()
 
     def _clear_content(self):

@@ -546,6 +546,8 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   anything odd → fetch(). 66 → 136 tiles/s. `map_heights.pack` zlib 9 → 6 (23 → 4.7 ms, 1 % bigger).
   End to end on the real server: 41 → 146 tiles/s. `PACKED_TILE` = land-tile averages (6/7 35 KB, 8 27.5 KB);
   level 8 ≈ 1.25 GB.
+- `LAND_TILES` lives in `core/app/map_heights` (bootstrap imports it). `map_layers.summary` counts a heights
+  level complete at 90 % of its LAND tiles — against 4^z a full land-only level 8 read "world to level 3".
 
 ## Closing froze (owner, 2026-12-03: "it freezes, and doesnt respond")
 - `MainWindow.closeEvent`: `_closing` guard (second click), hide + processEvents first, each step timed
@@ -657,6 +659,70 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
 - Speed: `hardware.gpu_share(url, model)` (/api/ps size_vram/size) + `slow_note(share)`; MainWindow
   `_check_gpu_share()` after every reply (thread → `_GpuBridge`) → `_gpu_measured` says it when it drops
   below 95 % (or moves 15 points), and when it's back. tests in tests/test_map_search.py.
+
+## Settings › This copy (owner, 2026-12-04: "where do we see the modules installed and missing?")
+- `core/app/inventory.py` (no Qt): `scan(root, point, whisper_size)` → Report(items: Item(group, name, state
+  ok|missing|outside|partial, detail, job: Job(label, args, online, size, restart, long), size_bytes), folders,
+  total, card_gb, limit_gib). Groups: The AI (find_ollama inside?, `_configured_models` here/default_store/none →
+  `--move NAME`/`--pull NAME`), Voice (setup_voice.py), Python packages (requirement_names + importlib.metadata;
+  portable → make_portable --only python, else pip install; Python itself OUTSIDE only on Windows), Map
+  (bootstrap_map --only world|places|heights|local --area|climate; heights complete vs LAND_TILES), Library
+  (`new_books` = ingest's md5(path+mtime) key not in processed_sources.json; LibraryIndex.fresh; Simple
+  `--download-wikipedia --extract-only`; full `--download-wikipedia-full --top 1000000`), Check (bench --quick).
+- `ui/panels/this_copy.ThisCopyPanel(where, whisper_size)`: `_Scan` QThread; cards per group (icons.heading
+  "X · n of m here"), row = mark icon + name/detail + job button (one per command; repeats say "comes with the
+  one above") + caption; storage card with QProgressBars. `run(item)` → QProcess(`python_program()` (python.exe
+  beside pythonw.exe), ["-u", *args], cwd PROJECT_DIR, PYTHONUNBUFFERED/UTF8, Windows CREATE_NO_WINDOW via
+  setCreateProcessArgumentsModifier), merged output → log + last line + % → bar; Stop = taskkill /T (Windows) +
+  kill; done → refresh, Restart (job.restart) → `restart_requested` → `MainWindow._restart_app` →
+  `updater.start(restart_only=True)` (helper waits for the pid, then relaunch) + close; bench report path
+  (logs/bench_*.md in output) → Open the report. Replaced Settings "Map data". Refreshed on first open.
+- `make_portable --only models,ollama,voice,python,launchers`. tests/test_this_copy.py (6).
+
+## You › Status (owner, 2026-12-04)
+- `ui/panels/status_page.StatusPage(memory, where, engine, config)`: alert (memory alerts) + `_Card`s (where,
+  light via `daylight_words`, today (big = report or "Usually a to b °C"), water (nearby_landmarks kind water,
+  30 km), priorities (`generate_priorities(user.assessment_answers)[:3]` — the assessment now saves its answers),
+  battery (`core/app/battery.read()`: Windows GetSystemPowerStatus, /sys/class/power_supply, pmset), waypoints).
+  Refresh on show + 60 s. You bar "status" first and the default; `_you_page("status")` kept.
+  tests/test_status.py (4).
+
+## Getting somewhere on the map (owner, 2026-12-04)
+- `core/app/waypoints.py`: km_between, bearing (true, initial great-circle), toward/short_toward, `Heights` (one
+  ro connection + tile cache, finest level first), `climb` (samples every 100 m, ≤200), `walking_minutes`
+  (Naismith 5 km/h + 1 h/600 m), `route` (climb only ≤60 km), `describe`, `duration`. `Waypoints`
+  memory/waypoints.sqlite: waypoints(id,name,lat,lon,kind,note,created), trail(lat,lon,t); add/rename/delete/all/
+  near(30 m)/walked (skip <20 m)/trail/clear_trail/trail_km. Llanberis→summit: 7.4 km, 145°, 942 m up, 3 h 03.
+- `sky.sun_position(when, lat, lon)` → SunNow(azimuth, elevation) (London midsummer noon 180°/61.9°).
+  `ui/panels/sun_compass.py` sun_words (night → Plough/North Star or Southern Cross), SunDial, SunCompass.
+- LocationInfoPanel: `where` (window's `_my_point`), `store`, "From you" row, waypoint row, Sun compass,
+  Save/Rename/Delete waypoint buttons, `waypoints_changed`. MapWidget `set_where`, `refresh_overlays` (canvas
+  me/waypoints/trail), `waypoint_menu`. FlatMap `_draw_trail/_draw_route` (dashed accent, label at middle,
+  `_beside` = nearest world copy)/`_draw_waypoints` (flag, names from z7)/`_draw_me`. `_set_my_location` →
+  `Waypoints().walked`. Map bar You += Waypoints. tests/test_waypoints.py (7).
+
+## Guides without the AI (owner, 2026-12-04)
+- `core/app/guides.py` GUIDES (cpr bleeding choking burns cold shock recovery water fire shelter): key, title,
+  icon, medical, words, steps [{text, detail, timer, repeat, beat, note_time, guide}]; `match(text)`, `fmt_time`.
+  Figures = knowledge_base guides (bleach 2 drops/L 30 min; boil 1 min). emergency_procedures.md CPR updated
+  (compressions first, 30:2, 100–120/min; test_answer_quality wants "30 chest compressions").
+- `ui/panels/guides.py`: GuideList (quickBtn tiles), GuideView (`_big()` sets font-size by STYLESHEET — the QSS
+  overrides setFont pixel sizes), `_Timer`, `_Beat` (count to 30 → "2 breaths" ~5 s), note time, link, Ask (last
+  step, `ai_ready`), keys. QuickAccessWidget: stack [list page with guides first, holder(GuideView)], `open_guide`.
+  MainWindow `_show_quick_access(guide)`, `_ai_ready` (from `_on_ollama_checked`), `_on_error` → `guides.match`
+  of the last user message → medical: note + open; else a note. tests/test_guides.py (7).
+
+## Map search + Info button (owner, 2026-12-04: "searching on map doesn't work, for landmarks, placenames or
+## coordinates", "the side bar doesn't close when pressing the sidebar button")
+- Cause: a window-wide `QShortcut("Return")` (→ input_bar.submit) took Return from EVERY line edit; the map's
+  returnPressed never fired in the window (worked in MapWidget alone). Removed — ExpandingTextEdit sends on
+  Return itself. A test checks main_window.py has no Return shortcut.
+- `search_locations(query, limit, near)`: exact (`= COLLATE NOCASE`) → prefix → contains (only if <10 so far);
+  rank (country, exact/prefix/contains, 50k+ towns by size, the rest by `_km` from `near` = map centre).
+  `describe_result(loc, near)` ("Spring — spring · Ireland, 84 km west", peaks/passes with height), `exact()`.
+  MapWidget `_do_search`: one exact → `_go_to_result` (zoom 13 landmark / 11 town / 9 city), else `_pick_result`
+  (QMenu under the box).
+- Info button on Map: enabled; toggles `_map_widget.info_panel` (`config.map_info_open`, saved).
 
 ## Review: gates together, how-to routes, unknown GPU (2026-12-04)
 - `QueryPipeline.decide(query, tab_id, top_score, suff, has_contradiction, intent)` = decision gate →

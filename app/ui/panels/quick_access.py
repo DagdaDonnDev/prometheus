@@ -151,14 +151,32 @@ class QuickAccessWidget(QWidget):
     """
     action_triggered = Signal(str, str)  # prompt, tab_id
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, ai_ready=lambda: True):
         super().__init__(parent)
+        self._ai_ready = ai_ready
         self._setup_ui()
 
     def _setup_ui(self):
-        layout = QVBoxLayout(self)
+        from PySide6.QtWidgets import QStackedWidget
+        from ui.panels.guides import GuideList, GuideView
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.stack = QStackedWidget()
+        outer.addWidget(self.stack)
+        page = QWidget()
+        layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+        # A guide opens in place of the list (Esc / All guides comes back)
+        holder = QWidget()
+        hv = QVBoxLayout(holder)
+        hv.setContentsMargins(20, 20, 20, 20)
+        self.guide_view = GuideView(self._ai_ready)
+        hv.addWidget(self.guide_view)
+        self.guide_view.back.connect(lambda: self.stack.setCurrentIndex(0))
+        self.guide_view.open_guide.connect(self.open_guide)
+        self.guide_view.ask.connect(self.action_triggered)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -172,7 +190,17 @@ class QuickAccessWidget(QWidget):
 
         # Step 1: the heading — what this is
         content_layout.addWidget(icons.heading("Quick help", "life-buoy", step="heading"))
-        hint = QLabel("Tap one to ask it straight away.")
+
+        # Step 1b: step-by-step guides — fixed words, no AI needed, so they work
+        # when the models can't (owner, 2026-12-04)
+        head = icons.heading("Step by step — works without the AI", "list-checks")
+        head.text_label.setObjectName("groupHeading")
+        content_layout.addWidget(head)
+        self.guide_list = GuideList()
+        self.guide_list.picked.connect(self.open_guide)
+        content_layout.addWidget(self.guide_list)
+        content_layout.addSpacing(theme.GAP)
+        hint = QLabel("Or ask the AI — tap one to ask it straight away.")
         hint.setObjectName("hint")
         content_layout.addWidget(hint)
 
@@ -202,3 +230,11 @@ class QuickAccessWidget(QWidget):
         content_layout.addStretch()
         scroll.setWidget(content)
         layout.addWidget(scroll)
+        self.stack.addWidget(page)
+        self.stack.addWidget(holder)
+
+    def open_guide(self, key: str):
+        from core.app import guides
+        if key in guides.BY_KEY:
+            self.guide_view.open(key)
+            self.stack.setCurrentIndex(1)

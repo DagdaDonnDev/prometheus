@@ -17,7 +17,7 @@ A self-contained AI assistant that works when everything else fails. Built for o
 - **Knows everything** — survival, medicine, electronics, navigation, agriculture, chemistry, rebuilding civilisation from scratch
 - **Remembers you** — persistent memory across sessions, knows your name, your situation, your progress, your day count
 - **Multiple focused tabs** — Survival, Medical, Electronics, Navigation, Farm, Build, Chemistry, Companion
-- **Quick help** — 16 urgent one-tap questions, no typing required
+- **Quick help** — step-by-step emergency guides that work without the AI, and 16 one-tap questions
 - **Situation Assessment** — 5 questions, immediate prioritised action list on first run
 - **Skill Tree** — full civilisation rebuild tracker, 55 skills across 8 stages
 - **Personal documents** — add your own PDFs, notes, maps as searchable context
@@ -168,6 +168,7 @@ the folder to another computer (same system, e.g. Windows → Windows) and run i
 ```bash
 python tools/make_portable.py            # gather everything in
 python tools/make_portable.py --check    # just list what's still outside
+python tools/make_portable.py --only ollama   # one step: models, ollama, voice, python, launchers
 ```
 
 | What | Where it goes |
@@ -526,12 +527,35 @@ until then:
 - **Search** a place by name: the exact name comes first, then names starting
   with it; accents don't matter (`sao paulo`), and a country after a comma picks
   between same-named places (`Dublin, US`, `Cork, Ireland`). With the place list
-  downloaded (`tools/bootstrap_map.py`) every town of 1,000+ people is there;
-  without it, the ~7,300 towns the map draws.
+  downloaded (`tools/bootstrap_map.py`) every town of 1,000+ people is there,
+  and the natural landmarks (springs, wells, peaks, passes, caves…); without
+  it, the ~7,300 towns the map draws. One place by that exact name → it goes
+  straight there (closer in for a landmark). Several → a short list under the
+  box to pick from, each with what it is and how far away ("Spring — spring ·
+  Ireland, 84 km west"); the ones nearest the middle of the map come first.
 - **Coordinates**: type them into the search box instead of a place — decimal
   (`53.068, -4.076`), with letters (`53.068N 4.076W`), degrees-minutes-seconds
   (`53°04'05"N 4°04'34"W`, `53 4 5 N, 4 4 34 W`) or GPS minutes (`53°4.08'N`).
   Hovering over the map shows the coordinates under the pointer.
+- **Getting somewhere.** Set where you are (tap your spot, *This is where I
+  am*), then tap anywhere: the panel's **From you** line says how far, the
+  bearing (true north), roughly how long on foot and how much climb — "7.4 km
+  · bearing 145° (south-east) · about 3 h 03 min walking, 942 m up, 48 m
+  down" (Naismith's rule: 5 km an hour plus an hour per 600 m of climb, from
+  the map's heights every 100 m along the way; rough ground and loads take
+  longer). A dashed line on the map joins you to the spot, labelled with the
+  distance and bearing.
+- **Waypoints**: *Save as a waypoint* on any spot (named; *Rename* / *Delete*
+  when you tap it again). They show as small flags with their names. The
+  left bar's *Waypoints* lists them nearest first with distance and bearing —
+  pick one to go there.
+- **Your trail**: every time you set *This is where I am*, that spot joins a
+  dotted trail on the map (a PC has no GPS — this is the honest version).
+  *Waypoints › Clear your trail* starts it again.
+- **Sun compass**: for the spot shown, where the sun is right now (bearing
+  and height) on a small dial — turn the dial until its sun points at the real
+  sun and its N points north. At night it says how to find north (the Plough
+  to the North Star) or south (the Southern Cross) from the stars instead.
 - **Grid** (the grid button): lines of latitude and longitude at a round
   spacing for the zoom — 10° down to seconds — labelled along the top and left.
   Remembered next time.
@@ -911,7 +935,7 @@ first words arrive. Each reply shows a small stamp, e.g. `↳ 🔊 420ms  ✓ 18
 | Shift+Enter | New line |
 | Escape or the stop button | Stop the current answer immediately |
 | Up / Down in an empty box | Bring back what you sent before |
-| Ctrl+I | Show or hide the Info panel (it also has its own ×; open or closed is remembered) |
+| Ctrl+I | Show or hide the Info panel (it also has its own ×; open or closed is remembered). On the Map page, the place panel on the right |
 | Ctrl+K | Go to any chat in any section |
 | Alt+Up / Alt+Down | The newer / older chat in this section |
 | Ctrl+D | Developer panel |
@@ -964,8 +988,8 @@ button (folds it to icons only; remembered per page), and its parts:
 | **Chat** | The sections rail and the open section's chats (see below) |
 | **Library** | Search · Mind map · Personal documents |
 | **Map** | View: Flat map / Globe · Show: Wireframe, Heights, Rivers, Lakes, Borders, Ice, Place names, Grid · You: Go to where I am, Report weather |
-| **You** | Situation check (5 questions → a priority list) · Skills (57 skills, 8 stages) · Review (a dot on You when something's waiting) · Print: emergency reference (six A4 pages, black on white, saved as `app/Prometheus_Emergency_Reference.pdf` and opened for printing) |
-| **Settings** | About you · Assistant · Model · Voice · Appearance · Obsidian · Map data · Developer (Ctrl+D) · Reset · About |
+| **You** | Status (one glance: where, daylight, weather, water, priorities, battery, waypoints) · Situation check (5 questions → a priority list) · Skills (57 skills, 8 stages) · Review (a dot on You when something's waiting) · Print: emergency reference (six A4 pages, black on white, saved as `app/Prometheus_Emergency_Reference.pdf` and opened for printing) |
+| **Settings** | About you · Assistant · Model · Voice · Appearance · Obsidian · This copy · Developer (Ctrl+D) · Reset · Updates · About |
 
 **Settings is a page, not a window**, and it saves as you go: a moment after
 you change anything it's kept and applied (theme, voice, model…) — there's
@@ -1009,6 +1033,32 @@ How it's built (for anyone changing the look):
   emoji is written in the screens' code, that every icon exists, and the
   rendered button heights on desktop (dark and light) and phone. Every theme
   (all six) passes the same contrast rules.
+
+### This copy: what's here, what's missing
+**Settings › This copy** lists every part of this copy of Prometheus and
+whether it's there — no command lines needed:
+- **The AI**: Ollama, and each model Settings uses (in this folder, in Ollama's
+  own folder on this computer, or not downloaded)
+- **Voice**: Piper, the voices, Whisper
+- **Python packages**: each one from requirements.txt and what it's for, and
+  whether Python itself is in this folder (Windows)
+- **Map**: coastlines, towns, natural landmarks, heights (to which level), the
+  close-up of your area, climate
+- **Library**: books not imported yet, the word search index, Wikipedia
+- **Check**: *Test answers on this computer* (below)
+- **Storage**: the biggest folders with a bar each, and whether it fits the card
+
+Each missing part has a button — *Download*, *Bring it in*, *Import them*,
+*Set up voice*… — that runs the same tool the command line would, with what it
+needs (internet, about how big, how long). Its output shows under the cards and
+a bar fills as it goes; *Stop* ends it (running it again carries on where it
+can). Parts the running app only reads at start offer *Restart Prometheus*
+when done. One thing runs at a time.
+
+**Test answers on this computer** runs `tools/bench.py --quick`: the real
+questions from your logs through the real models, timed. When it's done,
+*Open the report* opens `logs/bench_<date>.md` — send that to whoever is
+tuning Prometheus.
 
 ### Updates
 **Settings › Updates** looks for a newer Prometheus on GitHub
@@ -1295,13 +1345,54 @@ which faster model to use instead. A reply where the reasoning slipped through
 anyway is cut back to the answer.
 
 ### Quick help
-16 urgent questions in 4 groups. Tap one (or Tab to it and press Enter) — it
-opens the right section and asks straight away. No typing needed.
+**Step by step — works without the AI.** Ten guides with fixed words, one
+step per screen in big type, so they work when the models can't (Ollama won't
+start, the battery's too low, no time to type): Not breathing (CPR), Severe
+bleeding, Choking, Burns, Too cold (hypothermia), Shock, Unconscious but
+breathing, Safe water, Fire, Shelter.
+- *Next* / *Previous*, or the arrow keys and Space; Esc back to the list.
+- **CPR** has a beat at 110 pushes a minute with a count to 30, then "2
+  breaths" (tick *Beep with each push* for sound).
+- Steps where time matters have a **countdown**: 10 minutes pressing on a
+  wound, 20 minutes cooling a burn, 30 minutes for bleach in water, and a
+  repeating 1-minute "check their breathing".
+- **Tourniquet**: *Note the time now* → "On at 14:32 · 12 min ago".
+- Steps link to the guide they lead to (choking → CPR, bleeding → shock).
+- The last step offers *Ask the AI about this* when the AI is running.
+- If the AI can't answer a message about one of these (can't reach Ollama),
+  the matching guide opens by itself — for the medical ones — or the chat
+  says which guide has the steps.
+
+Standard first-aid steps (current European Resuscitation Council / Red Cross
+guidance); amounts match the library's own guides. Fixed on the way: the
+library's emergency guide gave CPR breaths before compressions at 100 a
+minute — now compressions first, 30 and 2, 100–120 a minute.
+
+**Or ask the AI:** 16 urgent questions in 4 groups. Tap one (or Tab to it and
+press Enter) — it opens the right section and asks straight away.
 
 - **Survival:** Water, Fire, Shelter, Food
 - **Medical:** Bleeding, Fever, Fracture, Infection (red icons: emergencies)
 - **Navigation:** Find north, Where am I, Signal, Weather
 - **Build and resources:** Power, Tools, Soap, Ferment
+
+### Status
+**You › Status** (what You opens on) — everything that matters right now on
+one screen, no typing:
+- anything urgent first (an injury or danger noted earlier, with a red bar)
+- **Where you are**: the place, coordinates both ways, ground height
+- **Daylight**: light left today (or how long until sunrise), sunrise and
+  sunset, the moon
+- **Today here**: the month's usual temperatures, frost, any weather report
+- **Water**: the nearest spring, well or waterfall on the map, how far and
+  which way, and the next one
+- **Your priorities**: the top three from the situation check
+- **Battery**: how much is left, charging or not, and whether low power mode
+  is on (Windows, Linux and a Pi that reports one, Mac)
+- **Waypoints**: the nearest, with distance, bearing and walking time, and
+  your trail so far
+
+It refreshes when you open it and every minute while it's open.
 
 ### Situation Check
 5 questions, whenever you want them (You › Situation check, or the card in

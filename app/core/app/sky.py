@@ -160,3 +160,25 @@ def first_light_line(day: date, lat: float, lon: float, offset_hours: float = No
         return ""
     off = local_offset_hours(lon) if offset_hours is None else offset_hours
     return f"First light {clock(s.dawn, off)} · last light {clock(s.dusk, off)}"
+
+
+@dataclass
+class SunNow:
+    azimuth: float          # degrees clockwise from true north (90 = east)
+    elevation: float        # degrees above the horizon (below 0: down)
+
+
+def sun_position(when: datetime, lat: float, lon: float) -> SunNow:
+    """
+    Where the sun is in the sky right now — for the sun compass (owner,
+    2026-12-04). The same sunrise equation as above: noon at this longitude,
+    the hour angle since then, then the usual azimuth/elevation formulas.
+    Good to about a degree.
+    """
+    when = when.astimezone(timezone.utc)
+    transit, decl = _sun_angles(when.date(), lon)
+    hour = math.radians(((_jd(when) - transit) * 360.0 + 180.0) % 360.0 - 180.0)
+    phi = math.radians(lat)
+    elev = math.asin(math.sin(phi) * math.sin(decl) + math.cos(phi) * math.cos(decl) * math.cos(hour))
+    az = math.degrees(math.atan2(math.sin(hour), math.cos(hour) * math.sin(phi) - math.tan(decl) * math.cos(phi)))
+    return SunNow(azimuth=(az + 180.0) % 360.0, elevation=math.degrees(elev))

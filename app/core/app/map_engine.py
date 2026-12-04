@@ -39,6 +39,13 @@ def describe_landmark(f: Dict) -> str:
     return (f"{f['name']} ({what})" if f["name"] else what.capitalize()) + f" — {where}"
 
 
+def _km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Great-circle distance in km."""
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
+    return 6371.0 * 2 * math.asin(min(1.0, math.sqrt(a)))
+
+
 def _fold(text: str) -> str:
     """Lower case without accents: "São Paulo" → "sao paulo"."""
     import unicodedata
@@ -268,18 +275,22 @@ class MapEngine:
     def search_locations(
         self,
         query: str,
-        limit: int = 10
+        limit: int = 10,
+        near: Optional[Tuple[float, float]] = None,
     ) -> List[Location]:
         """
-        Places by name (owner, 2026-12-04: "searching on the map still doesn't work" —
-        it only looked in GeoNames' list, which isn't there until the map data
-        is downloaded, and took the biggest place merely CONTAINING the words).
+        Places and natural landmarks by name (owner, 2026-12-04: "searching on
+        the map still doesn't work … for landmarks, placenames or coordinates").
         Step 1: "Cork, Ireland" / "Cork, IE" → the name, and a country to prefer
-        Step 2: GeoNames' list (map/locations.db) if there, else the Natural
-                Earth towns the map already draws (~7,300)
-        Step 3: exact name first, then names starting with it, then containing
-                it; the wanted country first; then the biggest. Accents don't
-                matter ("sao paulo" finds São Paulo).
+        Step 2: GeoNames' list (map/locations.db) — exact names, then names
+                starting with it, then containing it (only while there are few:
+                the "contains" pass reads every row) — else the Natural Earth
+                towns the map already draws (~7,300)
+        Step 3: rank: the wanted country, exact before starts-with before
+                contains, then towns of 50,000+ by size, then the rest NEAREST
+                to `near` (the map's centre) — there are hundreds of springs
+                called "Spring" and the one you mean is the close one.
+                Accents don't matter ("sao paulo" finds São Paulo).
         """
         name, _, where = query.partition(",")
         name, where = name.strip(), _fold(where.strip())
@@ -288,11 +299,19 @@ class MapEngine:
         want = _fold(name)
         found: List[Location] = []
         if self._locations_db:
+            seen = set()
             try:
-                rows = self._locations_db.execute(
-                    "SELECT * FROM locations WHERE name LIKE ? ORDER BY population DESC LIMIT 500",
-                    (f"%{name}%",)).fetchall()
-                found = [self._row_to_location(r) for r in rows]
+                for sql, arg in (("name = ? COLLATE NOCASE", name), ("name LIKE ?", f"{name}%"),
+                                 ("name LIKE ?", f"%{name}%")):
+                    if sql.startswith("name LIKE ?") and arg.startswith("%") and len(found) >= 10:
+                        break
+                    rows = self._locations_db.execute(
+                        f"SELECT * FROM locations WHERE {sql} ORDER BY population DESC LIMIT 300",
+                        (arg,)).fetchall()
+                    for r in rows:
+                        if r[0] not in seen:
+                            seen.add(r[0])
+                            found.append(self._row_to_location(r))
             except Exception:
                 found = []
         if not found:
@@ -303,8 +322,38 @@ class MapEngine:
             got = _fold(loc.name)
             how = 0 if got == want else 1 if got.startswith(want) else 2
             here = 0 if not where or where in (_fold(loc.country), _fold(countries.get(loc.country, ""))) else 1
-            return (here, how, -(loc.population or 0))
+            big = (loc.population or 0) >= 50_000
+            far = _km(near[0], near[1], loc.lat, loc.lon) if near else 0
+            return (here, how, 0 if big else 1, -(loc.population or 0) if big else far)
         return sorted(found, key=rank)[:limit]
+
+    def describe_result(self, loc: Location, near: Optional[Tuple[float, float]] = None) -> str:
+        """One search result in words: "Snowdon — mountain, 2,516 m · India, 7,950 km E"
+        (the distance from `near`, so same-named springs can be told apart)."""
+        from core.app.map_layers import LANDMARK_WORDS
+        feature = loc.feature or ""
+        if feature in LANDMARK_WORDS:
+            what = LANDMARK_WORDS[feature] + (f", {loc.elevation:,} m" if loc.elevation and
+                                             feature in ("PK", "PKS", "MT", "MTS", "VLC", "PASS") else "")
+        elif feature.startswith("PPLC"):
+            what = "capital"
+        elif feature.startswith("PPL"):
+            what = "city" if (loc.population or 0) >= 100_000 else "town" if (loc.population or 0) >= 2_000 \
+                else "village"
+        else:
+            what = "place"
+        country = self._country_names().get(loc.country, "") or loc.country
+        far = ""
+        if near:
+            km = _km(near[0], near[1], loc.lat, loc.lon)
+            far = f"{km:,.0f} km {_toward(near[0], near[1], loc.lat, loc.lon)}" if km >= 1 else "here"
+        return f"{loc.name} — {what}" + (f" · {country}" if country else "") + (f", {far}" if far else "")
+
+    @staticmethod
+    def exact(results: List[Location], query: str) -> List[Location]:
+        """The results named exactly what was typed (before any ", country")."""
+        want = _fold(query.partition(",")[0].strip())
+        return [r for r in results if _fold(r.name) == want]
 
     def _natural_earth_towns(self) -> List[Location]:
         """The towns in map/vector (fine list if there, else medium), read once."""

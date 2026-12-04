@@ -296,6 +296,9 @@ class FlatMap(QWidget):
         self.cx, self.cy = float(self.cx), float(self.cy)
         self.zoom = 2.0
         self.marker = None                                        # (lat, lon) picked or searched
+        self.me = None                                            # (lat, lon) where you are (This is where I am)
+        self.waypoints = []                                       # [(lat, lon, name)] saved places
+        self.trail = []                                           # [(lat, lon)] where you've been, in order
         self.show_grid = False                                    # latitude / longitude lines
         self.style_name = "solid"                                 # or "wireframe" (shared with the globe)
         self.layers_shown = {}                                            # layer key → shown (missing = shown)
@@ -510,6 +513,10 @@ class FlatMap(QWidget):
         taken = self._draw_places(p) if self._shows("places") else []
         if self._shows("landmarks"):
             self._draw_landmarks(p, taken)
+        self._draw_trail(p)
+        self._draw_route(p)
+        self._draw_waypoints(p)
+        self._draw_me(p)
         self._draw_marker(p)
         self._draw_scale(p)
         if self.zoom >= map_layers.LOCAL_FROM_ZOOM and self.layers.has_local():
@@ -656,6 +663,94 @@ class FlatMap(QWidget):
             p.setBrush(Qt.NoBrush)
             p.drawPath(outline)
             p.fillPath(outline, text_col)
+
+    # ── Getting somewhere: trail, the line to the picked spot, waypoints, you ──
+
+    def _world(self, lat: float, lon: float):
+        wx, wy = map_layers.to_world(lon, lat)
+        return float(wx), float(wy)
+
+    def _beside(self, wx: float, wy: float, ref_x: float, ref_y: float):
+        """The copy of a world point closest to another one (lines never go the long way round)."""
+        return wx + round(ref_x - wx), wy + round(ref_y - wy)
+
+    def _draw_trail(self, p: QPainter):
+        """Where you've been: a dotted line through each spot you set, oldest first."""
+        if len(self.trail) < 1:
+            return
+        pts = [self._world(la, lo) for la, lo in self.trail]
+        col = QColor(theme.color("text_muted"))
+        for kx, ky in self._copies():
+            screen = []
+            prev = None
+            for wx, wy in pts:
+                if prev is not None:
+                    wx, wy = self._beside(wx, wy, *prev)
+                prev = (wx, wy)
+                screen.append(QPointF(*self._to_screen(wx + kx, wy + ky)))
+            p.setPen(QPen(col, 2, Qt.DotLine))
+            for a, b in zip(screen, screen[1:]):
+                p.drawLine(a, b)
+            p.setPen(Qt.NoPen)
+            p.setBrush(col)
+            for pt in screen:
+                p.drawEllipse(pt, 3, 3)
+
+    def _draw_route(self, p: QPainter):
+        """From you to the picked spot: a dashed line, and how far / which way at its middle."""
+        if not self.me or not self.marker or self.me == self.marker:
+            return
+        from core.app import waypoints
+        mx, my = self._world(*self.me)
+        tx, ty = self._beside(*self._world(*self.marker), mx, my)
+        km = waypoints.km_between(self.me[0], self.me[1], self.marker[0], self.marker[1])
+        deg = waypoints.bearing(self.me[0], self.me[1], self.marker[0], self.marker[1])
+        label = (f"{km * 1000:.0f} m" if km < 1 else f"{km:,.1f} km") + f" · {deg:.0f}° {waypoints.short_toward(deg)}"
+        for kx, ky in self._copies():
+            a = QPointF(*self._to_screen(mx + kx, my + ky))
+            b = QPointF(*self._to_screen(tx + kx, ty + ky))
+            p.setPen(QPen(QColor(theme.color("bg")), 4))
+            p.drawLine(a, b)
+            p.setPen(QPen(QColor(theme.color("accent")), 2, Qt.DashLine))
+            p.drawLine(a, b)
+            mid = (a + b) / 2
+            if (b - a).manhattanLength() > 60:
+                self._small_text(p, label, mid.x() + 6, mid.y() - 6)
+
+    def _draw_waypoints(self, p: QPainter):
+        """Saved places: a small flag, and the name from zoom 7."""
+        for la, lo, name in self.waypoints:
+            for sx, sy in self._near(*self._world(la, lo)):
+                if not (-40 < sx < self.width() + 40 and -40 < sy < self.height() + 40):
+                    continue
+                p.setPen(QPen(QColor(theme.color("bg")), 4))
+                p.drawLine(QPointF(sx, sy), QPointF(sx, sy - 16))
+                p.setPen(QPen(QColor(theme.color("text")), 2))
+                p.drawLine(QPointF(sx, sy), QPointF(sx, sy - 16))
+                flag = QPainterPath()
+                flag.moveTo(sx + 1, sy - 16)
+                flag.lineTo(sx + 11, sy - 12)
+                flag.lineTo(sx + 1, sy - 8)
+                flag.closeSubpath()
+                p.setPen(QPen(QColor(theme.color("bg")), 1.5))
+                p.setBrush(QColor(theme.color("accent")))
+                p.drawPath(flag)
+                if self.zoom >= 7 and name:
+                    self._small_text(p, name, sx + 13, sy - 8)
+
+    def _draw_me(self, p: QPainter):
+        """Where you are: a solid dot in a ring."""
+        if not self.me:
+            return
+        for sx, sy in self._near(*self._world(*self.me)):
+            ring = QColor(theme.color("text"))
+            ring.setAlpha(60)
+            p.setPen(Qt.NoPen)
+            p.setBrush(ring)
+            p.drawEllipse(QPointF(sx, sy), 12, 12)
+            p.setPen(QPen(QColor(theme.color("bg")), 2))
+            p.setBrush(QColor(theme.color("text")))
+            p.drawEllipse(QPointF(sx, sy), 5.5, 5.5)
 
     def _draw_marker(self, p: QPainter):
         if not self.marker:

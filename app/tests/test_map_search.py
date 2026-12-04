@@ -67,6 +67,31 @@ class TestMapSearch(unittest.TestCase):
         self.assertEqual([l.name for l in e.search_locations("cork")][:3],
                          ["Cork", "Corkscrew Junction", "Corkery Spring"])
 
+    def _db(self, rows):
+        db = sqlite3.connect(str(self.tmp / "locations.db"))
+        db.execute("CREATE TABLE locations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, lat REAL NOT NULL, "
+                   "lon REAL NOT NULL, feature TEXT, country TEXT, population INTEGER DEFAULT 0, "
+                   "elevation INTEGER DEFAULT 0, timezone TEXT)")
+        db.executemany("INSERT INTO locations VALUES (?,?,?,?,?,?,?,?,?)", rows)
+        db.commit()
+        db.close()
+
+    def test_landmarks_nearest_first_and_told_apart(self):
+        # Hundreds of springs are called "Spring": the one near the map's centre first
+        self._db([(1, "Spring", 42.4, 19.2, "SPNG", "ME", 0, 974, ""),
+                  (2, "Spring", 52.1, -9.5, "SPNG", "IE", 0, 120, ""),
+                  (3, "Springfield", 39.8, -89.6, "PPLA", "US", 116000, 0, ""),
+                  (4, "Carrauntoohil", 51.99, -9.74, "PK", "IE", 0, 1038, "")])
+        e = map_engine.MapEngine()
+        got = e.search_locations("spring", near=(51.9, -8.5))
+        self.assertEqual([(l.name, l.country) for l in got][:2], [("Spring", "IE"), ("Spring", "ME")])
+        self.assertEqual(len(e.exact(got, "Spring")), 2)                   # two the same → a list to pick
+        line = e.describe_result(got[0], near=(51.9, -8.5))
+        self.assertTrue(line.startswith("Spring — spring"), line)
+        self.assertRegex(line, r"\d+ km west$")
+        peak = e.search_locations("carrauntoohil")[0]
+        self.assertEqual(e.describe_result(peak).split(" · ")[0], "Carrauntoohil — peak, 1,038 m")
+
 
 class TestMapSearchBox(unittest.TestCase):
     def test_the_box_on_the_map_page_goes_there(self):
@@ -79,6 +104,23 @@ class TestMapSearchBox(unittest.TestCase):
         w._search.returnPressed.emit()
         self.assertAlmostEqual(w.canvas.marker[0], 53.35, places=2)
         self.assertAlmostEqual(w.canvas.marker[1], -6.26, places=2)
+
+    def test_return_in_any_box_isnt_taken_by_the_window(self):
+        # A window-wide Return shortcut (to send chat messages) took Return from
+        # every box: the map search never ran (owner, 2026-12-04)
+        src = (Path(__file__).resolve().parent.parent / "ui" / "main_window.py").read_text(encoding="utf-8")
+        self.assertNotIn('QKeySequence("Return")', src)
+
+    def test_info_button_on_the_map_page_hides_the_place_panel(self):
+        from types import SimpleNamespace
+        from ui.main_window import MainWindow
+        shown = []
+        w = SimpleNamespace(_page="Map", config=SimpleNamespace(map_info_open=True, save=lambda: None),
+                            _map_widget=SimpleNamespace(info_panel=SimpleNamespace(setVisible=shown.append)),
+                            _sidebar_btn=SimpleNamespace(setChecked=lambda on: None))
+        MainWindow._toggle_sidebar(w)
+        MainWindow._toggle_sidebar(w)
+        self.assertEqual(shown, [False, True])
 
 
 if __name__ == "__main__":

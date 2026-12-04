@@ -154,7 +154,7 @@ class MainWindow(QMainWindow):
         elif name == "Settings":
             self._settings_page.refresh()
         elif name == "You" and self._you_stack.currentIndex() < 0:
-            self._open_sub("You", "check")
+            self._open_sub("You", "status")
 
     def _show_page_frame(self, name: str):
         """The page's button, its left bar and the page itself showing."""
@@ -170,7 +170,16 @@ class MainWindow(QMainWindow):
         self._pages.setCurrentWidget(widget)
         # The Info panel belongs with Chat and You; the others need the width
         self.sidebar.setVisible(self._info_on and name in ("Chat", "You"))
-        self._sidebar_btn.setEnabled(name in ("Chat", "You"))
+        # The Info button: the situation panel on Chat and You; on Map it's the
+        # place panel on the right (owner, 2026-12-04: "the side bar doesn't close
+        # when pressing the sidebar button on the top right")
+        self._sidebar_btn.setEnabled(name in ("Chat", "You", "Map"))
+        if name == "Map":
+            self._sidebar_btn.setChecked(self.config.map_info_open)
+            if getattr(self, "_map_widget", None) is not None:
+                self._map_widget.info_panel.setVisible(self.config.map_info_open)
+        else:
+            self._sidebar_btn.setChecked(self._info_on)
 
     def _remember_fold(self, page: str, folded: bool):
         folds = dict(getattr(self.config, "bar_folded", {}) or {})
@@ -205,12 +214,14 @@ class MainWindow(QMainWindow):
                           + [(k, w, i, shown.get(k, True)) for k, w, i in LAYERS]
                           + [("grid", "Grid", "grid-3x3", self.config.map_grid)], "switch")
             bar.add_group("You", [("home", "Go to where I am", "map-pin"),
+                                  ("waypoints", "Waypoints", "flag"),
                                   ("weather", "Report weather", "cloud-sun")], "action")
             bar.picked.connect(lambda k: self._open_sub("Map", k))
             bar.toggled.connect(self._map_switch)
             bar.acted.connect(self._map_action)
         elif page == "You":
-            bar.add_group("", [("check", "Situation check", "clipboard-check"), ("skills", "Skills", "layers"),
+            bar.add_group("", [("status", "Status", "gauge"),
+                               ("check", "Situation check", "clipboard-check"), ("skills", "Skills", "layers"),
                                ("review", "Review", "inbox" if self._has_icon("inbox") else "list-checks")], "one")
             bar.add_group("Print", [("print", "Emergency reference (PDF)", "printer")], "action")
             bar.picked.connect(lambda k: self._open_sub("You", k))
@@ -257,6 +268,7 @@ class MainWindow(QMainWindow):
             self._map_widget.grid_changed.connect(self._remember_grid)
             self._map_widget.style_changed.connect(lambda v: self._remember_map("globe_style", v))
             self._map_widget.layers_changed.connect(lambda v: self._remember_map("map_layers", v))
+            self._map_widget.set_where(self._my_point)   # distances start where you are
             here = self._my_point()                   # centre on where they are
             if here:
                 self._map_widget.go_to_location(*here)
@@ -299,6 +311,8 @@ class MainWindow(QMainWindow):
         elif page == "Settings":
             bar.set_checked(key)
             self._settings_page.show_section(key)
+            if key == "this_copy" and self._this_copy.report is None:
+                self._this_copy.refresh()              # first look: check what's here
             if key == "updates":                       # seen: the dot on Settings goes
                 self._page_btns["Settings"].dot = False
                 self._page_btns["Settings"].setToolTip("Settings")
@@ -307,6 +321,18 @@ class MainWindow(QMainWindow):
     def _you_page(self, key: str):
         """Situation check and Skills start fresh each time; Review is kept."""
         old = self._you_widgets.get(key)
+        if key == "status":
+            # One glance: where, daylight, weather, water, priorities, battery, waypoints
+            if old is None:
+                from ui.panels.status_page import StatusPage
+                old = StatusPage(self.memory, self._my_point, self.map_engine, self.config)
+                old.open_map.connect(lambda: self._show_page("Map"))
+                old.open_check.connect(lambda: self._open_sub("You", "check"))
+                self._you_stack.addWidget(old)
+                self._you_widgets[key] = old
+            else:
+                old.refresh()
+            return old
         if key == "review":
             if old is None:
                 from ui.panels.review_panel import ReviewPanel
@@ -381,6 +407,9 @@ class MainWindow(QMainWindow):
                 self._map_widget.go_to_location(*here)
             else:
                 self._say("💡 Tap the map where you are, then This is where I am", 6000)
+        elif key == "waypoints":
+            from PySide6.QtGui import QCursor
+            self._map_widget.waypoint_menu(QCursor.pos())
         elif key == "weather":
             spot = self._map_widget.canvas.marker or here
             if not spot:
@@ -393,22 +422,12 @@ class MainWindow(QMainWindow):
         """Settings sections that aren't forms: Map data, Developer, Reset."""
         from ui import icons, theme
         page = self._settings_page
-        # Map data: what's here, and the command that fetches more
-        from core.app import map_layers
-        w = QWidget()
-        v = QVBoxLayout(w)
-        v.setSpacing(10)
-        here = QLabel(map_layers.summary())
-        here.setWordWrap(True)
-        v.addWidget(here)
-        how = QLabel("To fetch more (from the prometheus\\app folder, online):\n"
-                     "    python tools/bootstrap_map.py --card 64\n"
-                     "See what's here:  python tools/bootstrap_map.py --check")
-        how.setObjectName("noteLabel")
-        how.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        v.addWidget(how)
-        v.addStretch()
-        page.add_section("map_data", "Map data", "map", w, note=False)
+        # This copy: what's here, what's missing, a button for each missing part
+        # (it replaced "Map data", which only gave the command line to type)
+        from ui.panels.this_copy import ThisCopyPanel
+        self._this_copy = ThisCopyPanel(where=self._my_point, whisper_size=self.config.stt_model or "tiny")
+        self._this_copy.restart_requested.connect(self._restart_app)
+        page.add_section("this_copy", "This copy", "package", self._this_copy, note=False)
         # Developer: the developer panel itself (Ctrl+D comes here)
         dev = DevPanel(None, training_graph=self.training_graph)
         dev.embed()
@@ -498,6 +517,19 @@ class MainWindow(QMainWindow):
             self._page_btns["Settings"].update()
             self._say(f"💡 {c.commits} update{'s' if c.commits != 1 else ''} waiting — Settings › Updates", 10000)
 
+    def _restart_app(self):
+        """Close and open again (after Settings › This copy fetched something the
+        running app only sees at start). A helper waits for this window to close
+        — Ollama stopped, everything saved — then opens Prometheus."""
+        from core.app import updater
+        if getattr(self, "_this_copy", None) is not None and self._this_copy.busy():
+            self._say("⚠ Wait for the download to finish (or stop it) first", 6000)
+            return
+        if updater.start(restart_only=True):
+            self.close()
+        else:
+            self._say("⚠ Couldn't restart by itself — close Prometheus and open it again", 10000)
+
     def _start_update(self, sha: str, undo: bool = False):
         """Update and restart: a helper waits for this window to close (everything
         saved), brings the code to that version, and opens Prometheus again."""
@@ -558,6 +590,11 @@ class MainWindow(QMainWindow):
         u["location_estimate"] = name
         self.memory.save()
         self.sidebar.refresh()
+        # Each spot you set is a point on your trail (there's no GPS on a PC)
+        from core.app.waypoints import Waypoints
+        Waypoints().walked(lat, lon)
+        if getattr(self, "_map_widget", None) is not None:
+            self._map_widget.refresh_overlays()
 
     def _remember_grid(self, on: bool):
         self._remember_map("map_grid", on)
@@ -794,8 +831,9 @@ class MainWindow(QMainWindow):
         self._status_line.say(text, ms)
 
     def _setup_shortcuts(self):
-        send_shortcut = QShortcut(QKeySequence("Return"), self)
-        send_shortcut.activated.connect(self.input_bar.submit)
+        # No window-wide Return: the message box sends on Return itself, and a
+        # window shortcut took Return from every other box too — the map's
+        # search never got it (owner, 2026-12-04: "searching on map doesn't work")
 
         dev_shortcut = QShortcut(QKeySequence("Ctrl+D"), self)
         dev_shortcut.activated.connect(self._show_dev_panel)
@@ -853,13 +891,15 @@ class MainWindow(QMainWindow):
             self._ollama_timer.timeout.connect(self._check_ollama)
 
         url = self.llm.base_url
+        self._ai_ready = bool(result["reachable"]) and not result["missing"]
         if not result["reachable"]:
             if PHONE_LAYOUT:
                 msg = (f"⚠ Can't reach Ollama at {url}. Set your computer's "
                        "address in Settings → Model.")
             else:
                 msg = (f"⚠ Can't reach Ollama at {url} ({result['error']}). "
-                       "Open the Ollama app or run: ollama serve — checking again every 10 s")
+                       "Open the Ollama app or run: ollama serve — checking again every 10 s. "
+                       "Quick help's step-by-step guides work without it.")
             self._say(msg, 0)
             self._ollama_timer.start()
             return
@@ -1740,6 +1780,18 @@ class MainWindow(QMainWindow):
         self.chat_view.finish_assistant_message()
         self.chat_view.add_error(error)
         self._end_generation()
+        # The AI couldn't answer: if the question was about something a guide
+        # covers, open it — it works without the AI
+        from core.app import guides
+        tab = self.tab_manager.get_active_tab()
+        asked = next((m.get("content", "") for m in reversed(tab.history if tab else [])
+                      if m.get("role") == "user"), "")
+        guide = guides.match(asked)
+        if guide and guide["medical"]:
+            self.chat_view.add_note(f"Opening the step-by-step guide: {guide['title']} — it works without the AI.")
+            QTimer.singleShot(0, lambda: self._show_quick_access(guide["key"]))
+        elif guide:
+            self.chat_view.add_note(f"Quick help › {guide['title']} has the steps — it works without the AI.")
 
     # ── Voice: stop button, hold-to-talk, voice conversation ──────────────
 
@@ -1823,17 +1875,20 @@ class MainWindow(QMainWindow):
         self._say("", 0)
         self._on_send(text)
 
-    def _show_quick_access(self):
-        """Show quick access panel as overlay dialog."""
+    def _show_quick_access(self, guide: str = ""):
+        """Quick help: step-by-step guides (no AI needed) and one-tap questions.
+        guide = open that guide straight away."""
         from PySide6.QtWidgets import QDialog
         dialog = QDialog(self)
         dialog.setWindowTitle("Quick help")
-        size_dialog(dialog, 500, 650, 560, 700)
+        size_dialog(dialog, 560, 680, 640, 760)
 
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(0, 0, 0, 0)
 
-        quick = QuickAccessWidget(dialog)
+        quick = QuickAccessWidget(dialog, ai_ready=lambda: getattr(self, "_ai_ready", False))
+        if guide:
+            quick.open_guide(guide)
         quick.action_triggered.connect(
             lambda prompt, tab_id: (
                 dialog.accept(),
@@ -1978,7 +2033,14 @@ class MainWindow(QMainWindow):
 
     def _toggle_sidebar(self):
         """Info (Ctrl+I): the situation panel beside Chat and You."""
-        if getattr(self, "_page", "Chat") not in ("Chat", "You"):
+        page = getattr(self, "_page", "Chat")
+        if page == "Map" and getattr(self, "_map_widget", None) is not None:
+            self.config.map_info_open = not self.config.map_info_open
+            self._map_widget.info_panel.setVisible(self.config.map_info_open)
+            self._sidebar_btn.setChecked(self.config.map_info_open)
+            self.config.save()
+            return
+        if page not in ("Chat", "You"):
             return
         self._info_on = not self._info_on
         self.sidebar.setVisible(self._info_on)
