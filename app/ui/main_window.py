@@ -155,6 +155,8 @@ class MainWindow(QMainWindow):
             self._settings_page.refresh()
         elif name == "You" and self._you_stack.currentIndex() < 0:
             self._open_sub("You", "status")
+        elif name == "Tools":
+            self._open_sub("Tools", self._bars["Tools"].checked() or "calc")
 
     def _show_page_frame(self, name: str):
         """The page's button, its left bar and the page itself showing."""
@@ -227,6 +229,11 @@ class MainWindow(QMainWindow):
             bar.picked.connect(lambda k: self._open_sub("You", k))
             bar.acted.connect(lambda k: self._generate_print_reference())
             self._on_review_changed()
+        elif page == "Tools":
+            from ui.panels.tools_page import TOOLS
+            bar.add_group("", TOOLS, "one")
+            bar.set_checked("calc")
+            bar.picked.connect(lambda k: self._open_sub("Tools", k))
         elif page == "Settings":
             bar.add_group("", [(k, w, i) for k, w, i in self._settings_page.sections()], "one")
             first = self._settings_page.sections()[0][0]
@@ -278,6 +285,11 @@ class MainWindow(QMainWindow):
             self._you_stack = QStackedWidget()
             self._you_widgets = {}
             widget = self._you_stack
+        elif page == "Tools":
+            # Calculators that work without the AI (roadmap item 2)
+            from ui.panels.tools_page import ToolsPage
+            self._tools_page = ToolsPage(where=self._my_point)
+            widget = self._tools_page
         elif page == "Settings":
             from ui.dialogs.settings_dialog import SettingsPage
             self._settings_page = SettingsPage(self.config, self.memory, obsidian_sync=self._obsidian_sync)
@@ -308,10 +320,13 @@ class MainWindow(QMainWindow):
         elif page == "You":
             bar.set_checked(key)
             self._you_stack.setCurrentWidget(self._you_page(key))
+        elif page == "Tools":
+            bar.set_checked(key)
+            self._tools_page.show_tool(key)
         elif page == "Settings":
             bar.set_checked(key)
             self._settings_page.show_section(key)
-            if key == "this_copy" and self._this_copy.report is None:
+            if key == "updates" and self._this_copy.report is None:
                 self._this_copy.refresh()              # first look: check what's here
             if key == "updates":                       # seen: the dot on Settings goes
                 self._page_btns["Settings"].dot = False
@@ -427,7 +442,6 @@ class MainWindow(QMainWindow):
         from ui.panels.this_copy import ThisCopyPanel
         self._this_copy = ThisCopyPanel(where=self._my_point, whisper_size=self.config.stt_model or "tiny")
         self._this_copy.restart_requested.connect(self._restart_app)
-        page.add_section("this_copy", "This copy", "package", self._this_copy, note=False)
         # Developer: the developer panel itself (Ctrl+D comes here)
         dev = DevPanel(None, training_graph=self.training_graph)
         dev.embed()
@@ -459,7 +473,17 @@ class MainWindow(QMainWindow):
         self._updates_panel.auto_changed.connect(lambda on: self._remember_map("auto_update_check", on))
         if getattr(self, "_update_found", None) is not None:
             self._updates_panel.show_result(self._update_found)
-        page.add_section("updates", "Updates", "refresh-cw", self._updates_panel, note=False)
+        # This copy sits under the update check (owner, 2026-12-04: "move the 'this copy'
+        # section to the updates section") — what's here and what's missing
+        both = QWidget()
+        bv = QVBoxLayout(both)
+        bv.setContentsMargins(0, 0, 0, 0)
+        bv.setSpacing(16)
+        bv.addWidget(self._updates_panel)
+        bv.addSpacing(8)
+        bv.addWidget(icons.heading("This copy", "package", "title"))
+        bv.addWidget(self._this_copy)
+        page.add_section("updates", "Updates", "refresh-cw", both, note=False)
         page.add_about()                               # last in the list
 
     # ── Updates (core/app/updater.py) ─────────────────────────────────────
@@ -748,7 +772,7 @@ class MainWindow(QMainWindow):
 
     # The pages along the top, left to right
     PAGES = [("Chat", "message-circle"), ("Library", "library-big"), ("Map", "map"),
-             ("You", "user"), ("Settings", "settings")]
+             ("Tools", "calculator"), ("You", "user"), ("Settings", "settings")]
 
     def _build_header(self) -> QWidget:
         """

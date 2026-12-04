@@ -660,6 +660,27 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   `_check_gpu_share()` after every reply (thread → `_GpuBridge`) → `_gpu_measured` says it when it drops
   below 95 % (or moves 15 points), and when it's back. tests in tests/test_map_search.py.
 
+## Retro/night themes + Signalling (roadmap 3, owner: "love the crt and terminal, more in the same vein")
+- THEMES + BRANCHES + THEME_INFO: night (base dark, "map": "night" → MAP["night"] all-red map, category colours
+  red, PAPER_NIGHT reader pages), white_phosphor, blue_phosphor (retro scan lines), teletype (light, MONO).
+  `map_color` uses THEME_INFO "map" else base. `FLASH` = the whole-screen lamp colours.
+- `core/app/morse.py`: CODE/BACK, encode (SOS as one run), decode ("?" unknown), unit_ms (1200/wpm), timeline,
+  seconds, SIGNALS. Tools › Signalling (`SignalPanel`): lamp frame, Whole screen (`_FullScreenFlash`), SOS, beep
+  (winsound.Beep on Windows), repeat, Read a signal. tests in test_tools (TestMorse).
+
+## Tools page (roadmap 2, 2026-12-04)
+- `core/app/calc.py`: own tokenizer + recursive descent (expr/term/unary/power/postfix/atom; implied ×; ²³ →
+  ^; unary minus looser than ^; functions take `unary`); `CalcError` plain words; `fmt`; `Calculator` (memory,
+  ans, degrees, history ≤200). Practical: water_per_day/water_days/bleach_drops/boil_minutes/food_kcal/
+  clear_sky_sun_hours (Haurwitz clear-sky GHI × 0.55; Dublin Dec 0.5 / Jun 4.8) / solar / UNITS + convert.
+- `ui/panels/tools_page.py`: ToolsPage(where) {calc, water, food, solar, walk, units}; `_Here` (usual temp from
+  climate normals, height_at); CalculatorPanel state memory/calculator.json. MainWindow PAGES += Tools (icon
+  calculator), bar TOOLS, `_open_sub` → show_tool; `PageBar.checked()`. Icons added from lucide-static 1.86.0:
+  calculator ruler scale footprints battery-charging book-audio book-plus calendar-days contact flashlight
+  headphones moon-star notebook-pen telescope user-round sun-medium. tests/test_tools.py (10).
+- This copy moved under Settings › Updates (owner): one section "updates" = UpdatesPanel + heading + ThisCopyPanel;
+  refreshed on first opening updates.
+
 ## English place names (owner, 2026-12-04: "An Dá Chích Anann … more commonly referred to as the Paps")
 - bootstrap_map `get_english_names()` (in get_places, after landmarks): `_kept_ids` → alternateNamesV2.zip read
   in place (en, not colloquial/historic; preferred then shorter) → map/geonames/english_names.tsv.gz, zip
@@ -771,7 +792,7 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
 
 ## Layout "C": pages along the top (owner, 2026-12-03: "pages on the top… sub pages on the left bar… dont
 ## use a popup setup for settings"; picked C of 4 mockups)
-- Header: logo, `PAGES` Chat Library Map You Settings (`nav_panel.PageButton` #pageBtn, `dot`), stretch, day,
+- Header: logo, `PAGES` Chat Library Map Tools You Settings (`nav_panel.PageButton` #pageBtn, `dot`), stretch, day,
   Quick help, Info (`_sidebar_btn`, icon only). Gone: ☰ `_chats_btn`, Situation check/Skills/Map/Settings/
   More buttons, `_show_reset_dialog`.
 - Body = QHBoxLayout [left bars (one visible) | splitter[`_pages` QStackedWidget | sidebar]]. `_bars[page]`:

@@ -119,6 +119,47 @@ THEMES = {
         "danger_fill": "#4a1000", "on_danger": "#ffe0c0", "danger_tint": "#2a0d05", "accent_tint": "#2a1a05",
         "selection": "#ffb000", "on_selection": "#0d0700", "shadow": "#070400",
     },
+    # Night: dim red on black — keeps your eyes used to the dark and doesn't
+    # light you up (owner, 2026-12-04). The map and book pages go red too.
+    "night": {
+        "bg": "#000000", "surface": "#060000", "card": "#0c0101", "raised": "#1a0303",
+        "line": "#2e0707", "line_strong": "#c8301e",
+        "text": "#ff4a36", "text_muted": "#f0402c", "text_faint": "#e03a28",
+        "accent": "#ff8a70", "accent_fill": "#e8382a", "accent_hover": "#ff5a40", "on_accent": "#000000",
+        "confirm": "#ff9a60", "warning": "#ffb070", "danger": "#ff6a5a",
+        "danger_fill": "#5a0a05", "on_danger": "#ffd0c8", "danger_tint": "#1f0402", "accent_tint": "#240503",
+        "selection": "#e8382a", "on_selection": "#000000", "shadow": "#000000",
+    },
+    # White phosphor: an old monochrome monitor
+    "white_phosphor": {
+        "bg": "#050607", "surface": "#0a0c0e", "card": "#101317", "raised": "#1a1f25",
+        "line": "#2a3038", "line_strong": "#8f9aa8",
+        "text": "#e6edf5", "text_muted": "#c2ccd8", "text_faint": "#a3aebb",
+        "accent": "#ffffff", "accent_fill": "#dfe7f0", "accent_hover": "#ffffff", "on_accent": "#050607",
+        "confirm": "#b8f5c4", "warning": "#ffd27a", "danger": "#ff8a80",
+        "danger_fill": "#4a1010", "on_danger": "#ffe0dd", "danger_tint": "#1f0b0b", "accent_tint": "#1c2229",
+        "selection": "#e6edf5", "on_selection": "#050607", "shadow": "#000000",
+    },
+    # Blue phosphor: a radar or vector display
+    "blue_phosphor": {
+        "bg": "#00050a", "surface": "#010a12", "card": "#03111c", "raised": "#062033",
+        "line": "#0b3350", "line_strong": "#1f8fd0",
+        "text": "#59d0ff", "text_muted": "#4cc0f0", "text_faint": "#42aede",
+        "accent": "#b8ecff", "accent_fill": "#59d0ff", "accent_hover": "#8fe0ff", "on_accent": "#00050a",
+        "confirm": "#8affc1", "warning": "#ffc861", "danger": "#ff7070",
+        "danger_fill": "#3d0a0a", "on_danger": "#ffe0e0", "danger_tint": "#1a0508", "accent_tint": "#04263a",
+        "selection": "#59d0ff", "on_selection": "#00050a", "shadow": "#000000",
+    },
+    # Teletype: dark ink on old paper, the typewriter letters — the light retro one
+    "teletype": {
+        "bg": "#efe6cf", "surface": "#f6eed9", "card": "#fbf5e4", "raised": "#e6dbbd",
+        "line": "#d3c5a0", "line_strong": "#8a7a55",
+        "text": "#2b2418", "text_muted": "#4d4330", "text_faint": "#5c5240",
+        "accent": "#7a4800", "accent_fill": "#7a4800", "accent_hover": "#8f5a10", "on_accent": "#fff8e8",
+        "confirm": "#2f6b2a", "warning": "#8a4b00", "danger": "#a3241a",
+        "danger_fill": "#a3241a", "on_danger": "#fff2ee", "danger_tint": "#f3dcd4", "accent_tint": "#eadcb8",
+        "selection": "#2b2418", "on_selection": "#fbf5e4", "shadow": "#00000033",
+    },
 }
 
 # Branch colours for the library mind map (lines and the bar on each card —
@@ -130,6 +171,10 @@ BRANCHES = {
     "contrast_light": ["#7a4f00", "#006b1f", "#00489c", "#6a1fa8", "#9e3800", "#005f55", "#000000", "#9a0f50"],
     "terminal":       ["#33ff66", "#b6ffca", "#c8ff3d", "#2bbf55", "#7dff9e", "#9dffb8", "#5cff85", "#d6ffe0"],
     "crt":            ["#ffb000", "#ffe2a8", "#ffc840", "#e09a00", "#ffd27a", "#c6e85a", "#ff9a3a", "#fff0d0"],
+    "night":          ["#ff4a36", "#ff8a70", "#e8603a", "#ffa088", "#e04a3a", "#ff6a48", "#ffb8a0", "#f07058"],
+    "white_phosphor": ["#ffffff", "#c8d4e0", "#a8f0c0", "#ffe08a", "#9ad0ff", "#f0b0d0", "#d0d0d0", "#b8c8ff"],
+    "blue_phosphor":  ["#59d0ff", "#b8ecff", "#8affc1", "#3fa9f0", "#8fe0ff", "#c0a8ff", "#5af0e0", "#e0f6ff"],
+    "teletype":       ["#6b3f00", "#2f6b2a", "#1d4f8a", "#7a2f6a", "#9a3a10", "#0f5f55", "#5f5200", "#8a2245"],
 }
 
 
@@ -150,6 +195,10 @@ THEME_INFO = {
     "contrast_light": {"label": "High contrast light", "base": "light", "font": SANS},
     "terminal":       {"label": "Green terminal",      "base": "dark",  "font": MONO, "retro": True},
     "crt":            {"label": "CRT",                 "base": "dark",  "font": MONO, "retro": True},
+    "night":          {"label": "Night (red)",         "base": "dark",  "font": MONO, "map": "night"},
+    "white_phosphor": {"label": "White phosphor",      "base": "dark",  "font": MONO, "retro": True},
+    "blue_phosphor":  {"label": "Blue phosphor",       "base": "dark",  "font": MONO, "retro": True},
+    "teletype":       {"label": "Teletype",            "base": "light", "font": MONO},
 }
 
 # The map's own colours (it's a picture, drawn with QPainter): the ground and
@@ -166,17 +215,27 @@ MAP = {
               "highlight": "#a86e00", "text": "#161922", "tooltip": "#ffffffe6",
               "highland": "#bfa47a", "upland": "#d4d3a4", "ice": "#f4f8fb", "wood": "#c6dcb4", "road": "#ffffff",
               "road_edge": "#b0a48a", "track": "#8a6d3b"},
+    # Night: every map colour a dim red, so the map doesn't dazzle in the dark
+    "night": {"ocean": "#0a0000", "land": "#1e0403", "river": "#4a0c08", "lake": "#2e0705",
+              "grid": "#ff3a2a1f", "border": "#ff3a2a40", "city": "#ff5a40", "city_major": "#ff8a70",
+              "highlight": "#ff5a40", "text": "#ff4a36", "tooltip": "#000000d0",
+              "highland": "#5a120a", "upland": "#3a0a06", "ice": "#6a1a12", "wood": "#2a0604", "road": "#a02a1c",
+              "road_edge": "#4a0c08", "track": "#7a1e14"},
 }
 # The book reader's paper (a book looks like paper in every theme). Text set
 # as pages is drawn in "ink" on "paper"; "desk" is round the pages in the
 # light themes, the theme's own background in the dark ones.
 PAPER = {"paper": "#fbf8f1", "ink": "#22201c", "shadow": "#0000004d", "find": "#ffd666"}
+# The whole-screen signal lamp (Tools › Signalling): as bright as the screen
+# goes, and black between flashes — in every theme but Night (red there)
+FLASH = {"on": "#ffffff", "off": "#000000"}
+PAPER_NIGHT = {"paper": "#120202", "ink": "#ff4a36", "shadow": "#0000004d", "find": "#5a120a"}
 
 
 def paper_color(name: str):
     """A QColor for the book reader ("#rrggbbaa" read the way it's written)."""
     from PySide6.QtGui import QColor
-    value = PAPER[name]
+    value = (PAPER_NIGHT if THEME_INFO.get(state.name, {}).get("map") == "night" else PAPER)[name]
     if len(value) == 9:                   # #rrggbbaa → QColor wants #aarrggbb
         value = "#" + value[7:9] + value[1:7]
     return QColor(value)
@@ -194,7 +253,10 @@ MAP_CATEGORIES = {
 def map_color(name: str):
     """A QColor for the map: theme-dependent ground/water, or a fixed category colour."""
     from PySide6.QtGui import QColor
-    value = MAP[THEME_INFO[state.name]["base"]].get(name) or MAP_CATEGORIES.get(name, "#808080")
+    info = THEME_INFO[state.name]
+    value = MAP[info.get("map", info["base"])].get(name) or MAP_CATEGORIES.get(name, "#808080")
+    if info.get("map") == "night" and name not in MAP["night"]:
+        value = "#b0281c"                 # category colours too: nothing bright at night
     if len(value) == 9:                   # #rrggbbaa → QColor wants #aarrggbb
         value = "#" + value[7:9] + value[1:7]
     return QColor(value)

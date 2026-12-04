@@ -1005,8 +1005,9 @@ button (folds it to icons only; remembered per page), and its parts:
 | **Chat** | The sections rail and the open section's chats (see below) |
 | **Library** | Search · Mind map · Personal documents |
 | **Map** | View: Flat map / Globe · Show: Wireframe, Heights, Rivers, Lakes, Borders, Ice, Place names, Grid · You: Go to where I am, Report weather |
+| **Tools** | Calculator · Water · Food energy · Solar and battery · Walking · Units (see *Tools* below) |
 | **You** | Status (one glance: where, daylight, weather, water, priorities, battery, waypoints) · Situation check (5 questions → a priority list) · Skills (57 skills, 8 stages) · Review (a dot on You when something's waiting) · Print: emergency reference (six A4 pages, black on white, saved as `app/Prometheus_Emergency_Reference.pdf` and opened for printing) |
-| **Settings** | About you · Assistant · Model · Voice · Appearance · Obsidian · This copy · Developer (Ctrl+D) · Reset · Updates · About |
+| **Settings** | About you · Assistant · Model · Voice · Appearance · Obsidian · Developer (Ctrl+D) · Reset · Updates (with *This copy* under it) · About |
 
 **Settings is a page, not a window**, and it saves as you go: a moment after
 you change anything it's kept and applied (theme, voice, model…) — there's
@@ -1020,9 +1021,12 @@ message's menu button also appears when you point at it.
 **Settings → Appearance** — it changes straight away, no restart:
 - **Theme:** *Match this device* (dark or light; the default for new
   installs), *Dark*, *Light*, *High contrast dark*, *High contrast light*,
-  *Green terminal* (green on black, typewriter letters) or *CRT* (amber
-  phosphor, typewriter letters).
-- **Scan lines** — for the two retro themes, optional (on by default).
+  *Green terminal* (green on black, typewriter letters), *CRT* (amber
+  phosphor), *White phosphor* (an old monochrome monitor), *Blue phosphor*
+  (a radar screen), *Teletype* (dark ink on old paper — the light retro one) or
+  *Night (red)* — dim red on black so your eyes stay used to the dark and the
+  screen doesn't light you up; the map and book pages go red too.
+- **Scan lines** — for the phosphor themes, optional (on by default).
 - **Text size:** *Normal*, *Larger* or *Largest*.
 
 How it's built (for anyone changing the look):
@@ -1065,6 +1069,7 @@ whether it's there — no command lines needed:
 - **Check**: *Test answers on this computer* (below)
 - **Storage**: the biggest folders with a bar each, and whether it fits the card
 
+**This copy** is under **Settings › Updates** (below the update check).
 Optional parts (the close-up of your area, the full Wikipedia, scanned books)
 show as optional and don't count as missing. Each missing part has a button — *Download*, *Bring it in*, *Import them*,
 *Set up voice*… — that runs the same tool the command line would, with what it
@@ -1361,6 +1366,41 @@ question; one that always thinks is asked to think out of sight ("Thinking it
 through…" shows meanwhile, given room to finish), and a note in the chat says
 which faster model to use instead. A reply where the reasoning slipped through
 anyway is cut back to the answer.
+
+### Tools
+A page of calculators that work without the AI (Chat · Library · Map · **Tools**
+· You · Settings).
+- **Calculator**: buttons or the keyboard (Enter works it out), + − × ÷, %,
+  brackets, powers (`^` or `²`), √, `5!`, memory (MC MR M+ M−), and a **More**
+  row: sin cos tan (degrees or radians) log ln π and `ans` (the last answer).
+  The answer shows as you type; the history on the right keeps past sums
+  (click one to use it again) and is kept between runs, with the memory. Copy
+  takes the answer. Its own parser works the sum out — never Python's `eval`,
+  so a typed sum can only ever be a sum — and says plainly what's wrong ("can't
+  divide by 0", "a bracket isn't closed"). −2² is −4, as on paper.
+- **Water**: litres a person needs a day (3 at rest in mild weather, more in
+  heat and hard work), for everyone, and how many days what you have lasts;
+  bleach drops for a container (2 a litre, 4 if cloudy — the library's water
+  guide) and boiling time for your height above the sea.
+- **Food energy**: calories a day from weight, work and cold.
+- **Solar and battery**: list what you run (watts × hours) → the panel and
+  battery you need, from how much sun your latitude gets that month (clear-sky
+  sunlight × typical cloud; checked against Dublin's measured 0.6 in December
+  and 5 in June).
+- **Walking**: time on foot for a distance and climb (Naismith's rule, +25 %
+  for a heavy load or rough ground), and whether you'll be there before sunset.
+- **Units**: length, weight, volume, area, speed, temperature.
+- **Signalling**: type a message → its Morse (· and –); *Flash it* on a lamp
+  panel, *Whole screen* turns the screen into the lamp (Esc stops it), *SOS* in
+  one press, *Beep too* (a tone of the right length on Windows), speed in words
+  a minute with the torch timing spelled out. *Read a signal*: type the dots and
+  dashes you see → the letters. And the signals rescuers look for: three of
+  anything, SOS, the mountain distress signal, ground-to-air marks, aiming a
+  signal mirror, the whistle.
+
+Where you are fills in the usual temperature for the month, the ground's
+height and the latitude. Every answer says how it's worked out; they're
+estimates and say so.
 
 ### Quick help
 **Step by step — works without the AI.** Ten guides with fixed words, one

@@ -127,6 +127,13 @@ class PageBar(QFrame):
             b.setChecked(on)
             b.blockSignals(False)
 
+    def checked(self) -> str:
+        """The item picked in a pick-one group ("" if none)."""
+        for key, (b, _, _) in self._items.items():
+            if b.isCheckable() and b.isChecked() and b.group() is not None:
+                return key
+        return ""
+
     def set_words(self, key: str, words: str):
         """New words for an item ("Review (4)")."""
         if key in self._items:
