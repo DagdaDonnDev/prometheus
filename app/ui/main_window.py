@@ -666,6 +666,7 @@ class MainWindow(QMainWindow):
         self.chat_view.check_pending = lambda: not self.memory.data["user"].get("assessment_done")
         self.chat_view.suggestion_clicked.connect(self._on_send)
         self.chat_view.message_action.connect(self._on_message_action)
+        self.chat_view.source_clicked.connect(self._open_source)
         self.chat_view.assessment_requested.connect(self._show_assessment)
         # The conversation and its message box sit together
         self._chat_pane = QWidget()
@@ -1556,7 +1557,7 @@ class MainWindow(QMainWindow):
         """The prompt is ready: show a clarifying question, or let the speaker talk."""
         self.chat_view.hide_researching()
         # Images and source names belong to THIS answer (never leftovers)
-        self._answer_media = (prepared.images, prepared.sources)
+        self._answer_media = (prepared.images, prepared.sources, getattr(prepared, "source_links", []))
 
         # Step 9: tell the user about mode and sources
         if prepared.status_text:
@@ -1636,18 +1637,20 @@ class MainWindow(QMainWindow):
         if trace and self.llm.last_stats:
             for k, v in self.llm.last_stats.items():
                 setattr(trace, k, v)
-        images, sources = getattr(self, "_answer_media", ([], []))
-        self._answer_media = ([], [])
+        images, sources, links = getattr(self, "_answer_media", ([], [], []))
+        self._answer_media = ([], [], [])
         if trace:   # which pictures went with the reply, for the log
             trace.images = [os.path.basename(p) for p in images or []]
         timing = self._finish_trace(full_response, tab)
         self.chat_view.replace_reply(full_response)
         self.chat_view.finish_assistant_message(
-            image_paths=images or None, sources=sources or None, **timing
+            image_paths=images or None, sources=sources or None, links=links or None, **timing
         )
         tab.add_message("assistant", full_response)
         if sources:
             tab.history[-1]["sources"] = list(sources)    # which books it drew on (Library mind map)
+        if links:
+            tab.history[-1]["source_links"] = list(links)  # still clickable after a restart
         self.chat_view.attach_last(tab.history[-1])
         if self.context_mgr.should_summarize(tab):
             QTimer.singleShot(1000, lambda: self._background_summarize(tab))
@@ -1773,6 +1776,61 @@ class MainWindow(QMainWindow):
         self._summarising = False
         if self.context_mgr.apply_summary(tab, old, summary):
             self.tab_manager.save()
+
+    def _open_source(self, link: dict):
+        """
+        Source to page (owner, 2026-12-04): a source under an answer, clicked.
+          book  → the Library reader at that page, the passage marked; no file
+                  any more (deleted, or a guide) → the passage itself
+          wiki  → the article in the Library
+          note  → their own note, in the reader
+        """
+        kind = link.get("kind")
+        lib = None
+        if kind in ("book", "wiki", "note"):
+            self._show_page("Library")
+            lib = self._library_widget
+        if kind == "book":
+            from core.library.search_all import book_file
+            path = book_file(link.get("domain", ""), link.get("source", ""))
+            page = int(link.get("page") or 0)
+            if path and lib.open_book(str(path), link.get("title", ""), link.get("domain", ""),
+                                      link.get("source", ""), page):
+                if lib.reader is not None and link.get("passage"):
+                    lib.reader.mark_passage(link["passage"], page - 1 if page else None)
+                return
+            self._show_source_passage(link)
+        elif kind == "wiki":
+            from core.library.wiki_lookup import closest_article
+            found = closest_article(link.get("title", ""))
+            if found:
+                lib.show_view(0)
+                lib.search._show_article(found[1])
+            else:
+                self._say(f"⚠ The article {link.get('title', '')} isn't in the library any more", 6000)
+        elif kind == "note":
+            from core.library.obsidian import note_file
+            path = note_file(link.get("title", ""))
+            if not (path and lib.open_book(str(path), link.get("title", ""))):
+                self._say(f"⚠ Couldn't find the note {link.get('title', '')}", 6000)
+
+    def _show_source_passage(self, link: dict):
+        """The book's file isn't here (moved, deleted): the passage the answer used."""
+        from PySide6.QtWidgets import QDialog, QTextBrowser
+        dlg = QDialog(self)
+        dlg.setWindowTitle(link.get("label", "Source"))
+        size_dialog(dlg, 420, 320, 560, 420)
+        v = QVBoxLayout(dlg)
+        note = QLabel("The book's file isn't in the library any more — this is the part the answer used.")
+        note.setObjectName("noteLabel")
+        note.setWordWrap(True)
+        v.addWidget(note)
+        text = QTextBrowser()
+        text.setPlainText(link.get("passage") or "(no passage was kept for this one)")
+        v.addWidget(text, 1)
+        from ui.layout_helpers import close_row
+        v.addWidget(close_row(dlg))
+        dlg.exec()
 
     def _on_error(self, error: str):
         tracer.discard()

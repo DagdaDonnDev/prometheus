@@ -533,6 +533,16 @@ until then:
   straight there (closer in for a landmark). Several → a short list under the
   box to pick from, each with what it is and how far away ("Spring — spring ·
   Ireland, 84 km west"); the ones nearest the middle of the map come first.
+- **English names.** GeoNames often gives a place its local name first — Irish
+  hills came up as "An Da Chich Anann (An Chioch Thoir)" though everyone says
+  the Paps. The places download now also reads GeoNames' language-tagged names
+  (a 205 MB file, deleted once read; a few MB kept) and shows the English name
+  where it really is a different name ("The Paps East", "Errigal Mountain",
+  "Snowdon"), keeping spellings of the same name as they are (Carrauntoohil).
+  It works worldwide. The local name stays beside it and search finds either
+  ("An Earagail" finds Errigal Mountain; results say "The Paps East (An Da Chich
+  Anann)"). The close-up map uses OpenStreetMap's English name where it has one.
+  Existing copies: Settings › This copy › *English place names* › Download.
 - **Coordinates**: type them into the search box instead of a place — decimal
   (`53.068, -4.076`), with letters (`53.068N 4.076W`), degrees-minutes-seconds
   (`53°04'05"N 4°04'34"W`, `53 4 5 N, 4 4 34 W`) or GPS minutes (`53°4.08'N`).
@@ -830,8 +840,15 @@ kept when you close and reopen Prometheus. Library answers stay factual
 whatever you choose.
 
 ### Sources and pictures
-Under each library answer: **From:** the book and page it drew on, and the
-page itself as a picture (click for full size). Pages are rendered by
+Under each library answer: **From**, then a button for each source — the book
+and page it drew on ("Bushcraft Manual, p. 112"), a Wikipedia article, or one
+of your own notes. **Click one to see it:** the book opens in the Library
+reader at that page with the part the answer used marked (a hand-written guide
+with no pages opens where those words are); an article opens in the Library;
+a note opens in the reader. If the book's file isn't there any more, the
+passage the answer used is shown instead. They're saved with the chat, so
+they still open after a restart (answers from before this keep a plain
+"From:" line). Then the page itself as a picture (click for full size). Pages are rendered by
 `tools/ingest.py` for PDFs in the medical, plant, survival, build, electronics,
 navigation and farming folders — re-run `python tools/ingest.py` after adding PDFs.
 PDFs indexed before their folder had pictures are redone once, automatically,
@@ -1048,7 +1065,8 @@ whether it's there — no command lines needed:
 - **Check**: *Test answers on this computer* (below)
 - **Storage**: the biggest folders with a bar each, and whether it fits the card
 
-Each missing part has a button — *Download*, *Bring it in*, *Import them*,
+Optional parts (the close-up of your area, the full Wikipedia, scanned books)
+show as optional and don't count as missing. Each missing part has a button — *Download*, *Bring it in*, *Import them*,
 *Set up voice*… — that runs the same tool the command line would, with what it
 needs (internet, about how big, how long). Its output shows under the cards and
 a bar fills as it goes; *Stop* ends it (running it again carries on where it
@@ -1541,6 +1559,21 @@ and by the app itself in the background whenever the library has changed
 (25,000 passages: about 5 s to build, ~10 ms per search). Once it's there the
 app no longer reads the whole chunks file into memory at startup.
 
+**Rebuilt while Prometheus has it open (Windows):** Windows won't replace a
+file another program has open, so an import run while the window is open used
+to stop with "Access is denied … library_search.building". Now the new file
+waits beside the old one as `….next` — the window reads it straight away, and
+it takes its place when Prometheus next starts. The map downloads
+(`locations.db`, `local.sqlite`, `climate.sqlite`) and the Wikipedia build do
+the same.
+
+**Scanned books** (pictures of pages, no text in them — common with archive.org
+scans) can't be searched. The import notes each one once ("no text in it — it
+opens in the reader but can't be searched") instead of skipping it silently
+and trying again every time; Settings › This copy lists them as scanned, not as
+"not imported". A book that can't be read at all is noted the same way, and the
+rest of the import carries on.
+
 **Upgrading from v19 or earlier:** run `python tools/ingest.py` once. It indexes the new
 `scientific_reference/` folder (needed by the Training Path) and, with the v22
 cleaner, keeps formulas intact (`=`, `+`, `×`, `²` used to be stripped). For the
@@ -1609,7 +1642,7 @@ prometheus/
 │   ├── map_engine.py          # Offline maps, biome and resource context
 │   ├── memory.py              # Persistent user state
 │   ├── p2p.py                 # Local-network messaging (off — core/app/features.py)
-│   ├── features.py            # Feature switches (P2P_ENABLED = False)
+│   ├── features.py            # Feature switches (P2P_ENABLED = False; design: docs/plans/p2p.md)
 │   ├── stt.py                 # Faster-Whisper speech-to-text
 │   ├── tabs.py                # Tab definitions and management
 │   ├── tts.py                 # Piper text-to-speech (streaming)

@@ -307,7 +307,9 @@ class TestDownloads(_InTemp):
             return b.getvalue()
         srv = _Server({"/cities1000.zip": zipped("cities1000.txt", cities),
                        "/countryInfo.txt": b"#info", "/featureCodes_en.txt": b"#codes",
-                       "/IE.zip": zipped("IE.txt", country)})
+                       "/IE.zip": zipped("IE.txt", country),
+                       "/alternateNamesV2.zip": zipped("alternateNamesV2.txt",
+                                                       "9\t3\ten\tMary's Well\t1\t\t\t\t\t\n")})
         try:
             s = self.bm.MapSettings(countries=["IE"], landmarks=False)
             with mock.patch.object(self.bm, "GEONAMES", srv.url + "/"):
@@ -315,7 +317,8 @@ class TestDownloads(_InTemp):
             db = sqlite3.connect("map/locations.db")
             names = {r[0] for r in db.execute("SELECT name FROM locations")}
             db.close()
-            self.assertEqual(names, {"Macroom", "Cork", "Tobar Mhuire", "Mullaghanish"})   # no shop
+            self.assertEqual(names, {"Macroom", "Cork", "Mary's Well", "Mullaghanish"})   # no shop;
+            # the spring by its English name, the Irish one kept beside it
             self.assertEqual(self.bm.find_place("macroom")["country"], "IE")
             self.assertEqual(self.bm.country_at(51.95, -9.1), "IE")
             self.assertFalse(os.path.exists("map/_downloads/IE.zip"))      # zip deleted once unpacked
@@ -342,7 +345,8 @@ class TestDownloads(_InTemp):
                 z.writestr(name, text)
             return b.getvalue()
         srv = _Server({"/cities1000.zip": zipped("cities1000.txt", cities), "/countryInfo.txt": b"#",
-                       "/featureCodes_en.txt": b"#", "/allCountries.zip": zipped("allCountries.txt", world)})
+                       "/featureCodes_en.txt": b"#", "/allCountries.zip": zipped("allCountries.txt", world),
+                       "/alternateNamesV2.zip": zipped("alternateNamesV2.txt", "")})
         try:
             with mock.patch.object(self.bm, "GEONAMES", srv.url + "/"):
                 self.assertEqual(self.bm.get_places(self.bm.MapSettings()), [])
@@ -452,3 +456,62 @@ class TestDownloads(_InTemp):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestEnglishNames(unittest.TestCase):
+    """Owner, 2026-12-04: "An Dá Chích Anann … more commonly referred to as the Paps"."""
+
+    def test_names_chosen(self):
+        import tools.bootstrap_map as bm
+        self.assertEqual(bm.english_alternate("An Da Chich Anann (An Chioch Thoir)",
+                                              "An Da Chich Anann (An Chioch Thoir),The Paps East"), "The Paps East")
+        self.assertEqual(bm.english_alternate("Errigal Mountain", "An Earagail"), "")     # already English
+        self.assertEqual(bm.english_or_local("An Earagail", "Errigal Mountain"), "Errigal Mountain")
+        self.assertEqual(bm.english_or_local("Carrauntoohil", "Carrauntoohill"), "Carrauntoohil")   # a spelling
+        self.assertEqual(bm.english_or_local("Killonecaha Hill", "Killonecaha"), "Killonecaha Hill")
+        self.assertEqual(bm.english_or_local("Muckish", ""), "Muckish")
+
+    def test_list_built_with_english_names_and_searchable_by_both(self):
+        import gzip, io, shutil, sqlite3, tempfile, zipfile
+        from pathlib import Path
+        from unittest import mock
+        import tools.bootstrap_map as bm
+        from core.app import map_engine
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            geo = tmp / "geonames"
+            geo.mkdir()
+            row = lambda gid, name, alts, feat, lat, lon: "\t".join(
+                [str(gid), name, name, alts, str(lat), str(lon), "T", feat, "IE", "", "", "", "", "", "0", "690",
+                 "", "Europe/Dublin", "2020-01-01"]) + "\n"
+            (geo / "IE.txt").write_text(
+                row(2962075, "An Da Chich Anann (An Chioch Thoir)", "An Da Chich Anann (An Chioch Thoir),The Paps East",
+                    "MTS", 52.01, -9.26) +
+                row(2964520, "An Earagail", "Errigal,Errigal Mountain", "MT", 55.03, -8.11) +
+                row(1, "Carrauntoohil", "", "MT", 51.99, -9.74), encoding="utf-8")
+            alt = io.StringIO()
+            alt.write("1\t2964520\ten\tErrigal Mountain\t1\t\t\t\t\t\n")
+            alt.write("2\t1\ten\tCarrauntoohill\t\t\t\t\t\t\n")
+            alt.write("3\t2964520\tde\tErrigal\t\t\t\t\t\t\n")
+            alt.write("4\t2964520\ten\tOld Errigal\t\t\t\t1\t\t\n")             # historic: not used
+            with zipfile.ZipFile(tmp / "src.zip", "w") as z:
+                z.writestr("alternateNamesV2.txt", alt.getvalue())
+            with mock.patch.object(bm, "DOWNLOADS", tmp), \
+                    mock.patch.object(bm, "fetch", lambda url, dest=None, **k: shutil.copy(tmp / "src.zip", dest)):
+                self.assertEqual(bm.get_english_names(geo), [])
+            db_path = tmp / "locations.db"
+            bm.build_locations_db(geo, db_path)
+            db = sqlite3.connect(db_path)
+            got = dict(db.execute("SELECT name, local_name FROM locations"))
+            db.close()
+            self.assertEqual(got, {"The Paps East": "An Da Chich Anann (An Chioch Thoir)",
+                                   "Errigal Mountain": "An Earagail", "Carrauntoohil": ""})
+            with mock.patch.object(map_engine, "MAP_DIR", tmp):
+                e = map_engine.MapEngine()
+                hit = e.search_locations("An Earagail")[0]
+                self.assertEqual((hit.name, hit.local_name), ("Errigal Mountain", "An Earagail"))
+                self.assertEqual(e.describe_result(e.search_locations("paps")[0]).split(" — ")[0],
+                                 "The Paps East (An Da Chich Anann)")
+                self.assertEqual(len(e.exact(e.search_locations("An Earagail"), "An Earagail")), 1)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)

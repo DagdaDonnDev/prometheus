@@ -5,6 +5,7 @@ Entry point
 
 import sys
 import os
+from pathlib import Path
 
 # Ensure we're running from project root
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
@@ -47,6 +48,12 @@ from core.app.config import Config
 
 
 def main():
+    # Files rebuilt while the last run had them open (Windows won't replace an
+    # open file) wait beside the old ones as ".next" — before anything opens
+    # them, they take their place (core/app/swap.py)
+    from core.app import swap
+    swap.finish_pending([Path("memory"), Path("map"), Path("knowledge_base")])
+
     # High DPI support
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough

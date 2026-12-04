@@ -30,6 +30,7 @@ from ui import icons, theme
 GROUP_ICONS = {"The AI": "brain", "Voice": "audio-lines", "Python packages": "package", "Map": "map",
                "Library": "library-big", "Check": "clipboard-check", "Problems": "triangle-alert"}
 MARKS = {inventory.OK: ("circle-check", "confirm"), inventory.MISSING: ("circle-plus", "text_muted"),
+         inventory.OPTIONAL: ("circle-help", "text_faint"),
          inventory.OUTSIDE: ("triangle-alert", "warning"), inventory.PARTIAL: ("circle-help", "warning")}
 _PERCENT = re.compile(r"(\d{1,3}(?:\.\d)?)\s?%")
 
@@ -183,8 +184,9 @@ class ThisCopyPanel(QWidget):
         v = QVBoxLayout(card)
         v.setContentsMargins(14, 12, 14, 12)
         v.setSpacing(8)
-        ok = sum(1 for i in items if i.state == inventory.OK)
-        v.addWidget(icons.heading(f"{name}  ·  {ok} of {len(items)} here", GROUP_ICONS.get(name, "package"),
+        needed = [i for i in items if i.state != inventory.OPTIONAL]     # optional parts don't count
+        ok = sum(1 for i in needed if i.state == inventory.OK)
+        v.addWidget(icons.heading(f"{name}  ·  {ok} of {len(needed)} here", GROUP_ICONS.get(name, "package"),
                                   "title"))
         for it in items:
             v.addWidget(self._row(it))

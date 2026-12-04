@@ -463,6 +463,37 @@ class BookReader(QWidget):
         n = self._found.index(target) + 1
         self._found_lbl.setText(f"{n} of {len(self._found)} pages")
 
+    def mark_passage(self, passage: str, page: int = None) -> bool:
+        """
+        Source to page: show where an answer's passage is and mark it.
+        Step 1: a few short runs of its words (book_pages.passage_phrases)
+        Step 2: look on its page and the ones either side — or, with no page
+                (a hand-written guide), through the book
+        Step 3: the first page with them → go there, marked like a Find
+        Returns False when the words weren't found (the page still shows).
+        """
+        phrases = book_pages.passage_phrases(passage)
+        if not phrases or not self.pages.searchable:
+            return False
+        if page is not None:
+            order = [page, page + 1, page - 1]
+        else:
+            order = range(min(self.pages.count, 400))
+        for pg in order:
+            if not 0 <= pg < self.pages.count:
+                continue
+            boxes = []
+            for phrase in phrases:
+                boxes += self.pages.find(pg, phrase)
+            if boxes:
+                self.hits, self._found, self._scan = {pg: boxes}, [pg], None
+                self._found_lbl.setText("The part the answer used is marked")
+                self.go_to(pg)
+                self.view.update()
+                return True
+        self._found_lbl.setText("Couldn't find the exact words here")
+        return False
+
     def close_reader(self):
         if self._painter:
             self._painter.stop()

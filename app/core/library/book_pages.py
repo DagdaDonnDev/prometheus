@@ -223,3 +223,28 @@ def remember_page(key: str, page: int):
         os.replace(tmp, READING)
     except OSError:
         pass
+
+
+def passage_phrases(passage: str, size: int = 4, most: int = 6) -> List[str]:
+    """
+    A few short runs of the passage's words, spread through it, to find it on
+    the page (source to page). The library keeps passages as one tidied line,
+    so a whole sentence rarely matches the page's own line breaks and hyphens;
+    four words in a row usually do. Runs with numbers only or very short words
+    are skipped (they match everywhere).
+    """
+    import re
+    words = [w.strip(".,;:!?()[]\"'“”‘’") for w in (passage or "").split()]
+    words = [w for w in words if w]
+    if len(words) < size:
+        return [" ".join(words)] if words else []
+    starts = sorted({int(i * (len(words) - size) / max(1, most - 1)) for i in range(most)})
+    out = []
+    for i in starts:
+        run = words[i:i + size]
+        if sum(len(w) for w in run) < 12 or all(re.fullmatch(r"[\d.,%-]+", w) for w in run):
+            continue
+        phrase = " ".join(run)
+        if phrase not in out:
+            out.append(phrase)
+    return out

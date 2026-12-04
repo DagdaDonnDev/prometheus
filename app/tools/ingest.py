@@ -333,6 +333,7 @@ class Ingester:
         total_images = 0
         skipped = 0
         duplicates = 0
+        unreadable = 0
 
         # Step 0: tidy the index before adding anything new
         #   - forget files that were deleted from knowledge_base/
@@ -394,40 +395,54 @@ class Ingester:
                 chunks = []
                 img_count = 0
 
-                if is_pdf and image_eligible:
-                    # Per-page extraction: text with page numbers + images
-                    pages = self.extractor.extract_pdf_with_pages(file_path)
-                    if not pages:
-                        continue
+                # A book with no text in it (a scanned book: pictures of pages)
+                # or one that can't be read is recorded as such — it used to be
+                # skipped without a word, tried again on every run, and listed as
+                # "not imported" for ever (owner, 2026-12-04)
+                try:
+                    if is_pdf and image_eligible:
+                        # Per-page extraction: text with page numbers + images
+                        pages = self.extractor.extract_pdf_with_pages(file_path)
+                        if not pages:
+                            raise _NoText()
 
-                    chunks = self.chunker.chunk_pages(pages, source, domain)
+                        chunks = self.chunker.chunk_pages(pages, source, domain)
 
-                    # Extract page images (skips already-extracted)
-                    image_dir = domain_dir / "_images"
-                    page_images = self.extractor.extract_page_images(
-                        file_path, image_dir, source
-                    )
-                    img_count = len(page_images)
-                    total_images += img_count
-                    # Which of those pages really have a figure (only they're shown)
-                    from core.library import figures
-                    figures.record(KNOWLEDGE_PATH, domain, source, figures.scan(file_path))
+                        # Extract page images (skips already-extracted)
+                        image_dir = domain_dir / "_images"
+                        page_images = self.extractor.extract_page_images(
+                            file_path, image_dir, source
+                        )
+                        img_count = len(page_images)
+                        total_images += img_count
+                        # Which of those pages really have a figure (only they're shown)
+                        from core.library import figures
+                        figures.record(KNOWLEDGE_PATH, domain, source, figures.scan(file_path))
 
-                elif is_pdf:
-                    # Non-image-eligible PDF: extract full text, no page tracking
-                    text = self.extractor.extract(file_path)
-                    if not text or len(text.strip()) < 100:
-                        continue
-                    chunks = self.chunker.chunk(text, source, domain)
+                    elif is_pdf:
+                        # Non-image-eligible PDF: extract full text, no page tracking
+                        text = self.extractor.extract(file_path)
+                        if not text or len(text.strip()) < 100:
+                            raise _NoText()
+                        chunks = self.chunker.chunk(text, source, domain)
 
-                else:
-                    # Text/HTML/JSON
-                    text = self.extractor.extract(file_path)
-                    if not text or len(text.strip()) < 100:
-                        continue
-                    chunks = self.chunker.chunk(text, source, domain)
-
-                if not chunks:
+                    else:
+                        # Text/HTML/JSON
+                        text = self.extractor.extract(file_path)
+                        if not text or len(text.strip()) < 100:
+                            raise _NoText()
+                        chunks = self.chunker.chunk(text, source, domain)
+                    if not chunks:
+                        raise _NoText()
+                except _NoText:
+                    self._record_unreadable(file_hash, file_path, source, domain, content_sha,
+                                            "no text in it (a scanned book?)")
+                    unreadable += 1
+                    continue
+                except Exception as e:
+                    self._record_unreadable(file_hash, file_path, source, domain, content_sha,
+                                            f"couldn't be read ({type(e).__name__}: {e})")
+                    unreadable += 1
                     continue
 
                 self.all_chunks.extend(chunks)
@@ -458,6 +473,9 @@ class Ingester:
                   f"(delete the extra copies to stop this message)")
         if removed:
             print(f"  Deleted files removed from the index: {removed}")
+        if unreadable:
+            print(f"  Books with no text to search: {unreadable} (listed above — they still open in the "
+                  f"reader; a scanned book needs OCR to be searchable)")
         print(f"  New chunks: {total_chunks}")
         if total_images:
             print(f"  Page images extracted: {total_images}")
@@ -629,10 +647,25 @@ class Ingester:
                 except Exception:
                     pass
 
+    def _record_unreadable(self, file_hash, file_path, source, domain, content_sha, why: str):
+        """Noted as done, with no passages and why — so it isn't tried on every
+        run, and Settings › This copy says what it is instead of "not imported"."""
+        for old_key in [k for k, e in self.processed.items() if e.get("file") == str(file_path)]:
+            del self.processed[old_key]
+        self.processed[file_hash] = {
+            "file": str(file_path), "source": source, "domain": domain, "chunks": 0, "images": 0,
+            "content_sha": content_sha, "paged": True, "unreadable": why,
+        }
+        print(f"  ⚠ {file_path.name}: {why} — it opens in the reader but can't be searched")
+
     def _file_hash(self, path: Path) -> str:
         """Get a hash of file path + modification time."""
         stat = path.stat()
         return hashlib.md5(f"{path}{stat.st_mtime}".encode()).hexdigest()
+
+
+class _NoText(Exception):
+    """A file with nothing to index."""
 
 
 def create_sample_knowledge_base():
@@ -1145,8 +1178,12 @@ def build_library_index() -> bool:
         print("  (no memory/chunks_fallback.json yet — run python tools/ingest.py first)")
         return False
     started = time.time()
-    n = LibraryIndex().build_from_file(CHUNKS_PATH)
+    index = LibraryIndex()
+    n = index.build_from_file(CHUNKS_PATH)
     print(f"✓ Library word search: {n:,} passages indexed in {time.time() - started:.0f} s")
+    if not getattr(index, "in_place", True):
+        from core.app import swap
+        print("  " + swap.WAITING_NOTE)
     return True
 
 

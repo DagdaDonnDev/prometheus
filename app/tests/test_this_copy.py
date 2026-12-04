@@ -120,3 +120,49 @@ class TestThisCopyPage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestScannedAndOptional(unittest.TestCase):
+    """Owner, 2026-12-04: "2 not imported yet … these continuously fail"; "close-up paths is optional"."""
+
+    def test_a_book_with_no_text_is_recorded_once_not_retried(self):
+        import importlib, sys
+        root = Path(tempfile.mkdtemp())
+        old = os.getcwd()
+        os.chdir(root)
+        try:
+            kb = Path("knowledge_base") / "medical"
+            kb.mkdir(parents=True)
+            (kb / "scanned.txt").write_text("   \n")                       # nothing to index
+            (kb / "real.md").write_text("# Wounds\n" + "Clean the wound with boiled water. " * 10)
+            Path("memory").mkdir()
+            sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+            ingest = importlib.import_module("tools.ingest")
+            os.chdir(root)                                              # importing it moved to app/
+            ingest.KNOWLEDGE_PATH = Path("knowledge_base")             # relative, as when run
+            ing = ingest.Ingester.__new__(ingest.Ingester)
+            ing.rebuild, ing.processed, ing.all_chunks = False, {}, []
+            ing.extractor, ing.chunker = ingest.TextExtractor(), ingest.Chunker()
+            ing._embed_and_store = lambda: None
+            ing._save_processed = lambda: None
+            ing.ingest_all()
+            entries = {Path(e["file"]).name: e for e in ing.processed.values()}
+            self.assertEqual(entries["scanned.txt"]["chunks"], 0)
+            self.assertIn("no text", entries["scanned.txt"]["unreadable"])
+            self.assertGreater(entries["real.md"]["chunks"], 0)
+            (root / "memory" / "processed_sources.json").write_text(json.dumps(ing.processed))
+            self.assertEqual(inventory.new_books(root), [])           # not "not imported" any more
+            lib = {i.name: i for i in inventory.library_items(root)}
+            self.assertIn("scanned.txt", lib["Scanned books (no text to search)"].detail)
+            self.assertEqual(lib["Scanned books (no text to search)"].state, inventory.OPTIONAL)
+        finally:
+            ingest.KNOWLEDGE_PATH = Path("knowledge_base")
+            os.chdir(old)
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_optional_parts_dont_count_as_missing(self):
+        r = inventory.Report(items=[inventory.Item("Map", "Close-up", inventory.OPTIONAL),
+                                    inventory.Item("Map", "Heights", inventory.MISSING)])
+        self.assertEqual([i.name for i in r.missing()], ["Heights"])
+        close_up = {i.name: i for i in inventory.map_items(Path(tempfile.mkdtemp()))}
+        self.assertEqual(close_up["Close-up paths and streams (your area)"].state, inventory.OPTIONAL)

@@ -10,6 +10,7 @@ No internet required after tools/bootstrap_map.py has been run.
 
 import json
 import math
+import re
 import sqlite3
 from pathlib import Path
 from typing import Optional, List, Dict, Tuple, Any
@@ -61,6 +62,7 @@ class Location:
     country:    str
     population: int
     elevation:  int
+    local_name: str = ""        # the local name when the English one is shown ("An Da Chich Anann")
 
 @dataclass
 class Resource:
@@ -236,6 +238,9 @@ class MapEngine:
                     check_same_thread=False
                 )
                 self._locations_db.row_factory = sqlite3.Row
+                # Lists built since 2026-12-04 keep the local name beside the English one
+                self._has_local = any(r[1] == "local_name" for r in
+                                      self._locations_db.execute("PRAGMA table_info(locations)"))
             except Exception:
                 self._locations_db = None
 
@@ -301,13 +306,15 @@ class MapEngine:
         if self._locations_db:
             seen = set()
             try:
+                local = getattr(self, "_has_local", False)     # the Irish / local name finds it too
                 for sql, arg in (("name = ? COLLATE NOCASE", name), ("name LIKE ?", f"{name}%"),
                                  ("name LIKE ?", f"%{name}%")):
                     if sql.startswith("name LIKE ?") and arg.startswith("%") and len(found) >= 10:
                         break
+                    where_sql = f"({sql} OR {sql.replace('name', 'local_name', 1)})" if local else sql
                     rows = self._locations_db.execute(
-                        f"SELECT * FROM locations WHERE {sql} ORDER BY population DESC LIMIT 300",
-                        (arg,)).fetchall()
+                        f"SELECT * FROM locations WHERE {where_sql} ORDER BY population DESC LIMIT 300",
+                        (arg, arg) if local else (arg,)).fetchall()
                     for r in rows:
                         if r[0] not in seen:
                             seen.add(r[0])
@@ -319,8 +326,8 @@ class MapEngine:
         countries = self._country_names()
 
         def rank(loc: Location):
-            got = _fold(loc.name)
-            how = 0 if got == want else 1 if got.startswith(want) else 2
+            names = [_fold(loc.name)] + ([_fold(loc.local_name)] if loc.local_name else [])
+            how = min(0 if got == want else 1 if got.startswith(want) else 2 for got in names)
             here = 0 if not where or where in (_fold(loc.country), _fold(countries.get(loc.country, ""))) else 1
             big = (loc.population or 0) >= 50_000
             far = _km(near[0], near[1], loc.lat, loc.lon) if near else 0
@@ -347,13 +354,16 @@ class MapEngine:
         if near:
             km = _km(near[0], near[1], loc.lat, loc.lon)
             far = f"{km:,.0f} km {_toward(near[0], near[1], loc.lat, loc.lon)}" if km >= 1 else "here"
-        return f"{loc.name} — {what}" + (f" · {country}" if country else "") + (f", {far}" if far else "")
+        # The local name too, so either reads right ("The Paps East (An Da Chich Anann)")
+        local = re.sub(r"\s*\(.*\)\s*$", "", loc.local_name or "")
+        shown = loc.name + (f" ({local})" if local and _fold(local) not in _fold(loc.name) else "")
+        return f"{shown} — {what}" + (f" · {country}" if country else "") + (f", {far}" if far else "")
 
     @staticmethod
     def exact(results: List[Location], query: str) -> List[Location]:
         """The results named exactly what was typed (before any ", country")."""
         want = _fold(query.partition(",")[0].strip())
-        return [r for r in results if _fold(r.name) == want]
+        return [r for r in results if want in (_fold(r.name), _fold(r.local_name))]
 
     def _natural_earth_towns(self) -> List[Location]:
         """The towns in map/vector (fine list if there, else medium), read once."""
@@ -501,6 +511,7 @@ class MapEngine:
             country=row["country"] or "",
             population=row["population"] or 0,
             elevation=row["elevation"] or 0,
+            local_name=(row["local_name"] or "") if "local_name" in row.keys() else "",
         )
 
     # ── Resource queries ───────────────────────────────────────────────────

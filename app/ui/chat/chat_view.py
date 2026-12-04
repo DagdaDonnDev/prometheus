@@ -42,16 +42,23 @@ class ImagePanel(QFrame):
     """
     What an answer is drawing on, shown under it — always open.
 
-    Step 1: a "From:" line naming each source (book and page)
+    Step 1: where it's from — a button per source ("Bushcraft Manual,
+            p. 112"): a click opens the book at that page with the passage
+            marked, the Wikipedia article, or the note (source to page, owner
+            2026-12-04). Older answers without records: one "From:" line.
     Step 2: the page image of the top source, shown straight away
     Step 3: up to two more pages as small thumbnails
     Click any image to see it full size.
     """
+    source_clicked = Signal(dict)
+
+    KIND_ICONS = {"book": "book-open", "wiki": "globe", "note": "notebook"}
 
     MAIN_WIDTH  = 260 if PHONE_LAYOUT else 320
     THUMB_WIDTH = 110
 
-    def __init__(self, image_paths: List[str] = None, sources: List[str] = None, parent=None):
+    def __init__(self, image_paths: List[str] = None, sources: List[str] = None, parent=None,
+                 links: List[dict] = None):
         super().__init__(parent)
         self.setObjectName("imagePanel")
         image_paths = [p for p in (image_paths or []) if Path(p).exists()][:3]
@@ -61,7 +68,26 @@ class ImagePanel(QFrame):
         layout.setSpacing(6)
 
         # Step 1
-        if sources:
+        openable = [l for l in (links or []) if l.get("kind") in self.KIND_ICONS]
+        if openable:
+            head = QLabel("From")
+            head.setObjectName("sourceLine")
+            layout.addWidget(head)
+            for link in links:
+                if link.get("kind") not in self.KIND_ICONS:
+                    layout.addWidget(icon_line("book-open", link.get("label", ""), "sourceLine"))
+                    continue
+                btn = QPushButton(link.get("label", ""))
+                btn.setObjectName("quietBtn")
+                btn.setCursor(Qt.PointingHandCursor)
+                symbol = self.KIND_ICONS[link.get("kind")]
+                tip = {"book": "Open the book at this page", "wiki": "Open the article",
+                       "note": "Open the note"}[link.get("kind")]
+                icons.put(btn, symbol, "text_muted", tip=tip)
+                theme.fix_height(btn, "row")
+                btn.clicked.connect(lambda _=False, l=link: self.source_clicked.emit(l))
+                layout.addWidget(btn, 0, Qt.AlignLeft)
+        elif sources:
             layout.addWidget(icon_line("book-open", "From: " + " · ".join(sources), "sourceLine"))
 
         if not image_paths:
@@ -228,6 +254,7 @@ class ChatView(QWidget):
     suggestion_clicked   = Signal(str)   # a "try asking" question was tapped
     assessment_requested = Signal()      # the situation-check card was tapped
     message_action       = Signal(str, object)   # copy / edit / retry / delete, message dict
+    source_clicked       = Signal(dict)          # a source under an answer: open it there
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -307,6 +334,7 @@ class ChatView(QWidget):
             bubble = self._new_bubble(msg["role"], msg["content"])
             bubble.msg = msg
             self._place(bubble, self._messages_layout.count() - 1)
+            self._place_sources(msg, self._messages_layout.count() - 1)
         self._update_earlier_button()
 
         # Empty tab → welcome panel. The situation check is only offered in
@@ -353,13 +381,26 @@ class ChatView(QWidget):
         bar = self._scroll.verticalScrollBar()
         before = bar.maximum() - bar.value()
         start = max(0, self._shown_from - self.SHOW_AT_ONCE)
-        for i, msg in enumerate(tab.history[start:self._shown_from]):
+        at = 1                                                     # under the button
+        for msg in tab.history[start:self._shown_from]:
             bubble = self._new_bubble(msg["role"], msg["content"])
             bubble.msg = msg
-            self._place(bubble, 1 + i)                             # under the button
+            self._place(bubble, at)
+            at += 1 + self._place_sources(msg, at + 1)
         self._shown_from = start
         self._update_earlier_button()
         QTimer.singleShot(0, lambda: bar.setValue(max(0, bar.maximum() - before)))
+
+    def _place_sources(self, msg: dict, index: int) -> int:
+        """A saved answer's sources, still clickable after a restart. Returns how
+        many widgets went in (0 or 1)."""
+        links = msg.get("source_links") if msg.get("role") == "assistant" else None
+        if not links:
+            return 0
+        panel = ImagePanel(None, None, links=links)
+        panel.source_clicked.connect(self.source_clicked)
+        self._messages_layout.insertWidget(index, panel)
+        return 1
 
     def _hide_welcome(self):
         """The first message replaces the welcome panel."""
@@ -459,7 +500,8 @@ class ChatView(QWidget):
 
     def finish_assistant_message(self, image_paths: List[str] = None,
                                  first_token_ms: int = 0, response_ms: int = 0,
-                                 breakdown: str = "", sources: List[str] = None):
+                                 breakdown: str = "", sources: List[str] = None,
+                                 links: List[dict] = None):
         """
         Mark current streaming message as complete.
         If image_paths provided, attach an image panel below the bubble.
@@ -495,8 +537,9 @@ class ChatView(QWidget):
             self._summary_bar.show()
 
         # What the answer drew on: source names and page images
-        if image_paths or sources:
-            panel = ImagePanel(image_paths, sources)
+        if image_paths or sources or links:
+            panel = ImagePanel(image_paths, sources, links=links)
+            panel.source_clicked.connect(self.source_clicked)
             self._messages_layout.insertWidget(
                 self._messages_layout.count() - 1, panel
             )

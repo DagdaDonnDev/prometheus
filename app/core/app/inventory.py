@@ -30,6 +30,7 @@ from typing import List, Optional
 from core.app.paths import PROJECT_DIR
 
 OK, MISSING, OUTSIDE, PARTIAL = "ok", "missing", "outside", "partial"
+OPTIONAL = "optional"          # not there, and fine without (owner: close-up paths are optional)
 BOOK_TYPES = (".txt", ".md", ".pdf", ".html", ".htm", ".json")
 
 
@@ -63,7 +64,7 @@ class Report:
     limit_gib: int = 56
 
     def missing(self) -> List[Item]:
-        return [i for i in self.items if i.state != OK]
+        return [i for i in self.items if i.state not in (OK, OPTIONAL)]
 
 
 def _size(path: Path) -> int:
@@ -244,6 +245,12 @@ def map_items(root: Path, point=None) -> List[Item]:
         except sqlite3.Error:
             pass
         items.append(Item("Map", "Towns and places", OK, f"{towns:,} towns", size_bytes=_size(places)))
+        english = (d / "geonames" / "english_names.tsv.gz").exists()
+        items.append(Item("Map", "English place names", OK if english else PARTIAL,
+                          "the names people use in English — the Paps, not An Da Chich Anann" if english else
+                          "many hills and mountains show their local name until these are fetched "
+                          "(An Da Chich Anann for the Paps); the local name stays searchable",
+                          None if english else get("places", "205 MB download, a few MB kept")))
         items.append(Item("Map", "Natural landmarks", OK if landmarks else MISSING,
                           f"{landmarks:,} springs, wells, peaks, passes, caves…" if landmarks else
                           "springs, wells, peaks, passes, caves — none yet",
@@ -274,13 +281,13 @@ def map_items(root: Path, point=None) -> List[Item]:
         items.append(Item("Map", "Close-up paths and streams (your area)", OK, "OpenStreetMap detail",
                           size_bytes=_size(local)))
     elif point:
-        items.append(Item("Map", "Close-up paths and streams (your area)", MISSING,
+        items.append(Item("Map", "Close-up paths and streams (your area)", OPTIONAL,
                           "roads, tracks, streams and woods within 40 km of where you are",
                           Job("Download", ["tools/bootstrap_map.py", "--only", "local",
                                            "--area", f"{point[0]:.4f},{point[1]:.4f}"],
                               online=True, size="about 100–300 MB")))
     else:
-        items.append(Item("Map", "Close-up paths and streams (your area)", MISSING,
+        items.append(Item("Map", "Close-up paths and streams (your area)", OPTIONAL,
                           "first mark where you are: Map, tap your spot, This is where I am"))
     climate = d / "climate.sqlite"
     items.append(Item("Map", "Climate (normal weather by month)", OK if climate.exists() else PARTIAL,
@@ -328,12 +335,24 @@ def library_items(root: Path) -> List[Item]:
              and "wikipedia" not in f.parts and "_images" not in f.parts and f.name != "README.md"] \
         if kb.is_dir() else []
     fresh = new_books(root)
+    # Books the importer found no text in (scanned pages) — recorded, not "not imported"
+    unreadable = []
+    try:
+        done = json.loads((root / "memory" / "processed_sources.json").read_text(encoding="utf-8"))
+        unreadable = [Path(e["file"]).name for e in done.values() if e.get("unreadable")]
+    except (OSError, ValueError, KeyError, AttributeError):
+        pass
     items.append(Item("Library", "Books and guides", OK if not fresh else PARTIAL,
                       f"{len(books):,} files" + (f" — {len(fresh)} not imported yet: "
                                                   + ", ".join(f.name for f in fresh[:3])
                                                   + ("…" if len(fresh) > 3 else "") if fresh else ""),
                       Job("Import them", ["tools/ingest.py"], long="a minute per few books")
                       if fresh else None))
+    if unreadable:
+        items.append(Item("Library", "Scanned books (no text to search)", OPTIONAL,
+                          f"{len(unreadable)}: " + ", ".join(unreadable[:3]) + ("…" if len(unreadable) > 3 else "")
+                          + " — pictures of pages with no text in them. They open in the reader; the AI "
+                            "can't search or quote them without OCR."))
     from core.library.library_index import LibraryIndex
     index = LibraryIndex(root / "memory" / "library_search.sqlite")
     chunks = root / "memory" / "chunks_fallback.json"
@@ -353,7 +372,7 @@ def library_items(root: Path) -> List[Item]:
                                                             "--extract-only"], online=True,
                                                 size="about 300 MB", long="10–20 minutes")))
     if not full.exists():
-        items.append(Item("Library", "Wikipedia (top million articles)", MISSING,
+        items.append(Item("Library", "Wikipedia (top million articles)", OPTIONAL,
                           "the full English Wikipedia's best million articles",
                           Job("Download and build", ["tools/ingest.py", "--download-wikipedia-full",
                                                      "--top", "1000000"], online=True,

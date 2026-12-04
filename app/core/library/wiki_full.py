@@ -326,8 +326,11 @@ def build(dump: Path, index: Path, db_path: Path, top: int = 1_000_000,
     db.commit()
     db.close()
 
-    # Step 5
-    os.replace(building, db_path)
+    # Step 5 (Windows: if Prometheus has the old one open, the new one waits as .next)
+    from core.app import swap
+    if not swap.swap_in(building, db_path):
+        progress(swap.WAITING_NOTE)
+        db_path = swap.pending(db_path)
     chosen_file.unlink(missing_ok=True)
     size = db_path.stat().st_size / 1e9
     progress(f"✓ {count:,} articles in {db_path} ({size:.1f} GB)")

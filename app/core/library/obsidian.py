@@ -552,6 +552,14 @@ def _own_notes() -> Dict[str, Tuple[float, str, str]]:
         return notes
 
 
+def note_file(title: str) -> Optional[Path]:
+    """The file of one of their own notes, by its title (source to page)."""
+    for path, (_, name, _) in _own_notes().items():
+        if name == title:
+            return Path(path)
+    return None
+
+
 def note_count() -> int:
     return len(_own_notes())
 

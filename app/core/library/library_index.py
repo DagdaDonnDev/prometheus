@@ -56,11 +56,22 @@ class LibraryIndex:
     # ── State ──────────────────────────────────────────────────────────────
 
     def _open(self) -> Optional[sqlite3.Connection]:
-        if self._db is None and self.path.exists():
-            try:
-                self._db = sqlite3.connect(str(self.path), check_same_thread=False)
-            except sqlite3.Error:
-                self._db = None
+        if self._db is None:
+            # A newer index waiting beside this one (built while this one was
+            # open on Windows): put it in place, or read it where it is
+            from core.app import swap
+            path = self.path
+            nxt = swap.pending(self.path)
+            if nxt.exists():
+                try:
+                    os.replace(nxt, self.path)
+                except OSError:
+                    path = nxt
+            if path.exists():
+                try:
+                    self._db = sqlite3.connect(str(path), check_same_thread=False)
+                except sqlite3.Error:
+                    self._db = None
         return self._db
 
     def signature(self) -> str:
@@ -134,9 +145,14 @@ class LibraryIndex:
         db.execute("INSERT INTO meta VALUES ('count', ?)", (str(n),))
         db.commit()
         db.close()
+        # Step 1b: swap it in. Windows won't replace a file another program
+        # has open (owner, 2026-12-04: WinError 5 — an import ran while the
+        # window had the index open): then it waits as .next, and the next
+        # _open (here or in the window) reads that one (core/app/swap.py)
+        from core.app import swap
         with self._lock:
             self.close()
-            os.replace(tmp, self.path)
+            self.in_place = swap.swap_in(tmp, self.path)
             self.__dict__.pop("_df", None)
         return n
 

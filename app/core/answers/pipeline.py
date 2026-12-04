@@ -242,6 +242,9 @@ class PreparedAnswer:
     clarify_text:  str = ""            # non-empty → show this, skip the LLM
     images:        List[str] = field(default_factory=list)   # page images of the passages used
     sources:       List[str] = field(default_factory=list)   # "Book, p. 12" for each passage used
+    # The same, as records a click can open (source to page, owner 2026-12-04):
+    # {"label", "kind": book|wiki|note|text, "domain", "source", "page", "passage", "title"}
+    source_links:  List[Dict] = field(default_factory=list)
     # What changes every message (facts found, rules for this answer, tone).
     # It travels WITH the newest message instead of in system_prompt, so the
     # model can reuse its memory of the chat so far: Ollama skips re-reading
@@ -368,6 +371,10 @@ class QueryPipeline:
         window runs it on a background thread; progress(text) reports
         "Checking the library…" while it works.
         """
+
+        # Each source line said under the answer → the book, page and passage
+        # it came from (filled in as passages are labelled; see _source_links)
+        self._links = {}
 
         # Crisis wording → crisis response, in any tab
         if routing_plan.is_crisis:
@@ -667,6 +674,8 @@ class QueryPipeline:
                 enough = f["wanted"] if f["wanted"] <= 3 else -(-3 * f["wanted"] // 4)
                 if f["in_caption"] >= enough and f["image"] not in images:
                     images.append(f["image"])
+                    self._remember_link(f"{label(f['source'], f['domain'])}, p. {f['page']}", f["domain"],
+                                        f["source"], f["page"], f.get("shows", ""))
                     picture_lines.append(f"{label(f['source'], f['domain'])}, p. {f['page']}"
                                          + (f" — {f['shows']}" if f["shows"] else ""))
         note = picture_note(picture_lines, asked)
@@ -729,6 +738,7 @@ class QueryPipeline:
             clarify_text=clarify_text,
             images=images,
             sources=sources,
+            source_links=self._source_links(sources),
             topic=about,
         )
 
@@ -743,6 +753,9 @@ class QueryPipeline:
         if not found:
             return images, lines
         label = self.knowledge.scorer._source_label
+        for f in found:
+            self._remember_link(f"{label(f['source'], f['domain'])}, p. {f['page']}", f["domain"],
+                                f["source"], f["page"], f.get("shows", ""))
         return ([f["image"] for f in found],
                 [f"{label(f['source'], f['domain'])}, p. {f['page']}" +
                  (f" — {f['shows']}" if f["shows"] else "") for f in found])
@@ -778,7 +791,40 @@ class QueryPipeline:
     def _source_line(self, chunk: Dict) -> str:
         """"Book title, p. 12" for one passage (as under every answer)."""
         label = self.knowledge.scorer._source_label(chunk.get("source", ""), chunk.get("domain", ""))
-        return label + (f", p. {chunk['page_num']}" if chunk.get("page_num") else "")
+        line = label + (f", p. {chunk['page_num']}" if chunk.get("page_num") else "")
+        self._remember_link(line, chunk.get("domain", ""), chunk.get("source", ""),
+                            chunk.get("page_num", 0), chunk.get("content", ""))
+        return line
+
+    def _remember_link(self, label: str, domain: str, source: str, page, passage: str):
+        """A source line → the book, page and passage behind it (for source to page)."""
+        links = getattr(self, "_links", None)
+        if links is None or label in links:
+            return
+        links[label] = {"label": label, "kind": "book", "domain": domain or "", "source": source or "",
+                        "page": int(page or 0), "passage": " ".join((passage or "").split())[:600],
+                        "title": label.rsplit(", p. ", 1)[0]}
+
+    def _source_links(self, sources: List[str]) -> List[Dict]:
+        """
+        The lines under the answer as records a click can open:
+          a book passage / picture page → book (folder, file, page, passage)
+          "Wikipedia — Title"           → the article
+          "Obsidian — Title"            → their own note
+          anything else                 → just the words
+        """
+        links = getattr(self, "_links", None) or {}
+        out = []
+        for line in sources:
+            if line in links:
+                out.append(links[line])
+            elif line.startswith("Wikipedia — "):
+                out.append({"label": line, "kind": "wiki", "title": line.split(" — ", 1)[1]})
+            elif line.startswith("Obsidian — "):
+                out.append({"label": line, "kind": "note", "title": line.split(" — ", 1)[1]})
+            else:
+                out.append({"label": line, "kind": "text"})
+        return out
 
     def assistant_name(self) -> str:
         return (getattr(self.config, "assistant_name", "") or "Prometheus").strip()
@@ -993,6 +1039,7 @@ class QueryPipeline:
             status_text="",
             images=images,
             sources=sources,
+            source_links=self._source_links(sources),
             # "go on", "what's her name again?" — about the last thing they asked
             topic=(question if subject_words(user_input) and not leans_on_last(user_input)
                    else f"{previous_question(tab, user_input) if tab else ''} {user_input}".strip()),

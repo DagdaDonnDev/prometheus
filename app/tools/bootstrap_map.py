@@ -52,6 +52,7 @@ Settings (saved in map/map_settings.json, so a re-run remembers them):
 import concurrent.futures
 import gzip
 import io
+import re
 import json
 import math
 import os
@@ -404,6 +405,129 @@ def get_landmarks() -> List[str]:
     return []
 
 
+# ── English names ───────────────────────────────────────────────────────────
+# GeoNames' main name is often the local one: Irish hills and mountains come as
+# "An Da Chich Anann (An Chioch Thoir)" though everyone says the Paps (owner,
+# 2026-12-04). Its language-tagged names file (205 MB, kept only while it's read)
+# gives the English name of most places; for landmarks with none tagged, an
+# untagged alternate that reads as English ("The Paps East") is used.
+ALT_NAMES = ("alternateNamesV2.zip", 205_000_000)
+ENGLISH_FILE = "english_names.tsv.gz"          # geonameid → English name, for the places kept
+ENGLISH_WORDS = {"the", "mountain", "mountains", "mount", "hill", "hills", "lake", "lakes", "falls", "waterfall",
+                 "spring", "springs", "well", "wells", "peak", "peaks", "pass", "glen", "cave", "caves", "gorge",
+                 "canyon", "river", "valley", "rock", "rocks", "ridge", "paps", "head", "point", "top", "summit",
+                 "forest", "wood", "island", "bay", "cliff", "cliffs", "crag", "fell", "moor", "pike"}
+
+
+def _words(text: str) -> set:
+    return {w for w in re.findall(r"[a-z]+", (text or "").lower())}
+
+
+def english_alternate(name: str, alternates: str) -> str:
+    """
+    For a landmark with no English name tagged: an alternate that reads as
+    English — plain letters, with an English landscape word ("The Paps East",
+    "Benbaun Mountain") — when the main name has none. "" if there's none.
+    """
+    if _words(name) & ENGLISH_WORDS:
+        return ""
+    picks = [a.strip() for a in (alternates or "").split(",")
+             if a.strip() and a.strip() != name and a.strip().isascii() and _words(a) & ENGLISH_WORDS]
+    return min(picks, key=len) if picks else ""
+
+
+def english_or_local(local: str, english: str) -> str:
+    """The English name only when it's really another name ("The Paps East" for
+    "An Da Chich Anann") — not a spelling of the same one ("Carrauntoohill" for
+    "Carrauntoohil", "Killonecaha" for "Killonecaha Hill"): then the original stays."""
+    import difflib
+    if not english:
+        return local
+    a, b = english.lower(), local.lower()
+    if a in b or b in a or difflib.SequenceMatcher(None, a, b).ratio() >= 0.85:
+        return local
+    return english
+
+
+def _kept_ids(folder: Path) -> set:
+    """The GeoNames ids the place list will hold (the same choice as build_locations_db)."""
+    ids = set()
+    for src in _place_sources(folder):
+        towns_only = src.name.startswith("cities")
+        keep = KEEP_FEATURES | LANDMARK_FEATURES
+        opener = gzip.open if src.suffix == ".gz" else open
+        with opener(src, "rt", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                p = line.split("\t", 8)
+                if len(p) > 7 and (towns_only or p[7] in keep) and p[0].isdigit():
+                    ids.add(int(p[0]))
+    return ids
+
+
+def get_english_names(folder: Path = None) -> List[str]:
+    """
+    Step 1: which places the list holds
+    Step 2: GeoNames' tagged names, read straight from the zip — for each of
+            those places, its English name (preferred > plain; never historic
+            or colloquial ones)
+    Step 3: map/geonames/english_names.tsv.gz; the zip is deleted
+    """
+    folder = folder or MAP_DIR / "geonames"
+    out = folder / ENGLISH_FILE
+    if out.exists():
+        return []
+    ids = _kept_ids(folder)
+    if not ids:
+        return []
+    dest = DOWNLOADS / ALT_NAMES[0]
+    print(f"  {ALT_NAMES[0]} (205 MB, only while it's read — English names)")
+    try:
+        fetch(GEONAMES + ALT_NAMES[0], dest)
+    except ConnectionError as e:
+        print(f"    couldn't get it: {e}")
+        return [ALT_NAMES[0]]
+    best: Dict[int, tuple] = {}
+    with zipfile.ZipFile(dest) as z:
+        member = next(m for m in z.namelist() if m.endswith("alternateNamesV2.txt"))
+        with z.open(member) as raw:
+            for line in io.TextIOWrapper(raw, encoding="utf-8", errors="replace"):
+                p = line.rstrip("\n").split("\t")
+                if len(p) < 8 or p[2] != "en" or not p[1].isdigit():
+                    continue
+                gid = int(p[1])
+                if gid not in ids or p[6] == "1" or p[7] == "1":        # colloquial / historic
+                    continue
+                rank = (0 if p[4] == "1" else 1, len(p[3]))             # preferred first, then shorter
+                if gid not in best or rank < best[gid][0]:
+                    best[gid] = (rank, p[3])
+    tmp = out.with_name(out.name + ".partial")
+    with gzip.open(tmp, "wt", encoding="utf-8") as f:
+        for gid, (_, name) in best.items():
+            f.write(f"{gid}\t{name}\n")
+    os.replace(tmp, out)
+    dest.unlink(missing_ok=True)
+    print(f"    {len(best):,} English names")
+    return []
+
+
+def _english_names(folder: Path) -> Dict[int, str]:
+    path = folder / ENGLISH_FILE
+    if not path.exists():
+        return {}
+    out = {}
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        for line in f:
+            gid, _, name = line.rstrip("\n").partition("\t")
+            if gid.isdigit() and name:
+                out[int(gid)] = name
+    return out
+
+
+def _place_sources(folder: Path) -> List[Path]:
+    return sorted(p for p in list(folder.glob("*.txt")) + list(folder.glob("*.txt.gz"))
+                  if p.name not in ("countryInfo.txt", "featureCodes_en.txt"))
+
+
 def get_places(settings: MapSettings) -> List[str]:
     failed = []
     files = [f for f, _, _ in GEONAMES_FILES] + [f"{c.upper()}.zip" for c in settings.countries]
@@ -424,6 +548,7 @@ def get_places(settings: MapSettings) -> List[str]:
         _unpack(dest, MAP_DIR / "geonames", only=(unpacked.name,))
     if settings.landmarks:
         failed += get_landmarks()
+    failed += get_english_names()
     build_locations_db()
     return failed
 
@@ -451,18 +576,21 @@ def build_locations_db(folder: Path = MAP_DIR / "geonames", db_path: Path = MAP_
     the kinds of place in KEEP_FEATURES (springs, wells, peaks, huts…).
     Rebuilt only when a source file is newer than the database.
     """
-    sources = sorted(p for p in list(folder.glob("*.txt")) + list(folder.glob("*.txt.gz"))
-                     if p.name not in ("countryInfo.txt", "featureCodes_en.txt"))
+    sources = _place_sources(folder)
     if not sources:
         return 0
-    if db_path.exists() and all(db_path.stat().st_mtime > p.stat().st_mtime for p in sources):
+    english = folder / ENGLISH_FILE
+    newest = sources + ([english] if english.exists() else [])
+    if db_path.exists() and all(db_path.stat().st_mtime > p.stat().st_mtime for p in newest):
         return -1
+    names = _english_names(folder)
     tmp = db_path.with_name(db_path.name + ".building")
     tmp.unlink(missing_ok=True)
     db = sqlite3.connect(str(tmp))
     db.execute("""CREATE TABLE locations (id INTEGER PRIMARY KEY, name TEXT NOT NULL,
                   lat REAL NOT NULL, lon REAL NOT NULL, feature TEXT, country TEXT,
-                  population INTEGER DEFAULT 0, elevation INTEGER DEFAULT 0, timezone TEXT)""")
+                  population INTEGER DEFAULT 0, elevation INTEGER DEFAULT 0, timezone TEXT,
+                  local_name TEXT DEFAULT '')""")
     count = 0
     for src in sources:
         towns_only = src.name.startswith("cities")
@@ -479,21 +607,28 @@ def build_locations_db(folder: Path = MAP_DIR / "geonames", db_path: Path = MAP_
                     continue
                 try:
                     elevation = int(p[15]) if p[15] else (int(p[16]) if p[16] and p[16] != "-9999" else 0)
-                    rows.append((int(p[0]), p[1], float(p[4]), float(p[5]), feature, p[8],
-                                 int(p[14] or 0), elevation, p[17]))
+                    # The name people use in English; the local one kept beside it
+                    gid, local = int(p[0]), p[1]
+                    shown = english_or_local(local, names.get(gid) or (
+                        english_alternate(local, p[3]) if feature in LANDMARK_FEATURES else ""))
+                    rows.append((gid, shown, float(p[4]), float(p[5]), feature, p[8],
+                                 int(p[14] or 0), elevation, p[17], local if shown != local else ""))
                 except ValueError:
                     continue
                 if len(rows) >= 50_000:
-                    db.executemany("INSERT OR REPLACE INTO locations VALUES (?,?,?,?,?,?,?,?,?)", rows)
+                    db.executemany("INSERT OR REPLACE INTO locations VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
                     count += len(rows)
                     rows = []
-            db.executemany("INSERT OR REPLACE INTO locations VALUES (?,?,?,?,?,?,?,?,?)", rows)
+            db.executemany("INSERT OR REPLACE INTO locations VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
             count += len(rows)
-    for col in ("lat", "lon", "name", "feature", "population"):
+    for col in ("lat", "lon", "name", "feature", "population", "local_name"):
         db.execute(f"CREATE INDEX idx_{col} ON locations({col})")
     db.commit()
     db.close()
-    os.replace(tmp, db_path)
+    # Windows: Prometheus may have the old one open — then it waits as .next (core/app/swap.py)
+    from core.app import swap
+    if not swap.swap_in(tmp, db_path):
+        print("  " + swap.WAITING_NOTE)
     print(f"  locations.db: {count:,} places")
     return count
 
@@ -773,7 +908,7 @@ def store_local(data: Dict, db_path: Path = MAP_DIR / "local.sqlite") -> Dict[st
     for el in data.get("elements", []):
         tags = el.get("tags") or {}
         kind = _kind(tags)
-        name = tags.get("name", "")
+        name = tags.get("name:en") or tags.get("name", "")
         if el.get("type") == "node":
             db.execute("INSERT OR REPLACE INTO points VALUES (?,?,?,?,?,?)",
                        (el["id"], kind, name, el["lat"], el["lon"], json.dumps(tags, ensure_ascii=False)))
@@ -794,7 +929,9 @@ def store_local(data: Dict, db_path: Path = MAP_DIR / "local.sqlite") -> Dict[st
     db.execute("CREATE INDEX idx_shapes_box ON shapes(south, north, west, east)")
     db.commit()
     db.close()
-    os.replace(tmp, db_path)
+    from core.app import swap
+    if not swap.swap_in(tmp, db_path):
+        print("  " + swap.WAITING_NOTE)
     return counts
 
 
@@ -868,7 +1005,10 @@ def climate_store(folder: Path, dest: Path) -> int:
     db.commit()
     db.execute("VACUUM")
     db.close()
-    os.replace(part, dest)
+    from core.app import swap
+    if not swap.swap_in(part, dest):
+        print("  " + swap.WAITING_NOTE)
+        return swap.pending(dest).stat().st_size
     climate.forget()
     return dest.stat().st_size
 

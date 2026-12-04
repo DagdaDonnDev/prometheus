@@ -660,6 +660,26 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   `_check_gpu_share()` after every reply (thread → `_GpuBridge`) → `_gpu_measured` says it when it drops
   below 95 % (or moves 15 points), and when it's back. tests in tests/test_map_search.py.
 
+## English place names (owner, 2026-12-04: "An Dá Chích Anann … more commonly referred to as the Paps")
+- bootstrap_map `get_english_names()` (in get_places, after landmarks): `_kept_ids` → alternateNamesV2.zip read
+  in place (en, not colloquial/historic; preferred then shorter) → map/geonames/english_names.tsv.gz, zip
+  deleted. `build_locations_db`: `english_or_local(local, en or english_alternate(...) for landmarks)` (variant
+  spellings / substrings / ratio ≥0.85 keep the local; `english_alternate` = an ASCII untagged alternate with an
+  ENGLISH_WORDS word when the name has none — "The Paps East"); new column `local_name` (+ index); rebuild when
+  the names file is newer. OSM close-up: `name:en` first. MapEngine: `_has_local`, search name OR local_name,
+  `Location.local_name`, rank/exact on both, describe "Name (local)". inventory "English place names" item.
+  Real IE data: 18,943 places, 102 renamed (Errigal Mountain, Keeper Hill, The Paps East).
+
+## Source to page (owner, 2026-12-04, roadmap item 1)
+- `PreparedAnswer.source_links` (both paths): `QueryPipeline._links` (reset per prepare) filled by `_source_line` /
+  `_pictures_for` / auto pictures via `_remember_link(label, domain, source, page, passage)`; `_source_links(sources)`
+  → book | wiki ("Wikipedia — T") | note ("Obsidian — T") | text. Window `_answer_media` 3-tuple; history
+  `source_links`; ChatView `source_clicked`, `ImagePanel(links=)` → #quietBtn per source (KIND_ICONS book-open/
+  globe/notebook), `_place_sources` in load_tab/_show_earlier. `MainWindow._open_source`: book → book_file →
+  LibraryPanel.open_book(page) + `BookReader.mark_passage(passage, page-1|None)` (`book_pages.passage_phrases` =
+  4-word runs spread through it; page ±1, or the whole book ≤400 pages), missing file → `_show_source_passage`;
+  wiki → closest_article → search._show_article; note → `obsidian.note_file` → reader. tests/test_source_to_page.py.
+
 ## Settings › This copy (owner, 2026-12-04: "where do we see the modules installed and missing?")
 - `core/app/inventory.py` (no Qt): `scan(root, point, whisper_size)` → Report(items: Item(group, name, state
   ok|missing|outside|partial, detail, job: Job(label, args, online, size, restart, long), size_bytes), folders,
@@ -678,6 +698,16 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   `updater.start(restart_only=True)` (helper waits for the pid, then relaunch) + close; bench report path
   (logs/bench_*.md in output) → Open the report. Replaced Settings "Map data". Refreshed on first open.
 - `make_portable --only models,ollama,voice,python,launchers`. tests/test_this_copy.py (6).
+- Owner, 2026-12-04: "WinError 5 … library_search.building -> library_search.sqlite" — Windows can't replace an
+  open file (the window had the index open while an import ran). `core/app/swap.py`: `swap_in(tmp, target)` (8
+  tries, then `<name>.next`; returns False), `finish_pending(folders)` in main.py before anything opens files
+  (memory, map, knowledge_base), `pending()`. Used by LibraryIndex.build (`in_place`; `_open` takes or reads a
+  waiting .next), bootstrap_map (locations.db, local.sqlite, climate), wiki_full. tests/test_swap.py (3).
+- Owner: "2 not imported yet … these continuously fail" — scanned PDFs (no text) were `continue`d silently, never
+  recorded, retried and listed forever. ingest: extraction in try → `_NoText`/any error → `_record_unreadable`
+  (processed entry chunks 0, paged True, `unreadable` why; one line printed; run carries on). inventory:
+  `OPTIONAL` state (close-up, full Wikipedia, "Scanned books (no text to search)"), not in `missing()`, not in
+  "n of m here".
 
 ## You › Status (owner, 2026-12-04)
 - `ui/panels/status_page.StatusPage(memory, where, engine, config)`: alert (memory alerts) + `_Card`s (where,
@@ -941,6 +971,11 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
 - Assistant name/persona: `config.assistant_name/assistant_persona`; `pipeline._tab_system` swaps
   "You are Prometheus"; header + companion tab label follow it.
 - P2P/Messages hidden: `core/features.P2P_ENABLED = False` (no tab, no sockets).
+  The owner's P2P design (identity, pairing ceremony, daily keys, persistence, recovery, hardwire, the README
+  privacy sentence that must ship WITH it) is in `app/docs/plans/p2p.md` — read it before touching P2P.
+- What's next (owner, 2026-12-04, planning stage): `app/docs/plans/roadmap.md` — source to page, Tools page
+  (calculator first), night theme + Morse, people cards (+ md files), journal (speech to text), the AI using the
+  app's functions (read tools, then write with Undo, messages after P2P), planting calendar, star finder.
 - Answers carry their own `images`/`sources` (PreparedAnswer) — never read `knowledge.get_last_*`
   after the fact (the companion path doesn't search, so those can be stale).
 
