@@ -11,6 +11,7 @@ Step 2: cards in two columns —
           Your priorities the top three from the situation check
           Battery         how much is left, charging or not, low power mode
           Waypoints       the nearest one, and your trail
+          Journal         the newest entry
 Step 3: refreshed when shown, and every minute while it stays open
 """
 
@@ -24,25 +25,7 @@ from core.app import battery, coords, sky, waypoints
 from ui import icons, theme
 
 
-def daylight_words(lat: float, lon: float, now: datetime = None):
-    """('Daylight left: 3 h 12 min', 'Sunrise 08:11 · sunset 16:02') for this spot right now."""
-    now = now or datetime.now(timezone.utc)
-    offset = sky.local_offset_hours(lon, now)
-    today = (now + timedelta(hours=offset)).date()
-    day = sky.sun_day(today, lat, lon)
-    if day.polar == "day":
-        return "The sun doesn't set today", "Polar day"
-    if day.polar == "night":
-        return "The sun doesn't rise today", "Polar night"
-    times = f"Sunrise {sky.clock(day.sunrise, offset)} · sunset {sky.clock(day.sunset, offset)}"
-    if day.sunrise and now < day.sunrise:
-        return f"Dark — sunrise in {sky.length(day.sunrise - now)}", times
-    if day.sunset and now < day.sunset:
-        return f"Daylight left: {sky.length(day.sunset - now)}", times
-    tomorrow = sky.sun_day(today + timedelta(days=1), lat, lon)
-    if tomorrow.sunrise:
-        return f"Dark — sunrise in {sky.length(tomorrow.sunrise - now)} ({sky.clock(tomorrow.sunrise, offset)})", times
-    return "Dark", times
+from core.app.sky import daylight_words  # noqa: E402,F401 (kept importable from here)
 
 
 class _Card(QFrame):
@@ -111,7 +94,7 @@ class StatusPage(QWidget):
                 ("where", "Where you are", "map-pin"), ("light", "Daylight", "sunrise"),
                 ("today", "Today here", "cloud-sun"), ("water", "Water", "droplet"),
                 ("priorities", "Your priorities", "list-checks"), ("battery", "Battery", "battery"),
-                ("waypoints", "Waypoints", "flag"))):
+                ("waypoints", "Waypoints", "flag"), ("journal", "Journal", "notebook-pen"))):
             card = _Card(title, icon)
             self.cards[key] = card
             grid.addWidget(card, i // 2, i % 2)
@@ -161,9 +144,30 @@ class StatusPage(QWidget):
         self._priorities(u)
         self._battery()
         self._waypoints(here)
+        self._journal()
+
+    def _journal(self):
+        """The newest journal entry (You › Journal)."""
+        from core.you.journal import Journal
+        card = self.cards["journal"]
+        try:
+            newest = Journal().newest()
+        except Exception:
+            newest = None
+        if newest is None:
+            card.set("", "Nothing written yet — You › Journal.")
+            return
+        words = newest.text.split()
+        card.set("", newest.meta() + "\n" + " ".join(words[:40]) + ("…" if len(words) > 40 else ""))
 
     def _alerts(self):
         alerts = [v for v in (self.memory.data.get("alerts") or {}).values() if v]
+        # Anyone late back (You › Rota)
+        try:
+            from core.you.rota import Rota
+            alerts += [f"{t.name} is {t.late_minutes()} min late back ({t.where})" for t in Rota().overdue()]
+        except Exception:
+            pass
         self.alert.setVisible(bool(alerts))
         self.alert.setText("  ·  ".join(alerts))
 

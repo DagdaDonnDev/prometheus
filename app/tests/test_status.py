@@ -85,3 +85,21 @@ class TestStatusPage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBatterySaver(unittest.TestCase):
+    """Roadmap item 9: low power at 30 %, the AI off at 10 %, back when plugged in."""
+
+    def test_levels(self):
+        from core.app.battery import Battery, saver_level
+        on = lambda p, cur="normal": saver_level(Battery(p), 30, 10, cur)
+        self.assertEqual(on(80), "normal")
+        self.assertEqual(on(30), "low")
+        self.assertEqual(on(10), "ai_off")
+        self.assertEqual(on(12, "ai_off"), "ai_off")           # no flapping on the way back up
+        self.assertEqual(on(33, "low"), "low")
+        self.assertEqual(on(36, "low"), "normal")
+        self.assertEqual(saver_level(Battery(5, plugged=True), 30, 10, "ai_off"), "normal")
+        self.assertEqual(saver_level(Battery(5, charging=True), 30, 10, "ai_off"), "normal")
+        self.assertEqual(saver_level(None, 30, 10, "low"), "normal")            # no battery (a desktop)
+        self.assertEqual(saver_level(Battery(5), 30, 10, enabled=False), "normal")

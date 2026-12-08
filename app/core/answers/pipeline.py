@@ -501,6 +501,15 @@ class QueryPipeline:
         context = self.mem_filter.filter(
             memory_data=self.memory.data, query=user_input, tab_id=tab.id,
         )
+        # Step 7a: the group's people cards — everyone's medical line for medical
+        # questions, the whole card of anyone named (core/you/people.py)
+        group = self._people_context(user_input, tab.id, routing_plan)
+        if group:
+            context = (context + "\n\n" + group).strip()
+        # Step 7a: their journal, when the question looks back ("when did we last…")
+        diary = self._journal_context(user_input)
+        if diary:
+            context = (context + "\n\n" + diary).strip()
         from core.app import weather as _weather
         map_context = self._map_context(_weather.wanted(tab.id, user_input))
         if map_context:
@@ -829,6 +838,28 @@ class QueryPipeline:
     def assistant_name(self) -> str:
         return (getattr(self.config, "assistant_name", "") or "Prometheus").strip()
 
+    MEDICAL_TABS = ("medical", "emergency_medicine", "first_aid")
+
+    def _people_context(self, user_input: str, tab_id: str, routing_plan=None) -> str:
+        """The people cards this answer should know about ("" if none)."""
+        try:
+            from core.you.people import People
+            medical = tab_id in self.MEDICAL_TABS or getattr(getattr(routing_plan, "intent", None), "value",
+                                                              "") in ("emergency", "diagnose")
+            return People().for_prompt(user_input, medical)
+        except Exception:
+            return ""
+
+    def _journal_context(self, user_input: str) -> str:
+        """Their journal entries for a question that looks back ("" if off or none)."""
+        if not getattr(self.llm.config, "journal_for_ai", True):
+            return ""
+        try:
+            from core.you.journal import Journal
+            return Journal().for_prompt(user_input)
+        except Exception:
+            return ""
+
     def companion_personality(self) -> str:
         """The companion prompt with the chosen name and persona filled in."""
         persona = (getattr(self.config, "assistant_persona", "") or "").strip()
@@ -1017,6 +1048,14 @@ class QueryPipeline:
             today = self._weather_here()
             if today:
                 parts.append("Where they are today:\n" + today)
+
+        # Step 4g: anyone they name from the group's people cards
+        group = self._people_context(user_input, "prometheus", routing_plan)
+        if group:
+            parts.append(group)
+        diary = self._journal_context(user_input)
+        if diary:
+            parts.append(diary)
 
         # Step 5: how to sound right now — read from their message in code,
         # last in the prompt (a small model can't pick tone up on its own)

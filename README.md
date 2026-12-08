@@ -243,11 +243,27 @@ python tools/setup_voice.py --check    # only report, no downloads
    The folder name is the voice name shown in ⚙ Settings. More voices:
    https://huggingface.co/rhasspy/piper-voices
 5. **Tests it end to end:** Piper says a sentence and Whisper writes down
-   what it heard. Then it lists your microphones.
+   what it heard (some character voices are hard for Whisper to make out —
+   that's only a note).
+6. **Plays a test sentence out loud**, made and played exactly the way replies
+   are (with the voice and speed Settings use), and names the device the
+   sound goes to. Heard nothing? Pick the speakers you're using in
+   **Settings › Voice › Play through** (it lists them when playing fails).
+   (Not when it's run from Settings › This copy.)
+7. Lists your microphones (the default, and each one once).
+
+At the end it names what isn't working yet.
 
 If something's missing it says exactly what to do (e.g. the Visual C++
 Redistributable on Windows, `libportaudio2` on Linux, or a Python version
 faster-whisper doesn't support yet).
+
+**Speakers.** Settings › Voice › *Play through* picks which speakers replies
+are spoken through ("Windows default" unless you choose). If Windows' own
+player can't play to the default (it said "Failed to play sound" on a laptop
+with SteelSeries Sonar), the reply goes through sounddevice instead — the
+same library the microphone uses — and if that fails too the chat says why,
+once.
 
 **How speech plays:** one Piper process stays loaded for the whole session,
 replies are spoken in whole sentences, and the next sentence is made while
@@ -964,6 +980,24 @@ first words arrive. Each reply shows a small stamp, e.g. `↳ 🔊 420ms  ✓ 18
 | Ctrl+D | Developer panel |
 | Enter / Esc in a dialog | The main button (Save, Create section) / Cancel — never a delete |
 
+### Adding books from the Library page
+
+Drop PDFs (or a whole folder) onto the Library page, or press **Add books** in its
+left bar. Pick the shelf — the sections that read that folder get them — and
+**Add to the library**: they're copied into `knowledge_base/<shelf>/` and imported
+with the same importer as Settings › Updates › This copy, its progress shown on the
+page (Stop stops it). A book already on the shelf (same name and size) is skipped.
+When it's done they're in searches and answers straight away — no restart.
+Readable: PDF (with text in it), text, Markdown, web pages, JSON.
+
+### Reading books aloud
+
+In the book reader, **Read aloud** (top bar) reads from the page showing, sentence
+by sentence in the voice you picked, and turns the pages itself. **Pause** stops
+it; the page is remembered, so opening the book again starts where you left off.
+Pages with no words (pictures) are skipped; books that are only page pictures can't
+be read aloud.
+
 ### Library mind map
 The **Library** section has two views, switched at the top: **Search** (type
 and find) and **Mind map** — the whole library at a glance.
@@ -1347,6 +1381,16 @@ writing under 25 — the graphics card does about 7,000 and 100) and, on
 this, so the next start begins in low power while Ollama still can't say. On
 *Full* it tells you instead of switching.
 
+### Battery saver
+
+On battery only (Settings → Model → Battery saver, on by default):
+- at or under **30 %** — low-power mode (leaner answers) until you plug in;
+- at or under **10 %** — the AI is off: its model is unloaded, which is where the power
+  goes. Quick help's guides, the Map, the Tools and plain commands ("how far is…",
+  "log that…", "what's 12 x 7") still work; questions get a line saying the AI is off.
+- Plug in (or charge 5 points past the line) and it's back to normal, model and all.
+You › Status shows the battery and the time left. Both levels can be changed.
+
 ### Why replies are sometimes quick and sometimes slow
 Almost always: whether the AI fits on the graphics card. On the card it reads
 a 1,300-word prompt in a fifth of a second; when the card's memory is full,
@@ -1431,6 +1475,71 @@ Where you are fills in the usual temperature for the month, the ground's
 height and the latitude. Every answer says how it's worked out; they're
 estimates and say so.
 
+### Code: working it out with a program (sandboxed)
+
+Off until you tick **Settings → Model → Allow Prometheus to write and test code
+(sandboxed)**. Even then it's only used when you ask, so ordinary answers stay as
+fast as before:
+- the **</>** button by the message box (amber when on — the box then says
+  "Write a script or ask Prometheus to solve a calculation…"), or
+- a message that plainly asks: "calculate…", "simulate…", "write a script…",
+  "cross-reference…", "voltage drop", or a `.csv` / `.json` file by name.
+
+What happens: Prometheus writes a short Python program and a card shows it —
+what it works out, the code, **Run code** / **Cancel**. Run → the result and what it
+printed appear on the card, and Prometheus answers from that. An error gets one
+fix (shown and run straight away); if that fails too it says it couldn't work it
+out. Cancel → it answers the normal way. "Run its code without asking" (same
+Settings page) skips the button but still shows the code for 1.5 s first.
+
+It can retrace its steps: the program and what it printed stay with the answer, and
+the model sees them in later turns — "now do it for 24 V" changes that program
+instead of starting again, and "why 0.88?" is answered from what actually ran.
+
+A file named in the message (found as written, or in `memory/personal_docs/`)
+is copied in as `input.csv` / `input.json` — the only file the code can read.
+An `output.csv` it writes is kept in `memory/sandbox_results/<time>/`.
+
+How it's contained (`core/sandbox.py`):
+- its own Python process in `memory/sandbox/`, emptied before and after; 5 s
+  (10 s when it uses numpy/pandas/sympy), 512 MB, printed output capped;
+- the code may import only maths/data modules (math, statistics, datetime, json,
+  csv, re … numpy, pandas, sympy) — os, sys, subprocess, socket, shutil, pathlib are
+  refused;
+- an audit hook that can't be removed refuses, for the code and every library
+  it calls: starting programs, network connections, ctypes, opening files
+  outside the folder (or Python itself), writing anything but `output.*`;
+- Linux: no network at all (`unshare`), memory/file-size limits. Windows: a job
+  object (512 MB, one process only, closed with Prometheus). Docker (with the
+  `python:3.12-alpine` image already pulled — it can't download offline) or
+  firejail, when there, wrap the whole run: no network, 512 MB, 64 processes.
+
+### Planting calendar
+
+Tools › **Planting**, for where you are (set on the Map): when frosts usually end
+and start, how long the growing season is, what to sow or plant this month, and
+a year chart of 14 common crops — filled = sow or plant outside, outlined = start
+indoors. **Ask the farming books about this month** sends the question to Farming.
+
+Worked out from the map's climate data (`core/app/planting.py`): frost is likely
+while the average night low is under 4 °C; the growing season is the days averaging
+5 °C or more; tender crops only go out after the last frost (with a margin) and
+need enough frost-free days to ripen. Sowing times are common seed-packet timings —
+estimates, and the page says so.
+
+### Night sky (star finder)
+
+Tools › **Night sky**: what's in the sky where you are — now, or up to six hours on.
+A round chart (the middle is straight overhead, the edge the horizon, north at the
+top, east on the left as when you look up; planets and the moon have a ring round
+them), the list in words ("Saturn — south-west, 31° up · steady, pale yellow"), and
+how to find north by the North Star — or south by the Southern Cross below the
+equator. Ask in the chat too: "what planets are up?", "how do I find north by the stars?".
+
+Worked out on the device (`core/app/stars.py`): the ~40 brightest stars, the planets
+from JPL's approximate orbital elements, the moon from a short series; checked against
+known oppositions, Venus's greatest elongations and the North Star's height.
+
 ### Quick help
 **Step by step — works without the AI.** Ten guides with fixed words, one
 step per screen in big type, so they work when the models can't (Ollama won't
@@ -1480,6 +1589,69 @@ one screen, no typing:
   your trail so far
 
 It refreshes when you open it and every minute while it's open.
+
+### Asking Prometheus to do things in the app
+
+Plain commands are done straight away — no model, so they're instant and work
+even when the AI isn't running:
+
+| Say | It does |
+|-----|---------|
+| "what's 12 x 7", "15% of 200" | the sum |
+| "convert 5 miles to km", "how many cups in a litre?" | the conversion |
+| "when's sunset?", "how much daylight is left?", "moon phase" | from where you are on the map |
+| "what's in the sky?", "which planets are up?", "how do I find north by the stars?" | from the star finder |
+| "how far is Errigal?", "which way is the old mill?" | distance, bearing, walking time with the climb |
+| "where's the nearest water?", "how high am I?" | from the map's landmarks and heights |
+| "take note that John's carrying capacity is 80 kg", "note that Mary is allergic to nuts", "remember that John has a bad knee" | saved on their people card (no card yet → a button makes one) |
+| "log that we found a spring by the old mill" | a journal entry, with the day, place and weather |
+| "save this spot as camp" | a waypoint where you are |
+
+Anything it saves says exactly what it saved, with **Undo** under it. Something
+it only *noticed* in passing still goes to You › Review, as before. Anything else
+gets the normal answer.
+
+### Journal
+
+You › **Journal**: write down what happened — or hold the mic button and say it;
+Whisper writes it into the box so you can fix it before **Save entry**.
+
+- Each entry gets the time, the day number, where you are (the place you set on
+  the map) and the weather you reported there today — the place and weather boxes
+  are filled in for you and can be changed.
+- Below: Today / Yesterday / This week / Earlier, a search box, and per entry
+  **Read aloud** (the voice), **Edit**, **Delete**. You › Status shows the newest.
+- Kept in `memory/journal.sqlite` — on this device and in the backups only.
+- Prometheus reads it when a question looks back at what happened ("when did we
+  last find water?", "what did I write yesterday?"): the entries on that subject,
+  newest first, with when and where. Settings → You → "Let Prometheus read my
+  journal…" turns that off.
+
+### People
+
+You › **People**: a card for each person in your group — name, relation, skills,
+allergies, conditions, medications, blood type, carrying capacity, notes. Each
+change saves itself a moment after you stop typing (lists take commas: "penicillin,
+nuts").
+
+- Every card is its own file, `memory/people/<Name>.md` — the fields as properties
+  at the top, your notes below. You can edit it in any text editor.
+- With an Obsidian vault set, the cards are also in `Prometheus/People/` there.
+  Edits on either side come back on the next sync (on closing, or Settings →
+  Obsidian → Update now); a card deleted on one side goes from the other.
+- Medical answers are told everyone's allergies, conditions and medications;
+  any answer that names someone ("can John carry the water?") gets their whole
+  card. Nobody named and nothing medical → nothing is added, so answers stay quick.
+
+### Rota
+
+You › **Rota** appears once there's a group (two or more people cards):
+- **Night watch** — from and to, shift length, who's on (a tick each); tonight's slots.
+- **Chores today** — the jobs (commas between) and who does which today.
+- **Out and back** — who's going where and back by when; **Back** when they return.
+  Anyone late gets a warning mark here and a line on You › Status.
+Turns move on one place each day (the day number), so nobody always gets the 2–4 am
+watch. Kept in `memory/rota.json`.
 
 ### Situation Check
 5 questions, whenever you want them (You › Situation check, or the card in

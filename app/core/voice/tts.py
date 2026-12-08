@@ -8,6 +8,7 @@ Fully offline.
 
 import os
 import re
+import shutil
 import sys
 import time
 import wave
@@ -20,6 +21,114 @@ from pathlib import Path
 from typing import Optional
 
 from core.voice.voice_manager import VoiceManager, PiperVoice
+
+
+# ── Playing a wav ───────────────────────────────────────────────────────────
+# Owner, 2026-12-04 (USB on a new PC): "im not hearing anything" — Windows'
+# PlaySound said "Failed to play sound" on the default output (a SteelSeries
+# Sonar virtual device) and the player thread swallowed it. Now: PlaySound
+# first (Windows default), then sounddevice (PortAudio, already there for the
+# microphone), and Settings › Voice › Play through picks a device by name.
+
+def output_devices() -> list:
+    """Speaker names to choose from, each once (Windows lists every device
+    once per sound system; the MME names are the ones it shows people)."""
+    try:
+        import sounddevice as sd
+        apis = sd.query_hostapis()
+        mme = next((i for i, a in enumerate(apis) if a.get("name") == "MME"), None)
+        names = []
+        for d in sd.query_devices():
+            if d.get("max_output_channels", 0) <= 0:
+                continue
+            if mme is not None and d.get("hostapi") != mme:
+                continue
+            name = " ".join(d["name"].split())
+            if name and name not in names and "mapper" not in name.lower():
+                names.append(name)
+        return names
+    except Exception:
+        return []
+
+
+def _device_index(name: str):
+    """sounddevice's index for a speaker name (None = the default)."""
+    if not name:
+        return None
+    import sounddevice as sd
+    want = " ".join(name.split()).lower()
+    for i, d in enumerate(sd.query_devices()):
+        if d.get("max_output_channels", 0) > 0 and " ".join(d["name"].split()).lower() == want:
+            return i
+    for i, d in enumerate(sd.query_devices()):           # cut-short MME names
+        got = " ".join(d["name"].split()).lower()
+        if d.get("max_output_channels", 0) > 0 and (got.startswith(want) or want.startswith(got)):
+            return i
+    raise ValueError(f"the speakers \"{name}\" aren't connected")
+
+
+def play_with_sounddevice(path: str, device: str = "", stopped=None) -> str:
+    """
+    Step 1: read the wav into numbers. Step 2: play it on the device (its own
+    sample rate if it won't take the file's). Step 3: wait, stopping early if
+    stopped() says so. "" when it played, else what went wrong.
+    """
+    try:
+        import numpy as np
+        import sounddevice as sd
+    except Exception as e:
+        return f"sounddevice isn't installed ({e})"
+    try:
+        with wave.open(path, "rb") as w:
+            rate, channels = w.getframerate(), w.getnchannels()
+            data = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+        data = data.reshape(-1, channels).astype(np.float32) / 32768.0
+        seconds = len(data) / float(rate)
+        index = _device_index(device)
+        try:
+            sd.play(data, rate, device=index)
+        except Exception:
+            dev_rate = int(sd.query_devices(index, kind="output")["default_samplerate"])
+            n = int(len(data) * dev_rate / rate)
+            x = np.linspace(0, len(data) - 1, n)
+            data = np.stack([np.interp(x, np.arange(len(data)), data[:, c]) for c in range(channels)],
+                            axis=1).astype(np.float32)
+            sd.play(data, dev_rate, device=index)
+        end = time.time() + seconds + 1.0
+        while time.time() < end:
+            if stopped is not None and stopped():
+                sd.stop()
+                return ""
+            stream = sd.get_stream()
+            if not stream.active:
+                break
+            time.sleep(0.02)
+        return ""
+    except Exception as e:
+        return f"couldn't play through {device or 'the default speakers'}: {e}"
+
+
+def play_now(path: str, device: str = "") -> str:
+    """
+    Play a wav file to the end the way spoken replies are played: a chosen
+    device → sounddevice; else Windows' PlaySound, then sounddevice; else
+    aplay/paplay/afplay. "" when it played, else what went wrong.
+    """
+    if device:
+        return play_with_sounddevice(path, device)
+    if sys.platform == "win32":
+        try:
+            import winsound
+            winsound.PlaySound(path, winsound.SND_FILENAME)        # waits until it's done
+            return ""
+        except Exception as e:                                       # "Failed to play sound"
+            second = play_with_sounddevice(path)
+            return "" if not second else f"Windows couldn't play it ({e}); {second}"
+    for player in ["aplay", "paplay", "afplay"]:
+        if shutil.which(player):
+            r = subprocess.run([player, path], capture_output=True, text=True)
+            return "" if r.returncode == 0 else f"{player}: {(r.stderr or '').strip()[:200]}"
+    return play_with_sounddevice(path) or ""
 
 
 class _PiperProcess:
@@ -135,6 +244,9 @@ class TTSEngine:
         self._busy = 0          # pieces being made or played right now
         self._busy_lock = threading.Lock()
         self._muted = False     # "Stop speaking" pressed: silent until the next reply
+        # Speech that couldn't be played: the window sets this to tell them (once each)
+        self.on_problem = None
+        self._told: set = set()
 
         self.available = self.voice_manager.piper_available()
 
@@ -207,6 +319,17 @@ class TTSEngine:
                 self._count(-1)
                 _remove(path)
 
+    def _problem(self, text: str):
+        """Tell the window (once per kind of problem) that a reply couldn't be heard."""
+        if not text or text in self._told:
+            return
+        self._told.add(text)
+        if self.on_problem:
+            try:
+                self.on_problem(text)
+            except Exception:
+                pass
+
     def _count(self, delta: int):
         with self._busy_lock:
             self._busy += delta
@@ -233,6 +356,10 @@ class TTSEngine:
 
     def _play(self, path: str, gen: int):
         """Play a wav file, returning early if stop() is called."""
+        device = getattr(self.config, "tts_output", "") or ""
+        if device:
+            self._problem(play_with_sounddevice(path, device, lambda: gen != self._generation))
+            return
         if sys.platform == "win32":
             self._play_windows(path, gen)
             return
@@ -264,7 +391,14 @@ class TTSEngine:
                 seconds = w.getnframes() / float(w.getframerate() or 1)
         except Exception:
             seconds = 10.0
-        winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+        try:
+            winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+        except Exception as e:
+            # "Failed to play sound" (e.g. a virtual default device that isn't running):
+            # the same file through sounddevice, and say so once if that fails too
+            second = play_with_sounddevice(path, "", lambda: gen != self._generation)
+            self._problem(f"Windows couldn't play it ({e}); {second}" if second else "")
+            return
         end = time.time() + seconds
         while time.time() < end:
             if gen != self._generation:

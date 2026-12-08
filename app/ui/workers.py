@@ -169,3 +169,56 @@ class InitWorker(QThread):
             )
 
         self.finished.emit()
+
+
+class CodeWriter(QThread):
+    """
+    The sandbox, step 1: the speaker writes a short program for the question
+    (core/sandbox.CODE_SYSTEM). error = the last run's error → it writes a fix.
+    Emits written(reasoning, code); code "" when the reply had no program.
+    """
+    written = Signal(str, str)
+    failed = Signal(str)
+
+    def __init__(self, llm: LLMEngine, question: str, earlier: str = "", tab_id: str = "",
+                 error: str = "", last_code: str = ""):
+        super().__init__()
+        self.llm, self.question, self.earlier, self.tab_id = llm, question, earlier, tab_id
+        self.error, self.last_code = error, last_code
+
+    def run(self):
+        from core import sandbox
+        prompt = ""
+        if self.earlier:
+            prompt += f"Earlier in the chat:\n{self.earlier}\n\n"
+        prompt += f"Their question: {self.question}"
+        if self.error:
+            prompt += (f"\n\nYour last program:\n```python\n{self.last_code}\n```\n\n"
+                       + sandbox.FIX_NOTE.format(error=self.error))
+        try:
+            reply = self.llm.complete(sandbox.CODE_SYSTEM, prompt, tab_id=self.tab_id,
+                                      temperature=0.1, max_tokens=900)
+        except Exception as e:
+            self.failed.emit(str(e))
+            return
+        from core.ai.llm import strip_thinking
+        reasoning, code = sandbox.parse_reply(strip_thinking(reply or ""))
+        self.written.emit(reasoning, code)
+
+
+class SandboxWorker(QThread):
+    """The sandbox, step 2: run the code (core/sandbox.run) off the UI thread."""
+    done = Signal(object)
+
+    def __init__(self, code: str, inputs=None):
+        super().__init__()
+        self.code, self.inputs = code, inputs or {}
+
+    def run(self):
+        from core import sandbox
+        try:
+            result = sandbox.run(self.code, self.inputs)
+        except Exception as e:
+            result = sandbox.Result(False, error=str(e), kind="error")
+        self.done.emit(result)
+

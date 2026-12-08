@@ -584,6 +584,8 @@ class DocumentContextWidget(QWidget):
         self._progress.show()
         self._status.setText(f"Indexing {file_path.name}...")
 
+        from ui.threads import keep_alive
+        keep_alive(getattr(self, "_worker", None))
         self._worker = IndexWorker(dest, doc_info, self._index)
         self._worker.progress.connect(self._status.setText)
         self._worker.finished.connect(self._on_index_done)

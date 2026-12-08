@@ -489,6 +489,57 @@ class TestGraphicsCardRoute(unittest.TestCase):
         self.assertTrue(ol.uses_card(found))
         self.assertEqual(found[1]["name"], "Intel(R) Iris(R) Xe Graphics")
 
+    def test_never_vulkan_on_an_nvidia_card(self):
+        # Owner, 2026-12-08: "it crashed my laptops graphics card" (RTX 5070 Laptop)
+        import os, stat, sys, tempfile, textwrap
+        from pathlib import Path
+        from unittest import mock
+        from core.ai import ollama_local as ol
+        if os.name == "nt":
+            self.skipTest("stand-in program is a script")
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            exe = d / "ollama"
+            exe.write_text(textwrap.dedent(f"""\
+                #!{sys.executable}
+                import os, time
+                print("VULKAN=" + os.environ.get("OLLAMA_VULKAN", ""), flush=True)
+                print({self.LOG_CPU!r}, flush=True)
+                time.sleep(30)
+            """))
+            exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+            state = d / "gpu.json"
+            # An earlier version remembered "vulkan" for this PC
+            state.write_text('{"%s": {"how": "vulkan", "checked": "2026-12-04"}}' % ol._machine())
+            with mock.patch.multiple(ol, SERVE_LOG=d / "serve.log", GPU_STATE=state, _proc=None,
+                                     _vulkan=False, has_local_models=mock.DEFAULT, clear_stale=mock.DEFAULT,
+                                     clear_orphans=mock.DEFAULT, _pick_port=mock.DEFAULT,
+                                     answering=mock.DEFAULT, find_ollama=mock.DEFAULT,
+                                     has_nvidia=mock.DEFAULT) as m:
+                m["has_local_models"].return_value = True
+                m["_pick_port"].return_value = 11435
+                m["answering"].return_value = False
+                m["find_ollama"].return_value = str(exe)
+                m["has_nvidia"].return_value = True
+                self.assertTrue(ol.start())
+                self.assertFalse(ol._vulkan)
+                for _ in range(40):
+                    if "VULKAN=" in (d / "serve.log").read_text():
+                        break
+                    import time
+                    time.sleep(0.05)
+                self.assertIn("VULKAN=\n", (d / "serve.log").read_text())    # not switched on
+                ol.stop()
+                # First check on an NVIDIA PC that finds only the processor: stays there
+                state.write_text("{}")
+                ol._vulkan = False
+                with mock.patch.object(ol, "_launch", wraps=ol._launch) as launch:
+                    self.assertTrue(ol.start())
+                    self.assertEqual(launch.call_count, 1)                    # no Vulkan restart
+                self.assertEqual(ol.gpu_choice()["how"], "cpu")
+                self.assertIn("NVIDIA", ol.gpu_choice()["found"])
+                ol.stop()
+
     def test_silent_ollama_is_not_waited_for_every_start(self):
         import os, stat, sys, tempfile
         from pathlib import Path
@@ -551,6 +602,7 @@ class TestGraphicsCardRoute(unittest.TestCase):
                        mock.patch.object(ol, "find_ollama", return_value=str(exe)),
                        mock.patch.object(ol, "_proc", None), mock.patch.object(ol, "_vulkan", False),
                        mock.patch.dict(os.environ, {}, clear=False)]
+            patches.append(mock.patch.object(ol, "has_nvidia", return_value=False))
             for p in patches:
                 p.start()
             os.environ.pop("OLLAMA_VULKAN", None)
@@ -572,3 +624,40 @@ class TestGraphicsCardRoute(unittest.TestCase):
             finally:
                 for p in reversed(patches):
                     p.stop()
+
+
+class TestWaitForOurOwn(unittest.TestCase):
+    """Owner, 2026-12-04: a busy USB PC switched to the installed Ollama on 11434
+    ("isn't reading them") while Prometheus's own was still loading the model."""
+
+    def test_busy_own_server_is_waited_for_not_swapped(self):
+        from core.ai.llm import LLMEngine
+        from core.app.config import Config
+        import requests
+        llm = LLMEngine(Config())
+        asked = []
+
+        def fake_get(url, timeout=0):
+            asked.append((url, timeout))
+            raise requests.exceptions.Timeout()
+
+        with mock.patch.object(ol, "active_url", return_value="http://127.0.0.1:11435"), \
+             mock.patch.object(ol, "own_running", return_value=True), \
+             mock.patch("core.ai.llm.requests.get", side_effect=fake_get):
+            self.assertFalse(llm.is_available())
+        self.assertEqual([u for u, _ in asked], ["http://127.0.0.1:11435/api/tags"])   # never 11434
+        self.assertEqual(asked[0][1], 10)
+        self.assertIn("Prometheus's own Ollama is busy", llm.last_error)
+
+    def test_stopped_own_server_says_why(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        log = Path(tmp.name) / "serve.log"
+        log.write_text('time=… level=INFO msg="Listening"\nError: listen tcp 127.0.0.1:11435: bind: '
+                       'Only one usage of each socket address is normally permitted.\n')
+        dead = mock.Mock()
+        dead.poll.return_value = 1
+        with mock.patch.object(ol, "_proc", dead), mock.patch.object(ol, "SERVE_LOG", log):
+            why = ol.own_problem()
+        self.assertIn("stopped (exit code 1)", why)
+        self.assertIn("bind", why)

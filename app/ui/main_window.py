@@ -23,6 +23,7 @@ from core.you.tabs import TabManager, Tab
 from core.library.rag import KnowledgeBase
 from core.ai.llm import LLMEngine
 from core.voice.tts import TTSEngine
+from ui.threads import keep_alive
 from core.voice.stt import STTEngine
 from core.ai.context_manager import ContextManager
 
@@ -49,6 +50,9 @@ from core.training import TrainingGraph, DerivationEngine, TrainingSession
 
 
 class MainWindow(QMainWindow):
+    # The sandbox card's Run (owner's spec): code → SandboxWorker
+    run_sandboxed_code = Signal(str)
+
     def __init__(self, config: Config):
         super().__init__()
         self.config = config
@@ -205,8 +209,10 @@ class MainWindow(QMainWindow):
         if page == "Library":
             bar.add_group("", [("search", "Search", "search"), ("map", "Mind map", "network"),
                                ("docs", "Personal documents", "paperclip")], "one")
+            bar.add_group("Books", [("add", "Add books", "book-plus")], "action")
             bar.set_checked("search")
             bar.picked.connect(lambda k: self._open_sub("Library", k))
+            bar.acted.connect(lambda k: self._add_books())
         elif page == "Map":
             from ui.dialogs.flat_map import LAYERS
             shown = self.config.map_layers or {}
@@ -222,10 +228,13 @@ class MainWindow(QMainWindow):
             bar.toggled.connect(self._map_switch)
             bar.acted.connect(self._map_action)
         elif page == "You":
-            bar.add_group("", [("status", "Status", "gauge"),
+            bar.add_group("", [("status", "Status", "gauge"), ("journal", "Journal", "notebook-pen"),
+                               ("people", "People", "contact"), ("rota", "Rota", "calendar-days"),
                                ("check", "Situation check", "clipboard-check"), ("skills", "Skills", "layers"),
                                ("review", "Review", "inbox" if self._has_icon("inbox") else "list-checks")], "one")
             bar.add_group("Print", [("print", "Emergency reference (PDF)", "printer")], "action")
+            self._you_bar = bar
+            self._show_rota_if_group()
             bar.picked.connect(lambda k: self._open_sub("You", k))
             bar.acted.connect(lambda k: self._generate_print_reference())
             self._on_review_changed()
@@ -255,6 +264,8 @@ class MainWindow(QMainWindow):
             self._library_widget = LibraryPanel(self.knowledge, self._library_tree,
                                                 self._library_chapters, self._library_used)
             self._library_widget.use_outside_switch()
+            self._library_widget.importer.imported.connect(self._books_added)
+            self._library_widget.tts = self.tts
             self._library_widget.ask_about.connect(self._ask_about_article)
             self._library_widget.ask_in.connect(self._ask_about_passage)
             self._library_widget.open_chat.connect(self._open_chat_in)
@@ -289,6 +300,7 @@ class MainWindow(QMainWindow):
             # Calculators that work without the AI (roadmap item 2)
             from ui.panels.tools_page import ToolsPage
             self._tools_page = ToolsPage(where=self._my_point)
+            self._tools_page.ask.connect(self._ask_in_section)
             widget = self._tools_page
         elif page == "Settings":
             from ui.dialogs.settings_dialog import SettingsPage
@@ -343,6 +355,41 @@ class MainWindow(QMainWindow):
                 old = StatusPage(self.memory, self._my_point, self.map_engine, self.config)
                 old.open_map.connect(lambda: self._show_page("Map"))
                 old.open_check.connect(lambda: self._open_sub("You", "check"))
+                self._you_stack.addWidget(old)
+                self._you_widgets[key] = old
+            else:
+                old.refresh()
+            return old
+        if key == "journal":
+            # What happened, typed or spoken (memory/journal.sqlite)
+            if old is None:
+                from ui.panels.journal_page import JournalPage
+                u = self.memory.data["user"]
+                old = JournalPage(stt=self.stt, tts=self.tts, day=lambda: u.get("day_count", 0),
+                                  place=lambda: u.get("location_estimate") or "", where=self._my_point,
+                                  weather=self._weather_words)
+                self._you_stack.addWidget(old)
+                self._you_widgets[key] = old
+            else:
+                old.refresh()
+            return old
+        if key == "rota":
+            # Night watch, chores, who's out (only offered once there's a group)
+            if old is None:
+                from ui.panels.rota_page import RotaPage
+                u = self.memory.data["user"]
+                old = RotaPage(day=lambda: u.get("day_count", 0), me=lambda: u.get("name") or "")
+                self._you_stack.addWidget(old)
+                self._you_widgets[key] = old
+            else:
+                old.refresh()
+            return old
+        if key == "people":
+            # One card per person in the group (memory/people/<Name>.md)
+            if old is None:
+                from ui.panels.people_page import PeoplePage
+                old = PeoplePage()
+                old.changed.connect(self._show_rota_if_group)
                 self._you_stack.addWidget(old)
                 self._you_widgets[key] = old
             else:
@@ -579,6 +626,7 @@ class MainWindow(QMainWindow):
             self.llm.base_url = url
             self._check_ollama()
         self._settings_url = url
+        self.input_bar.set_code_available(getattr(self.config, "sandbox_enabled", False))
         if self.config.tts_voice and self.config.tts_voice != getattr(self, "_settings_voice", None):
             self.tts.set_voice(self.config.tts_voice)
             self._settings_voice = self.config.tts_voice
@@ -590,6 +638,18 @@ class MainWindow(QMainWindow):
         if wanted != (theme.state.name, theme.state.scale, theme.state.scanlines):
             theme.apply(QApplication.instance(), self.config.theme, self.config.text_scale,
                         self.config.scanlines)
+
+    def _weather_words(self) -> str:
+        """The weather reported where they are in the last 12 hours, in a few words ("" if none)."""
+        point = self._my_point()
+        if not point:
+            return ""
+        try:
+            from core.app import weather
+            latest = weather.here(point[0], point[1], weather.WeatherLog()).latest()
+            return latest.words() if latest else ""
+        except Exception:
+            return ""
 
     def _my_point(self):
         """(lat, lon) of where they are: set on the Map, else the place they named, else None."""
@@ -749,6 +809,19 @@ class MainWindow(QMainWindow):
         # What the model check at startup found (a model that always thinks first)
         self._notice_bridge = _NoticeBridge()
         self._notice_bridge.said.connect(self._show_model_notice)
+        # Spoken replies that couldn't be played (player thread → here, once each)
+        self._speech_bridge = _NoticeBridge()
+        self._speech_bridge.said.connect(self._speech_problem)
+        self.tts.on_problem = self._speech_bridge.said.emit
+        self.run_sandboxed_code.connect(self._on_run_sandboxed_code)
+        # Battery saver: checked every minute (core/app/battery.saver_level)
+        self._battery_level = "normal"
+        self._battery_timer = QTimer(self)
+        self._battery_timer.setInterval(60_000)
+        self._battery_timer.timeout.connect(self._battery_tick)
+        self._battery_timer.start()
+        QTimer.singleShot(5000, self._battery_tick)
+        self.input_bar.set_code_available(getattr(self.config, "sandbox_enabled", False))
         self._noticed_bridge = _NoticedBridge()
         self._noticed_bridge.found.connect(self._on_noticed)
         self._speech_timer = QTimer(self)
@@ -901,6 +974,8 @@ class MainWindow(QMainWindow):
         from ui.workers import OllamaCheckWorker
         if getattr(self, "_ollama_worker", None) and self._ollama_worker.isRunning():
             return
+        if getattr(self, "_battery_level", "normal") == "ai_off":
+            return                                       # battery saver: the model stays unloaded
         self._ollama_worker = OllamaCheckWorker(self.llm)
         self._ollama_worker.checked.connect(self._on_ollama_checked)
         self._ollama_worker.start()
@@ -921,6 +996,9 @@ class MainWindow(QMainWindow):
             if PHONE_LAYOUT:
                 msg = (f"⚠ Can't reach Ollama at {url}. Set your computer's "
                        "address in Settings → Model.")
+            elif str(result.get("error", "")).startswith("Prometheus's own Ollama"):
+                msg = (f"⚠ {result['error']} — checking again every 10 s. "
+                       "Quick help's step-by-step guides work without it.")
             else:
                 msg = (f"⚠ Can't reach Ollama at {url} ({result['error']}). "
                        "Open the Ollama app or run: ollama serve — checking again every 10 s. "
@@ -935,9 +1013,11 @@ class MainWindow(QMainWindow):
             if here and all(m in here for m in result["missing"]):
                 # The models ARE in app\models — the Ollama that answered isn't
                 # the one reading them (the owner saw this after the move)
-                msg = (f"⚠ Your models are in app\\models, but the Ollama at {url} isn't reading "
-                       "them. Close Prometheus and open it again; if this stays, hold Shift while "
-                       "opening Prometheus.exe for a debug log — checking again every 10 s")
+                why = ollama_local.own_problem()
+                msg = (f"⚠ Your models are in app\\models, but Prometheus's own Ollama is {why}, "
+                       f"and the Ollama at {url} doesn't have them. Trying again every 10 s; if this "
+                       "stays, run app\\kill_ollama.bat, then hold Shift while opening "
+                       "Prometheus.exe for a debug log")
             else:
                 pulls = "   ".join(f"python -m core.ai.ollama_local --pull {m}" for m in result["missing"])
                 msg = (f"⚠ Ollama is running but the model isn't installed. Run: {pulls} "
@@ -1016,6 +1096,11 @@ class MainWindow(QMainWindow):
         self.chat_view.add_note(text)
         self._say(text, 15000)
 
+    def _speech_problem(self, why: str):
+        """A spoken reply couldn't be heard: say why and where to pick the speakers."""
+        self._show_model_notice(f"⚠ Couldn't play the spoken reply — {why}. "
+                                "Pick your speakers in Settings › Voice › Play through.")
+
     def _apply_power(self, auto_choice: str, why: str, summary: str, tell: bool = True):
         """
         Full or low-power mode.
@@ -1053,6 +1138,51 @@ class MainWindow(QMainWindow):
         if tell and cfg.power_mode == "auto" and chosen == "full" and why.startswith(hardware.UNSURE):
             self._say(f"💡 Full power — {why}", 12000)
 
+    def _battery_tick(self):
+        """
+        Battery saver (roadmap item 9), every minute:
+          normal → low     low-power mode (leaner answers), said once
+          → ai_off         the model is unloaded; guides, the map and the tools still work
+          back to normal   plugged in (or charged 5 points over the line): the usual mode,
+                           and the model starts again
+        """
+        from core.app import battery
+        try:
+            b = battery.read()
+        except Exception:
+            b = None
+        cfg = self.config
+        want = battery.saver_level(b, int(getattr(cfg, "battery_low_at", 30)),
+                                   int(getattr(cfg, "battery_ai_off_at", 10)), self._battery_level,
+                                   bool(getattr(cfg, "battery_saver", True)))
+        if want == self._battery_level:
+            return
+        before, self._battery_level = self._battery_level, want
+        pct = f"{b.percent}%" if b and b.percent is not None else "low"
+        if want == "normal":
+            chosen = cfg.power_mode if cfg.power_mode in ("full", "low") else (cfg.power_last or "full")
+            cfg.low_power_active = chosen == "low"
+            self._apply_power_limits()
+            if before == "ai_off":
+                self._check_ollama()                       # start the model again
+            self._say("✓ Back on power — the usual mode again", 8000)
+            return
+        cfg.low_power_active = True
+        self._apply_power_limits()
+        if want == "low":
+            note = (f"Battery at {pct} — low-power mode until you plug in (Settings → Model → Battery saver).")
+        else:
+            note = (f"Battery at {pct} — the AI is off to save what's left. Quick help's guides, the Map and "
+                    "the Tools still work, and plain commands (\"how far is…\", \"log that…\") still do. "
+                    "Plug in to turn it back on.")
+            try:
+                from core.ai import ollama_local
+                ollama_local.stop()                        # unload the model: that's where the power goes
+            except Exception:
+                pass
+        self.chat_view.add_note(note)
+        self._say("⚠ " + note, 15000)
+
     def _apply_power_limits(self):
         """Library passages per answer: 2 shorter ones in low power, else as set."""
         low = getattr(self.config, "low_power_active", False)
@@ -1062,6 +1192,7 @@ class MainWindow(QMainWindow):
 
     def _start_background_init(self):
         """Initialize heavy components in background after UI shown."""
+        keep_alive(getattr(self, "_init_worker", None))
         self._init_worker = InitWorker(
             self.knowledge,
             self.stt,
@@ -1299,6 +1430,29 @@ class MainWindow(QMainWindow):
         self._load_tab("prometheus")
         self._on_send(f"Tell me about {title}")
 
+    def _add_books(self):
+        """Library › Add books: pick files; they go through the page's import bar."""
+        self._show_page("Library")
+        self._open_sub("Library", "search")
+        self._library_widget.importer.choose(self)
+
+    def _books_added(self, count: int):
+        """New books are in: re-open the word index so they're searchable straight away."""
+        try:
+            self.knowledge.index.close()
+            self.knowledge.ensure_index()
+        except Exception:
+            pass
+        self._say(f"✓ {count} book{'s' if count != 1 else ''} added to the library", 8000)
+
+    def _ask_in_section(self, tab_id: str, question: str):
+        """A tool hands a question to a chat section (Planting → Farming)."""
+        if self._generating or not question:
+            return
+        tab = self.tab_manager.get_tab(tab_id)
+        self._load_tab(tab.id if tab else "prometheus")
+        self._on_send(question)
+
     def _ask_about_passage(self, domain: str, subject: str):
         """'Ask about this' on a book result → the section that reads that folder."""
         if not subject or self._generating:
@@ -1474,7 +1628,27 @@ class MainWindow(QMainWindow):
             routing_plan = self.pipeline.route(user_input, tab.id, trace, tab=tab)
 
             # ── Fork ───────────────────────────────────────────────────────
-            if routing_plan.use_training_path:
+            # A plain command for the app itself ("how far is …", "take note that
+            # John's …", "log that …", "what's 12 x 7") — done at once, no model
+            if not routing_plan.is_crisis and self._try_app_tool(tab, user_input, trace):
+                return
+            # Battery saver: the AI is off — say so (plain commands still worked above)
+            if getattr(self, "_battery_level", "normal") == "ai_off":
+                text = ("The AI is off to save the battery. Guides (Quick help), the Map and the Tools still "
+                        "work, and so do plain commands like \"how far is…\" or \"log that…\". Plug in to "
+                        "turn it back on.")
+                self.chat_view.start_assistant_message()
+                self._on_token(text)
+                self.chat_view.finish_assistant_message(**self._finish_trace(text, tab))
+                tab.add_message("assistant", text)
+                self.tab_manager.save()
+                self._end_generation()
+                return
+            # Code first, but only when asked (the </> button or a plain
+            # "calculate / simulate / write a script / a .csv") and allowed
+            if self._wants_sandbox(user_input, routing_plan):
+                self._run_code_path(tab, user_input, routing_plan, trace)
+            elif routing_plan.use_training_path:
                 self._run_training_path(tab, user_input, routing_plan, trace)
             else:
                 self._run_knowledge_path(tab, user_input, routing_plan, trace)
@@ -1496,6 +1670,7 @@ class MainWindow(QMainWindow):
         if concept:
             self.chat_view.show_researching(f"Researching {concept['name']}")
 
+        keep_alive(getattr(self, "_training_worker", None))
         self._training_worker = TrainingWorker(self.training_engine, user_input, tab.id)
         self._training_worker.progress.connect(
             lambda text: self.chat_view.show_researching(text)
@@ -1568,6 +1743,7 @@ class MainWindow(QMainWindow):
         # from a stopped query is ignored
         from ui.workers import PrepareWorker
         gen = self._generation_id
+        keep_alive(getattr(self, "_prepare_worker", None))      # an earlier one still going: keep it
         self._prepare_worker = PrepareWorker(self.pipeline, tab, user_input, routing_plan, trace)
         self._prepare_worker.progress.connect(
             lambda text: gen == self._generation_id and self.chat_view.show_researching(text))
@@ -1576,6 +1752,208 @@ class MainWindow(QMainWindow):
         self._prepare_worker.failed.connect(
             lambda err: gen == self._generation_id and self._on_error(err))
         self._prepare_worker.start()
+
+    # ── The AI using the app (core/ai/app_tools.py) ───────────────────────────
+
+    def _app_context(self):
+        from core.ai.app_tools import AppContext
+        from core.app.waypoints import Waypoints
+        from core.you.journal import Journal
+        from core.you.people import People
+        u = self.memory.data["user"]
+        return AppContext(where=self._my_point, map_engine=getattr(self, "map_engine", None),
+                          people=People(), journal=Journal(), waypoints=Waypoints(),
+                          day=lambda: u.get("day_count", 0), place=lambda: u.get("location_estimate") or "",
+                          weather=self._weather_words)
+
+    def _try_app_tool(self, tab: Tab, user_input: str, trace) -> bool:
+        """
+        Step 1: does a fixed pattern recognise it? (No → the normal answer.)
+        Step 2: the reply goes in the chat (and the voice) like any other.
+        Step 3: Undo / the offered button under it; anything saved refreshes its page.
+        """
+        from core.ai import app_tools
+        result = app_tools.handle(user_input, self._app_context())
+        if result is None:
+            return False
+        trace.path = f"app tool: {result.kind}"
+        self._answer_media = ([], [], [])
+        self.chat_view.start_assistant_message()
+        self._on_token(result.reply)
+        self.tts.flush()
+        timing = self._finish_trace(result.reply, tab)
+        self.chat_view.finish_assistant_message(**timing)
+        tab.add_message("assistant", result.reply)
+        tab.history[-1]["tool"] = result.kind
+        self.chat_view.attach_last(tab.history[-1])
+        if result.undo or result.offer:
+            from ui.chat.action_row import ActionRow
+            row = ActionRow(result)
+            row.offered.connect(lambda new: self._app_tool_changed(new.kind))
+            self.chat_view.add_card(row)
+        if result.wrote:
+            self._app_tool_changed(result.kind)
+        self.tab_manager.save()
+        self._end_generation()
+        return True
+
+    def _show_rota_if_group(self):
+        """You › Rota only once there's a group: two or more people cards (roadmap item 12)."""
+        bar = getattr(self, "_you_bar", None)
+        btn = bar.button("rota") if bar is not None else None
+        if btn is None:
+            return
+        try:
+            from core.you.people import People
+            btn.setVisible(People().count() >= 2)
+        except Exception:
+            btn.setVisible(False)
+
+    def _app_tool_changed(self, kind: str):
+        """Something was saved: the page showing it reads it again when next shown."""
+        if kind == "person":
+            self._show_rota_if_group()
+        key = {"person": "people", "journal": "journal"}.get(kind)
+        page = getattr(self, "_you_widgets", {}).get(key) if key else None
+        if page is not None and hasattr(page, "refresh"):
+            page.refresh()
+        if kind == "waypoint" and getattr(self, "_map_widget", None) is not None:
+            try:
+                self._map_widget.refresh_overlays()
+            except Exception:
+                pass
+
+    # ── The sandboxed code interpreter (core/sandbox.py) ──────────────────────
+
+    def _wants_sandbox(self, user_input: str, routing_plan) -> bool:
+        """By request only: allowed in Settings, and the </> button is on or the
+        message plainly asks for something computed. Never in an emergency or a crisis."""
+        if not getattr(self.config, "sandbox_enabled", False) or getattr(self, "_skip_code", False):
+            return False
+        if routing_plan.is_crisis or getattr(routing_plan.intent, "value", "") == "emergency":
+            return False
+        from core import sandbox
+        return self.input_bar.code_mode() or sandbox.wants_code(user_input)
+
+    def _run_code_path(self, tab: Tab, user_input: str, routing_plan, trace,
+                       error: str = "", last_code: str = "", attempt: int = 1):
+        """
+        Step 1: the speaker writes a short program (CodeWriter).
+        Step 2: the card shows it — Run code / Cancel (or runs by itself after
+                1.5 s with "Run its code without asking").
+        Step 3: SandboxWorker runs it; an error gets one fix (attempt 2).
+        Step 4: the speaker answers from what it printed.
+        """
+        from core import sandbox
+        from ui.workers import CodeWriter
+        trace.path = "sandbox"
+        gen = self._generation_id
+        self.chat_view.show_researching("Writing the code" if attempt == 1 else "Fixing the code")
+        # A file named in the message goes in as input.csv / input.json
+        path, head = sandbox.find_input(user_input)
+        question = user_input
+        if path is not None:
+            question += f"\n\n(The file is input{path.suffix.lower()} in the current folder. Its first lines:\n{head})"
+        earlier = "\n".join(f"{m['role']}: {str(m.get('content', ''))[:400]}"
+                             for m in tab.history[-5:-1] if m.get("role") in ("user", "assistant"))
+        # A program from earlier in the chat: a follow-up ("now for 20 m") changes it
+        # rather than starting again
+        before = sandbox.last_program(tab.history[:-1])
+        if before and not error:
+            earlier += ("\n\nThe program you ran for them before:\n```python\n" + before["code"].strip()
+                        + "\n```\nIt printed: " + (before.get("output") or "").strip()[:400]
+                        + "\nIf they're following on from it, change that program rather than starting over.")
+        keep_alive(getattr(self, "_code_writer", None))
+        self._code_writer = CodeWriter(self.llm, question, earlier, tab.id, error, last_code)
+        self._code_writer.written.connect(
+            lambda why, code: gen == self._generation_id and self._code_written(
+                tab, user_input, routing_plan, trace, attempt, why, code,
+                {f"input{path.suffix.lower()}": str(path)} if path is not None else {}))
+        self._code_writer.failed.connect(lambda err: gen == self._generation_id and self._on_error(err))
+        self._code_writer.start()
+
+    def _code_written(self, tab, user_input, routing_plan, trace, attempt, reasoning, code, inputs):
+        from ui.chat.code_card import CodeCard
+        self.chat_view.hide_researching()
+        if not code.strip():
+            self.chat_view.add_note("No program came back — answering without code.")
+            self._answer_without_code(tab, user_input, routing_plan, trace)
+            return
+        who = (self.config.assistant_name or "Prometheus").strip()
+        auto = bool(getattr(self.config, "sandbox_auto_run", False)) or attempt > 1
+        card = CodeCard(who, reasoning, code, auto_run=auto, attempt=attempt)
+        self.chat_view.add_card(card)
+        gen = self._generation_id
+        self._code_job = dict(tab=tab, user_input=user_input, plan=routing_plan, trace=trace, gen=gen,
+                              attempt=attempt, reasoning=reasoning, code=code, card=card, inputs=inputs)
+        card.run_clicked.connect(lambda: self.run_sandboxed_code.emit(code))
+        card.cancel_clicked.connect(lambda: gen == self._generation_id and self._code_cancelled())
+
+    def _on_run_sandboxed_code(self, code: str):
+        """The card's Run (the spec's run_sandboxed_code signal): run it off the UI thread."""
+        from ui.workers import SandboxWorker
+        job = getattr(self, "_code_job", None)
+        if not job or job["code"] != code or job["gen"] != self._generation_id:
+            return                                    # stopped (Esc) since the card appeared
+        self.chat_view.show_researching("Running the code")
+        keep_alive(getattr(self, "_sandbox_worker", None))
+        self._sandbox_worker = SandboxWorker(code, job["inputs"])
+        gen = job["gen"]
+        self._sandbox_worker.done.connect(lambda r: gen == self._generation_id and self._code_ran(r))
+        self._sandbox_worker.start()
+
+    def _code_cancelled(self):
+        job = self._code_job                            # (the card says "Not run — answering without code.")
+        self._answer_without_code(job["tab"], job["user_input"], job["plan"], job["trace"])
+
+    def _answer_without_code(self, tab, user_input, routing_plan, trace):
+        """Back to the normal answer (the knowledge path), skipping the sandbox."""
+        self._skip_code = True
+        try:
+            self._run_knowledge_path(tab, user_input, routing_plan, trace)
+        finally:
+            self._skip_code = False
+
+    def _code_ran(self, result):
+        from core.answers.decision_gate import ResponseMode
+        from core.answers.pipeline import PreparedAnswer
+        job = self._code_job
+        self.chat_view.hide_researching()
+        job["card"].show_result(result)
+        tab, trace = job["tab"], job["trace"]
+        # One fix: the error goes back to the speaker (not for network — that never works)
+        if not result.ok and job["attempt"] == 1 and result.kind != "network":
+            self._run_code_path(tab, job["user_input"], job["plan"], trace,
+                                error=(result.says() + "\n" + result.error).strip(),
+                                last_code=job["code"], attempt=2)
+            return
+        if not result.ok:
+            text = f"I couldn't work that out with code — {result.says()}"
+            self.chat_view.start_assistant_message()
+            self._on_token(text)
+            self.tts.flush()
+            timing = self._finish_trace(text, tab)
+            self.chat_view.finish_assistant_message(**timing)
+            tab.add_message("assistant", text)
+            self.chat_view.attach_last(tab.history[-1])
+            self.tab_manager.save()
+            self._end_generation()
+            return
+        # Step 4: answer from the output (the code itself stays in the card)
+        system = (self.pipeline.companion_personality() if tab.id == "prometheus"
+                  else self.pipeline._tab_system(tab))
+        context = ("You worked this out by running a short program in a sandbox; they saw the code and "
+                   "its output above.\n"
+                   + (f"What it worked out: {job['reasoning']}\n" if job["reasoning"] else "")
+                   + result.for_model()
+                   + "\nAnswer their message from this output: the result with its units in a sentence or "
+                     "two, and anything they should watch out for. Don't repeat the code.")
+        self._code_record = {"reasoning": job["reasoning"], "code": job["code"],
+                             "output": result.output[:2000], "files": result.files}
+        prepared = PreparedAnswer(system_prompt=system, mode=ResponseMode.DIRECT,
+                                  intent=getattr(job["plan"].intent, "value", "explain"),
+                                  sufficiency="SUFFICIENT", turn_context=context, topic=job["user_input"])
+        self._answer_prepared(tab, prepared, trace)
 
     def _answer_prepared(self, tab: Tab, prepared, trace):
         """The prompt is ready: show a clarifying question, or let the speaker talk."""
@@ -1622,6 +2000,7 @@ class MainWindow(QMainWindow):
         self.llm.last_stats = {}
         self.chat_view.start_assistant_message()
 
+        keep_alive(getattr(self, "_llm_worker", None))
         self._llm_worker = LLMWorker(
             self.llm, messages, prepared.system_prompt,   # fixed instructions only
             tab_id=tab.id,
@@ -1675,6 +2054,10 @@ class MainWindow(QMainWindow):
             tab.history[-1]["sources"] = list(sources)    # which books it drew on (Library mind map)
         if links:
             tab.history[-1]["source_links"] = list(links)  # still clickable after a restart
+        record = getattr(self, "_code_record", None)
+        if record:                                        # the sandbox's code and output, kept with it
+            tab.history[-1]["code"] = record
+            self._code_record = None
         self.chat_view.attach_last(tab.history[-1])
         if self.context_mgr.should_summarize(tab):
             QTimer.singleShot(1000, lambda: self._background_summarize(tab))

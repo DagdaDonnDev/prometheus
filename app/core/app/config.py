@@ -56,17 +56,33 @@ class Config:
     # After a reply, let the librarian notice things you said about yourself
     # (each one waits in the Review tab until you accept it)
     notice_facts: bool = True
+    # The journal (You › Journal): Prometheus may read it when a question looks
+    # back at what happened ("when did we last find water?")
+    journal_for_ai: bool = True
 
     # Think it through first on hard questions (steps, explanations,
     # diagnosis) — the speaker reasons before answering: slower, more careful.
     # Only models that can (Qwen3 …), never in low power.
     think_hard: bool = False
+    # The sandboxed code interpreter (core/sandbox.py): off until ticked in
+    # Settings → Model; then used only when asked (the </> button, or words like
+    # "calculate", "simulate", a .csv file). Auto-run skips the Run button but
+    # still shows the code first.
+    sandbox_enabled: bool = False
+    # Battery saver (Settings → Model): on battery, low-power mode at or under
+    # battery_low_at %, and the AI off (guides, map, tools still work) at or
+    # under battery_ai_off_at %. Plugged in → back to normal.
+    battery_saver: bool = True
+    battery_low_at: int = 30
+    battery_ai_off_at: int = 10
+    sandbox_auto_run: bool = False
 
     # Voice
     voice_enabled: bool = True
     stt_enabled: bool = True
     wake_word_enabled: bool = False
     tts_rate: float = 1.0
+    tts_output: str = ""                # speakers by name; "" = the Windows / system default
 
     # UI
     theme: str = "auto"                 # auto (follow the system) | dark | light

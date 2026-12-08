@@ -580,16 +580,31 @@ def gpu_choice() -> Dict:
     return _gpu_state().get(_machine(), {})
 
 
-def _remember_gpu(how: str, devices: List[Dict[str, str]]):
+def _remember_gpu(how: str, devices: List[Dict[str, str]], note: str = ""):
     state = _gpu_state()
     state[_machine()] = {"how": how, "checked": time.strftime("%Y-%m-%d"),
-                         "found": ", ".join(f'{d["library"]} {d["name"]}'.strip() for d in devices
-                                            if d["library"].lower() != "cpu") or "processor only"}
+                         "found": note or ", ".join(f'{d["library"]} {d["name"]}'.strip() for d in devices
+                                                    if d["library"].lower() != "cpu") or "processor only"}
     try:
         GPU_STATE.parent.mkdir(exist_ok=True)
         GPU_STATE.write_text(json.dumps(state, indent=1), encoding="utf-8")
     except OSError:
         pass
+
+
+def has_nvidia() -> bool:
+    """
+    An NVIDIA card with its driver (nvidia-smi comes with it). Ollama drives
+    those through CUDA by itself; Vulkan on top can load the same card twice
+    (owner, 2026-12-08: "running it on home laptop it crashed my laptops
+    graphics card" — RTX 5070 Laptop). So Vulkan is only ever for AMD / Intel.
+    """
+    if shutil.which("nvidia-smi"):
+        return True
+    if os.name == "nt":
+        root = os.environ.get("SystemRoot", r"C:\Windows")
+        return os.path.isfile(os.path.join(root, "System32", "nvidia-smi.exe"))
+    return os.path.isdir("/proc/driver/nvidia")
 
 
 def needs_check(choice: Dict, today: Optional[str] = None) -> bool:
@@ -650,7 +665,8 @@ def start(wait: float = 0) -> bool:
         return False
     # Step 1: this PC's card route — remembered, or found out below
     choice = gpu_choice()
-    _vulkan = choice.get("how") == "vulkan"
+    nvidia = has_nvidia()
+    _vulkan = choice.get("how") == "vulkan" and not nvidia     # never Vulkan on an NVIDIA card
     if not _launch(exe):
         return False
     # Step 2: first time on this PC (or "processor only" a while ago): what did
@@ -660,6 +676,10 @@ def start(wait: float = 0) -> bool:
         if found is not None:
             if uses_card(found):
                 _remember_gpu("gpu", found)
+            elif nvidia:
+                # An NVIDIA card Ollama couldn't use (driver too old, or busy):
+                # stay on the processor — Vulkan there can crash the card
+                _remember_gpu("cpu", found, "NVIDIA card, but Ollama didn't find CUDA (update the driver?)")
             elif not _vulkan:
                 stop()
                 _vulkan = True
@@ -704,6 +724,32 @@ def _launch(exe: str) -> bool:
             out.close()
         return False
     return True
+
+
+def own_running() -> bool:
+    """Is the `ollama serve` we started still running (answering or not)?"""
+    return _proc is not None and _proc.poll() is None
+
+
+def own_problem() -> str:
+    """
+    Why our own Ollama isn't answering, in plain words: still busy (a model
+    loading from a slow USB stick with little free memory left answers late),
+    or stopped — with the last error line from logs/ollama_serve.log.
+    """
+    if own_running():
+        return "busy — usually a model still loading from app\\models"
+    if _proc is None:
+        return "not started"
+    why = f"stopped (exit code {_proc.poll()})"
+    try:
+        lines = SERVE_LOG.read_text(encoding="utf-8", errors="replace").splitlines()
+        errors = [ln for ln in lines if "error" in ln.lower() or "panic" in ln.lower()]
+        if errors:
+            why += ": " + errors[-1].strip()[:200]
+    except OSError:
+        pass
+    return why
 
 
 def active_url() -> str:

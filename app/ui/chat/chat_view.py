@@ -624,6 +624,12 @@ class ChatView(QWidget):
         self._messages_layout.insertWidget(self._messages_layout.count() - 1, bar)
         QTimer.singleShot(50, self._scroll_to_bottom)
 
+    def add_card(self, widget):
+        """A widget of its own in the conversation (the sandbox's code card)."""
+        self._messages_layout.insertWidget(self._messages_layout.count() - 1, widget)
+        QTimer.singleShot(50, self._scroll_to_bottom)
+        return widget
+
     def add_note(self, text: str):
         """Small neutral note between messages (e.g. why a derivation fell back)."""
         note = QLabel(_without_emoji(text))

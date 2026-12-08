@@ -318,13 +318,15 @@ QTextEdit:focus, QPlainTextEdit:focus { border: 1px solid @accent; }
 }
 #sendBtn:hover { background-color: @accent_hover; }
 #sendBtn:disabled { background-color: @line; }
-#voiceBtn {
+#voiceBtn, #codeBtn {
     background-color: transparent;
     border: 1px solid transparent;
     border-radius: @r_round;
     padding: 0;
 }
-#voiceBtn:hover { border-color: @line_strong; }
+#voiceBtn:hover, #codeBtn:hover { border-color: @line_strong; }
+/* Code mode on: chosen = raised fill (+ the amber icon) */
+#codeBtn:checked { background-color: @raised; }
 /* Voice conversation on, or send held down to talk: a red fill */
 #voiceBtn[mode="listening"], #sendBtn[talking="true"] {
     background-color: @danger_fill;
@@ -334,6 +336,21 @@ QTextEdit:focus, QPlainTextEdit:focus { border: 1px solid @accent; }
 #voiceBtn[mode="speaking"] {
     background-color: @text;
     border: 1px solid @text;
+}
+
+/* The sandbox's "wants to run code" card in the chat */
+#codeCard {
+    background-color: @card;
+    border: 1px solid @line;
+    border-left: 3px solid @accent;
+    border-radius: @r_card;
+}
+#codeView, #codeOutput {
+    background-color: @bg;
+    border: 1px solid @line;
+    border-radius: @r_small;
+    font-family: @font_mono;
+    font-size: @f_small;
 }
 
 /* ── Info panel (right) ───────────────────────────────────── */
@@ -375,7 +392,7 @@ QTabBar QToolButton {
     padding: 0;
 }
 
-QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QTimeEdit {
     background-color: @card;
     color: @text;
     border: 1px solid @line_strong;
@@ -384,7 +401,7 @@ QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {
     selection-background-color: @selection;
     selection-color: @on_selection;
 }
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QTimeEdit:focus {
     border: 1px solid @accent;
 }
 QComboBox::drop-down { border: none; width: 28px; }
@@ -399,7 +416,8 @@ QComboBox QAbstractItemView {
 }
 /* Plain number fields: type or scroll */
 QSpinBox::up-button, QSpinBox::down-button,
-QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { width: 0px; border: none; }
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button,
+QTimeEdit::up-button, QTimeEdit::down-button { width: 0px; border: none; }
 
 QCheckBox, QRadioButton { color: @text; spacing: 8px; }
 QCheckBox::indicator, QRadioButton::indicator {

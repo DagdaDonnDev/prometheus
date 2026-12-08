@@ -32,6 +32,11 @@ class LibraryPanel(QWidget):
         self.views.addTab(icons.icon("search"), "Search")
         self.views.addTab(icons.icon("network"), "Mind map")
         lay.addWidget(self.views)
+        # Step 1b: adding books — drop them on the page, or Add books (roadmap item 10)
+        from ui.panels.import_bar import ImportBar
+        self.importer = ImportBar()
+        lay.addWidget(self.importer)
+        self.setAcceptDrops(True)
         # Step 2: the views
         self.search = WikiSearchWidget(knowledge)
         self.mind_map = LibraryMapPanel(map_loader, chapter_loader, used_loader)
@@ -48,7 +53,18 @@ class LibraryPanel(QWidget):
         self.mind_map.read.connect(self._read)
         self.search.read_book.connect(self.open_book)
         self.reader = None
+        self.tts = None                         # the window's voice (Read aloud in the reader)
         self._outside = False
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls() and any(u.isLocalFile() for u in e.mimeData().urls()):
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        paths = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        if paths:
+            self.importer.offer(paths)
+            e.acceptProposedAction()
 
     def use_outside_switch(self):
         """The window's left bar picks Search or Mind map (layout "C"): no tabs here."""
@@ -74,7 +90,8 @@ class LibraryPanel(QWidget):
             return False
         self.close_book()
         self.reader = BookReader(pages, title, path, domain, start=(page - 1) if page else None,
-                                 key=path or f"{domain}/{source}", back=self.close_book)
+                                 key=path or f"{domain}/{source}", back=self.close_book,
+                                 tts=getattr(self, "tts", None))
         self.reader.ask_about.connect(lambda d, t: self.ask_in.emit(d, t))
         self.stack.addWidget(self.reader)
         self.stack.setCurrentWidget(self.reader)

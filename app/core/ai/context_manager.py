@@ -42,7 +42,11 @@ class ContextManager:
         history = tab.history
         first = max(0, len(history) - limit)
         # (the "say go on" line is for the person, not the model)
+        # An answer worked out in the sandbox carries its program and output, so
+        # the model can retrace it ("now for 20 m", "why that number?")
+        from core.sandbox import code_note
         body = [{"role": m["role"], "content": m["content"].replace(CUT_SHORT_NOTE, "").rstrip()
+                 + code_note(m.get("code"))
                  if m["role"] == "assistant" else m["content"]} for m in history[first:]]
         upto = min(getattr(tab, "summary_upto", 0), len(history))
         head = ([{"role": "system", "content": f"[Conversation summary so far: {tab.summary}]"}]

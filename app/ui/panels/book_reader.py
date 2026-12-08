@@ -30,6 +30,7 @@ import queue
 from collections import OrderedDict
 
 from PySide6.QtCore import Qt, QThread, Signal, QRectF, QPointF, QTimer, QUrl
+from ui.threads import keep_alive
 from PySide6.QtGui import QColor, QPainter, QPen, QDesktopServices, QIntValidator, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QHBoxLayout, QVBoxLayout, QLabel, QLineEdit, QPushButton, QWidget, QScrollArea, QFrame,
@@ -198,9 +199,18 @@ class BookReader(QWidget):
     ask_about = Signal(str, str)              # domain, what to ask about
 
     def __init__(self, pages, title: str, path: str = "", domain: str = "", start: int = None,
-                 key: str = "", back=None, parent=None):
+                 key: str = "", back=None, tts=None, parent=None):
         super().__init__(parent)
         self._back = back                      # "‹ Library" (the reader opens inside the Library)
+        # Read aloud (roadmap item 11): the voice reads page after page
+        self.tts = tts
+        self._reading = False
+        self._heard_speaking = False
+        self._quiet_ticks = 0
+        self._empty_pages = 0
+        self._listen = QTimer(self)
+        self._listen.setInterval(400)
+        self._listen.timeout.connect(self._reading_tick)
         self.setObjectName("bookReader")
         self.pages, self.title, self.path, self.domain = pages, title, path, domain
         self.key = key or path or title
@@ -212,6 +222,9 @@ class BookReader(QWidget):
         self._scan = None                      # (words, next page to look at)
         self._cache = OrderedDict()
         self._asked = set()
+        if getattr(self, "_painter", None):   # another book's painter: let it finish
+            self._painter.stop()
+            keep_alive(self._painter)
         self._painter = None
         if pages.threaded:
             self._painter = _Painter(pages)
@@ -267,6 +280,20 @@ class BookReader(QWidget):
             theme.fix_height(ask, "row")
             ask.clicked.connect(lambda: self.ask_about.emit(self.domain, self.title))
             tl.addWidget(ask)
+        # Read aloud: page after page, turning the pages; Pause keeps the place
+        self._read_btn = QPushButton("" if PHONE_LAYOUT else "Read aloud")
+        self._read_btn.setObjectName("navBtn")
+        self._read_btn.setCheckable(True)
+        icons.put(self._read_btn, "book-audio", tip="Read the book aloud from this page")
+        theme.fix_height(self._read_btn, "row")
+        voice = self.tts is not None and getattr(self.tts, "available", False)
+        self._read_btn.setEnabled(voice and self.pages.searchable)
+        if not voice:
+            self._read_btn.setToolTip("The voice isn't set up on this computer")
+        elif not self.pages.searchable:
+            self._read_btn.setToolTip("Pictures of pages — no text to read")
+        self._read_btn.toggled.connect(self._read_toggled)
+        tl.addWidget(self._read_btn)
         if self.path and not PHONE_LAYOUT:
             ext = QPushButton()
             ext.setObjectName("smallBtn")
@@ -494,7 +521,74 @@ class BookReader(QWidget):
         self._found_lbl.setText("Couldn't find the exact words here")
         return False
 
+    # ── Read aloud ──────────────────────────────────────────────────────────
+
+    def _read_toggled(self, on: bool):
+        """Step 1: on → read from the page showing; off → stop (the page is remembered)."""
+        if on:
+            self._reading = True
+            self._read_btn.setText("" if PHONE_LAYOUT else "Pause")
+            self._empty_pages = 0
+            self._speak_page()
+        else:
+            self.stop_reading()
+
+    def _speak_page(self):
+        """Step 2: this page's text, sentence by sentence, to the voice."""
+        import re
+        text = self.pages.text(self.page) or ""
+        text = re.sub(r"-\n(\w)", r"\1", text)                 # hyphen-broken words joined
+        text = " ".join(text.split())
+        self._heard_speaking, self._quiet_ticks = False, 0
+        if len(text) < 3:
+            self._empty_pages += 1
+            if self._empty_pages >= 5:
+                self.stop_reading()
+                return
+            self._next_page()
+            return
+        self._empty_pages = 0
+        self.tts.stop()
+        self.tts.begin_reply()
+        for sentence in re.split(r"(?<=[.!?])\s+", text):
+            self.tts.on_token(sentence + " ")
+        self.tts.flush()
+        self._listen.start()
+
+    def _reading_tick(self):
+        """Step 3: once the voice has spoken and gone quiet, on to the next page."""
+        if not self._reading:
+            self._listen.stop()
+            return
+        if self.tts.is_speaking():
+            self._heard_speaking, self._quiet_ticks = True, 0
+            return
+        self._quiet_ticks += 1
+        if self._quiet_ticks >= (2 if self._heard_speaking else 15):    # (15 × 0.4 s: it never started)
+            self._listen.stop()
+            self._next_page()
+
+    def _next_page(self):
+        if self.page >= self.pages.count - 1:
+            self.stop_reading()
+            return
+        self.go_to(self.page + 1)
+        self._speak_page()
+
+    def stop_reading(self):
+        self._reading = False
+        self._listen.stop()
+        if self.tts is not None:
+            self.tts.stop()
+        if self._read_btn.isChecked():
+            self._read_btn.blockSignals(True)
+            self._read_btn.setChecked(False)
+            self._read_btn.blockSignals(False)
+        self._read_btn.setText("" if PHONE_LAYOUT else "Read aloud")
+
     def close_reader(self):
+        self.stop_reading()
         if self._painter:
             self._painter.stop()
+            keep_alive(self._painter)          # it may be part-way through a page
             self._painter = None

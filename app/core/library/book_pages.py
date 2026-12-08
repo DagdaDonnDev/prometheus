@@ -166,7 +166,25 @@ class TextPages:
         return out
 
     def text(self, i):
-        return ""
+        """The words on page i — line by line, so a paragraph that runs over a page
+        break is split where the page breaks (read aloud, find)."""
+        layout = self.doc.documentLayout()
+        top, bottom = i * self.PAGE[1], (i + 1) * self.PAGE[1]
+        out, block = [], self.doc.begin()
+        while block.isValid():
+            rect = layout.blockBoundingRect(block)
+            if rect.bottom() >= top and rect.top() < bottom:
+                lay, words = block.layout(), block.text()
+                for j in range(lay.lineCount()):
+                    line = lay.lineAt(j)
+                    y = rect.top() + line.y()
+                    if top <= y < bottom:
+                        out.append(words[line.textStart():line.textStart() + line.textLength()])
+                out.append("\n")
+            elif rect.top() >= bottom:
+                break
+            block = block.next()
+        return " ".join("".join(out).split(" ")).strip()
 
 
 def page_pictures(domain: str, source: str, kb: Path = Path("knowledge_base")) -> List[Path]:

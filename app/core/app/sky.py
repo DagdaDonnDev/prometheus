@@ -182,3 +182,26 @@ def sun_position(when: datetime, lat: float, lon: float) -> SunNow:
     elev = math.asin(math.sin(phi) * math.sin(decl) + math.cos(phi) * math.cos(decl) * math.cos(hour))
     az = math.degrees(math.atan2(math.sin(hour), math.cos(hour) * math.sin(phi) - math.tan(decl) * math.cos(phi)))
     return SunNow(azimuth=(az + 180.0) % 360.0, elevation=math.degrees(elev))
+
+
+# ── In words (You › Status, and the AI's sky tool) ─────────────────────────
+
+def daylight_words(lat: float, lon: float, now: datetime = None):
+    """('Daylight left: 3 h 12 min', 'Sunrise 08:11 · sunset 16:02') for this spot right now."""
+    now = now or datetime.now(timezone.utc)
+    offset = local_offset_hours(lon, now)
+    today = (now + timedelta(hours=offset)).date()
+    day = sun_day(today, lat, lon)
+    if day.polar == "day":
+        return "The sun doesn't set today", "Polar day"
+    if day.polar == "night":
+        return "The sun doesn't rise today", "Polar night"
+    times = f"Sunrise {clock(day.sunrise, offset)} · sunset {clock(day.sunset, offset)}"
+    if day.sunrise and now < day.sunrise:
+        return f"Dark — sunrise in {length(day.sunrise - now)}", times
+    if day.sunset and now < day.sunset:
+        return f"Daylight left: {length(day.sunset - now)}", times
+    tomorrow = sun_day(today + timedelta(days=1), lat, lon)
+    if tomorrow.sunrise:
+        return f"Dark — sunrise in {length(tomorrow.sunrise - now)} ({clock(tomorrow.sunrise, offset)})", times
+    return "Dark", times

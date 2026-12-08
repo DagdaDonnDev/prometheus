@@ -94,3 +94,28 @@ def read() -> Optional[Battery]:
         return _linux()
     except Exception:
         return None
+
+
+# ── Battery saver (roadmap item 9) ─────────────────────────────────────────
+
+def saver_level(b: Optional[Battery], low_at: int, off_at: int, current: str = "normal",
+                enabled: bool = True) -> str:
+    """
+    What the battery saver wants now: "normal" | "low" (low-power mode) | "ai_off"
+    (guides, map and tools only — the AI's model is unloaded).
+
+    Step 1: off, no battery, unknown level, or plugged in → normal
+    Step 2: at or under off_at → ai_off; at or under low_at → low
+    Step 3: on the way back up (a battery can read a point higher a minute later)
+            it stays where it is until 5 points over the line, so it doesn't flap
+    """
+    if not enabled or b is None or b.percent is None or b.charging or b.plugged:
+        return "normal"
+    p = b.percent
+    if p <= off_at:
+        return "ai_off"
+    if p <= low_at:
+        return "ai_off" if current == "ai_off" and p <= off_at + 5 else "low"
+    if current in ("low", "ai_off") and p <= low_at + 5:
+        return "low"
+    return "normal"

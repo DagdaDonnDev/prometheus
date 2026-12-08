@@ -85,6 +85,10 @@ class SettingsForms:
         self._notice.setChecked(self.config.notice_facts)
         form.addRow(self._notice)
 
+        self._journal_ai = QCheckBox("Let Prometheus read my journal when I ask about what happened")
+        self._journal_ai.setChecked(getattr(self.config, "journal_for_ai", True))
+        form.addRow(self._journal_ai)
+
         self._day_spin = QSpinBox()
         self._day_spin.setMinimum(1)
         self._day_spin.setMaximum(9999)
@@ -298,6 +302,37 @@ class SettingsForms:
                                "never used in low-power mode.")
         self._think.setChecked(getattr(self.config, "think_hard", False))
         form.addRow(self._think)
+        # The sandboxed code interpreter — off until ticked, then only when asked
+        from core import sandbox
+        self._sandbox = QCheckBox("Allow Prometheus to write and test code (sandboxed)")
+        self._sandbox.setToolTip("Only when you ask: the </> button by the message box, or words like\n"
+                                 "\"calculate\", \"simulate\", \"write a script\" or a .csv file.\n"
+                                 "You see the code and press Run first. Runs in: " + sandbox.what_it_runs_in())
+        self._sandbox.setChecked(getattr(self.config, "sandbox_enabled", False))
+        form.addRow(self._sandbox)
+        self._sandbox_auto = QCheckBox("Run its code without asking (the code still shows first)")
+        self._sandbox_auto.setChecked(getattr(self.config, "sandbox_auto_run", False))
+        self._sandbox_auto.setEnabled(self._sandbox.isChecked())
+        self._sandbox.toggled.connect(self._sandbox_auto.setEnabled)
+        form.addRow(self._sandbox_auto)
+        # Battery saver: two levels, only while on battery
+        self._battery_saver = QCheckBox("Battery saver (only while on battery)")
+        self._battery_saver.setChecked(getattr(self.config, "battery_saver", True))
+        form.addRow(self._battery_saver)
+        self._battery_low = QSpinBox()
+        self._battery_low.setRange(5, 90)
+        self._battery_low.setSuffix(" %")
+        self._battery_low.setValue(getattr(self.config, "battery_low_at", 30))
+        form.addRow("Low-power mode at or under:", self._battery_low)
+        self._battery_off = QSpinBox()
+        self._battery_off.setRange(0, 80)
+        self._battery_off.setSuffix(" %")
+        self._battery_off.setValue(getattr(self.config, "battery_ai_off_at", 10))
+        self._battery_off.setToolTip("The AI's model is unloaded; guides, the map and the tools still work.")
+        form.addRow("AI off at or under:", self._battery_off)
+        for box in (self._battery_low, self._battery_off):        # (not "w": that's this tab's widget)
+            box.setEnabled(self._battery_saver.isChecked())
+            self._battery_saver.toggled.connect(box.setEnabled)
         found = getattr(self.config, "hardware_summary", "")
         why = getattr(self.config, "power_reason", "")
         now = "low power" if getattr(self.config, "low_power_active", False) else "full"
@@ -432,6 +467,20 @@ class SettingsForms:
         self._voice_enabled.setChecked(self.config.voice_enabled)
         form.addRow(self._voice_enabled)
 
+        # Which speakers replies are spoken through (a PC with virtual sound
+        # devices can have a default that plays nowhere)
+        import os as _os
+        from core.voice.tts import output_devices
+        self._tts_output = QComboBox()
+        self._tts_output.addItem("Windows default" if _os.name == "nt" else "System default", "")
+        for name in output_devices():
+            self._tts_output.addItem(name, name)
+        chosen = getattr(self.config, "tts_output", "") or ""
+        if chosen and self._tts_output.findData(chosen) < 0:
+            self._tts_output.addItem(f"{chosen} (not connected)", chosen)
+        self._tts_output.setCurrentIndex(max(0, self._tts_output.findData(chosen)))
+        form.addRow("Play through:", self._tts_output)
+
         self._stt_enabled = QCheckBox("Enable voice input (microphone)")
         self._stt_enabled.setChecked(self.config.stt_enabled)
         form.addRow(self._stt_enabled)
@@ -535,6 +584,7 @@ class SettingsForms:
         u["dislikes"]         = items(self._dislikes_edit.text())
         u["notes"]            = items(self._notes_edit.text(), ";")
         self.config.notice_facts = self._notice.isChecked()
+        self.config.journal_for_ai = self._journal_ai.isChecked()
 
     def _save_rest(self):
 
@@ -546,6 +596,11 @@ class SettingsForms:
         self.config.two_models      = self._two_models.isChecked()
         self.config.power_mode      = self._power.currentData() or "auto"
         self.config.think_hard      = self._think.isChecked()
+        self.config.sandbox_enabled = self._sandbox.isChecked()
+        self.config.sandbox_auto_run = self._sandbox_auto.isChecked()
+        self.config.battery_saver = self._battery_saver.isChecked()
+        self.config.battery_low_at = self._battery_low.value()
+        self.config.battery_ai_off_at = min(self._battery_off.value(), self._battery_low.value())
         self.config.theme           = self._theme.currentData() or "auto"
         self.config.text_scale      = self._text_scale.currentData() or 100
         self.config.scanlines       = self._scanlines.isChecked()
@@ -564,6 +619,7 @@ class SettingsForms:
 
         # Save voice settings
         self.config.voice_enabled = self._voice_enabled.isChecked()
+        self.config.tts_output    = self._tts_output.currentData() or ""
         self.config.stt_enabled   = self._stt_enabled.isChecked()
         self.config.stt_model     = self._stt_model.currentText()
 

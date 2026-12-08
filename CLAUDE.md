@@ -846,6 +846,170 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   `_vulkan` = True (`_env` sets OLLAMA_VULKAN=1), relaunch → "vulkan"/"cpu"; no report → "unknown".
   A user's own OLLAMA_VULKAN skips it. `--status` prints the route + app\ollama\lib\ollama folders.
   Tests: setUpModule marks the PC "gpu" in a temp state file (real stand-in-serve tests mustn't wait).
+- Then "im not hearing anything": setup_voice --check passed Piper (one-shot `vm.speak`) but never played
+  anything. `step_speakers`: config.voice_enabled, Settings' voice, `_PiperProcess` (--json-input, as replies)
+  → `tts.play_now(path)` (winsound sync / aplay…; returns the error) + default output device (sounddevice);
+  skipped when check mode isn't a tty (This copy). Whisper "" on a character voice → note, not a failure.
+  Mic list: default + each name once. Summary names what failed (was "see the [X] lines" with none).
+  Checked with real Piper 2023.11.14-2 + test_voice and a stand-in aplay (both outcomes).
+- Its result: "Windows couldn't play it: Failed to play sound" (default = SteelSeries Sonar - Chat; owner then
+  changed/reset the default — still nothing). tts: `output_devices()` (MME names once), `_device_index(name)`,
+  `play_with_sounddevice(path, device, stopped)` (resamples to the device's rate if refused), `play_now(path,
+  device)`; `config.tts_output` ("" = default) → `_play` uses sounddevice for a chosen device; PlaySound raising →
+  sounddevice; `_problem` → `on_problem` (window `_speech_bridge` → `_speech_problem` chat note + status, once
+  per text). The player loop used to swallow it silently. Settings › Voice "Play through:" combo. setup_voice
+  prints the wav format and lists speakers when playback fails. tests/test_speech_output.py (fake sounddevice).
+- Debug log 22:00 (USB PC): Vulkan route works (RX 6600S + the built-in Radeon both used: Vulkan0/Vulkan1 +
+  304 MB on CPU); after loading, replies 0.5–1 s to speak, ~31 tok/s; the wait is the model load from the USB
+  (43–57 s, "llama runner started in 51.71 seconds") once per start. Same run crashed: "QThread: Destroyed while
+  thread '' is still running", exit -1073740791 — a running QThread replaced/dropped. `ui/threads.keep_alive(job)`
+  holds a running job until `finished` (before replacing _prepare_worker, _llm_worker, _training_worker,
+  _init_worker; book_reader painter on open/close; doc_context IndexWorker). tests/test_threads.py reproduces the
+  crash in a subprocess (drop → abort) and shows keep_alive (kept 1 → left 0).
+- Then the status line "models are in app\models, but the Ollama at http://127.0.0.1:11434 isn't reading them":
+  that PC also has an installed Ollama on 11434; ours (running, busy loading from the USB with ~2 GB RAM free)
+  missed the 3 s /api/tags check, so is_available fell through to 11434 (no models). Now `LLMEngine.is_available`:
+  our serve running (`ollama_local.own_running`) → only our URL, 10 s timeout, never another; else as before.
+  `own_problem()` = "busy — …" / "stopped (exit code N): <last error line of the serve log>" / "not started";
+  window: own-busy message, and the models-missing message names it + kill_ollama.bat. Each 10 s check calls
+  start() again, which relaunches a stopped serve.
+
+## Sandboxed code interpreter (owner's spec 2026-12-04; built 2026-12-08) — app/docs/plans/sandbox.md
+- `core/sandbox.py` (no Qt): `run(code, inputs, time_limit, how, folder, keep_dir)` → `Result(ok, output, error,
+  kind ok|error|timeout|memory|network|blocked, seconds, how, files)`, `says()`, `for_model()`. Child = `python -I -B
+  sandbox_runner.py` (RUNNER: pre-imports heavy libs the code names; `sys.addaudithook` refuses STOP events
+  (os.system/exec/spawn/fork, subprocess, socket.*, ctypes, chmod…), `open` outside cwd/Python's own dirs, writes
+  except output.*, code.py/runner; exec with a builtins dict: no exec/eval/compile, `__import__` = ALLOWED list,
+  NETWORK → "Network access is disabled"). POSIX preexec RLIMIT_AS 512 MB/core 0/fsize 20 MB + own session (killpg);
+  Windows `_windows_job` (memory, ActiveProcessLimit 1, kill on close; untested on real Windows). `choose_how`:
+  docker (image already present) → firejail → `unshare -rn` → process. 5 s / HEAVY_TIME 10 s.
+  `CODE_SYSTEM` (REASONING line + ```python block, works with small models; EXECUTE_PYTHON_TOOL kept for roadmap 6),
+  `parse_reply`, `FIX_NOTE`, `wants_code` (words/files, NOT bare operators), `find_input`.
+- By request only: `config.sandbox_enabled` (off) + `sandbox_auto_run`; Settings → Model checkboxes;
+  InputBar `#codeBtn` (</>, code-xml, checkable, shown only when enabled) `code_mode()`. MainWindow
+  `_wants_sandbox` (not emergency/crisis) → `_run_code_path` (CodeWriter QThread) → `_code_written` (CodeCard
+  `ui/chat/code_card.py` via `ChatView.add_card`) → Run → `run_sandboxed_code` Signal → `_on_run_sandboxed_code`
+  (SandboxWorker) → `_code_ran`: error → one fix (attempt 2 auto-runs); ok → PreparedAnswer(turn_context = output)
+  → `_answer_prepared`; history[-1]["code"]. Cancel / no code → `_answer_without_code` (`_skip_code`).
+  tests/test_sandbox.py (9: spec failure modes, escapes incl. the __subclasses__ trick, pandas http, files).
+  Whole-window run with stand-in models: scratchpad/codeflow/run.py.
+- Retracing (owner, 2026-12-08: "retrace its steps easier"): `sandbox.code_note(record)` appended to an
+  assistant message with history "code" in `ContextManager.messages_for` (saved history unchanged);
+  `last_program(history)` → CodeWriter's `earlier` ("change that program rather than starting over").
+  scratchpad/codeflow/follow.py checks both in the window.
+- GPU crash on the home laptop (owner, 2026-12-08, RTX 5070): `ollama_local.has_nvidia()` (nvidia-smi on PATH /
+  System32 / /proc/driver/nvidia) → never Vulkan there (a remembered "vulkan" is ignored; processor-only on an
+  NVIDIA PC → "cpu" + "NVIDIA card, but Ollama didn't find CUDA"). Cause not confirmed.
+
+## People cards (roadmap 4, 2026-12-08)
+- `core/you/people.py` (no Qt): FIELDS (relation, skills*, allergies*, conditions*, medications*, blood type,
+  carrying capacity; *lists), `Person` (to_text/from_text via obsidian's dump/parse_frontmatter; notes = body;
+  unknown props kept; "a, b" strings → lists), `People(folder=memory/people)`: all/get (any case)/add/save(person,
+  old_name) (rename moves; duplicates → ValueError)/delete/`set_field` (lists append once; "notes" adds a line —
+  for roadmap 6)/`named_in`/`for_prompt(text, medical)`. `sync_vault(<vault>/Prometheus)` both ways with sha1
+  digests in memory/people/.sync.json (one side changed → copy; both → newer mtime; deleted on one side and the
+  other unchanged → delete). obsidian.sync Step 5 calls it.
+- Pipeline `_people_context` (MEDICAL_TABS or intent emergency/diagnose → everyone's medical line; named →
+  whole card) → knowledge `context` (Step 7a) and companion turn context (Step 4g).
+- `ui/panels/people_page.PeoplePage` (You › People, contact icon): list + Add person (QInputDialog) + card form
+  (QLineEdit/blood-type combo/notes), autosave 600 ms, Delete card (confirm_danger), `theme.fit_controls`.
+  tests/test_people.py (8).
+
+## Journal (roadmap 5, 2026-12-08)
+- `core/you/journal.py` (no Qt): memory/journal.sqlite entries(id, created, day, text, place, weather, lat, lon);
+  `Journal` add (ValueError if empty)/update/delete/all(query: every word in text+place+weather, newest first)/
+  newest/count/with_places; `Entry.meta()`; `group(entries, today)` Today/Yesterday/This week/Earlier;
+  `wants_journal` (_ASKS: journal/diary/log/wrote/when did we/last time/did we find…/yesterday/last week);
+  `for_prompt(question)` = entries `relevant` to the topic with _JOURNAL_TALK words (when/did/find/last…)
+  removed, else the newest; ≤4 × 60 words.
+- `config.journal_for_ai` (True; Settings → You). Pipeline `_journal_context` → knowledge context (Step 7a) and
+  companion parts (after people).
+- `ui/panels/journal_page.JournalPage(stt, tts, day, place, where, weather, journal)`: box + day label + place/
+  weather boxes (prefilled: memory location_estimate, `MainWindow._weather_words` = latest report ≤12 h) + mic
+  (press = stt.listen(auto_stop=False), release = finish_listening → `_Heard` signal → `_insert_heard`) + Save;
+  timeline cards with Read aloud (tts.begin_reply/on_token/flush), Edit (inline box), Delete (confirm_danger).
+  You bar "journal" (notebook-pen); Status page "Journal" card (newest). Not yet: map pins, Obsidian daily notes.
+  tests/test_journal.py (4).
+
+## The AI using the app — fixed patterns (roadmap 6, part 1, 2026-12-08)
+- `core/ai/app_tools.py` (no Qt): `handle(text, AppContext)` → `ToolResult(kind, reply, undo, offer, wrote)` or
+  None. ORDER: note_on_person (_ASK_TO_NOTE "take note/note/remember/write down/record/add (that)" + `_person_note`
+  patterns: X's <field> is …, is allergic to, takes/is on, can carry, knows/is good at, has → notes; _FIELD_WORDS
+  synonyms; unknown field → notes "field: value"; no card → offer "Make X's card and save it"), log_entry (_LOG
+  "log/journal/write in my journal (that)"), save_spot (_SPOT "save/mark this spot as …"), calculate (whole
+  message a sum; x → ×, "15% of 200"), convert_units (_UNIT_NAMES → calc.convert), sky_now (`sky.daylight_words`
+  — moved from status_page into core/app/sky), map_lookup (_FAR how far/which way/distance/how long to walk →
+  search_locations + waypoints.route/describe; nearest water; height_at). Undo restores the card file (or deletes
+  a card the offer made), deletes the journal entry / waypoint.
+- Window `_try_app_tool` (in `_generate_response` after routing, not crisis): reply as an assistant message
+  (spoken), history `tool`, `ui/chat/action_row.ActionRow` (offer button + Undo; an offer's own undo shows Undo),
+  `_app_tool_changed` refreshes People/Journal/map overlays. tests/test_app_tools.py (6, incl. messages that must
+  NOT be caught); whole window: scratchpad/codeflow/tools.py.
+- Still to do: Ollama tool calling for anything the patterns miss (EXECUTE_PYTHON_TOOL waits for it), messages
+  after P2P.
+
+## Planting calendar (roadmap 7, 2026-12-08)
+- `core/app/planting.py` (no Qt): `daily(monthly)` (values on each 15th, straight lines, wraps), `season(normals)`
+  → Season(last_frost, first_frost (day of year), frost none|all year|some, growing_days, mean, low) — frosty =
+  daily low < FROST_LOW 4 °C, walked back/forward from the warmest night (both hemispheres); growing = mean ≥ 5.
+  CROPS (14: low/high mean °C, hardy, days, after_frost_weeks, indoors_weeks, sow|plant); `good_days` (tender:
+  window from last frost + offset, ripe before first frost); `months_for` (≥10 days); `calendar`, `this_month`.
+  Checked: Dublin mid Apr / early Nov, Moscow late Apr / early Oct, Christchurch mid Sep / mid May; no indoor
+  starts where there's no frost.
+- `ui/panels/planting_panel.PlantingPanel(here)`: _Answer (frost line), this month (card), `_Chart` (painted:
+  crops × months, accent_fill cells = outside, accent outline = indoors, this month on raised), key, how line,
+  "Ask the farming books…" → `ask(section, question)` → ToolsPage.ask → `MainWindow._ask_in_section`.
+  TOOLS += planting (sprout). tests/test_planting.py (8).
+
+## Star finder (roadmap 8, 2026-12-08)
+- `core/app/stars.py` (no Qt, no data files): STARS (~36 brightest, J2000 RA h/Dec/mag/how to find), ELEMENTS
+  (Standish table 1, a e I L ϖ Ω + rates/century), `days`, `sidereal_degrees` (GMST IAU 1982 + lon), `horizontal`
+  (az from north, alt), `heliocentric` (Kepler), `planet_radec`/`sun_radec` (geocentric, obliquity 23.43928),
+  `moon_radec` (short Meeus, ~1°), `elongation`, `sun_altitude`, `darkness` (day/twilight/dark at −12°),
+  `whats_up(when, lat, lon, min_alt 5, faintest 2)` → Body(name, kind, az, alt, mag, hint) brightest first
+  (Mercury only >15° from the sun), `find_south_pole_or_north`. Checked: GMST J2000 280.4606, oppositions
+  (Jupiter 2024-12-07 179.2°, Mars 2025-01-16 175.7°, Saturn 2024-09-08 177.8°), Venus GEE 47.2/45.4 exact,
+  Polaris alt ≈ lat, Dublin midsummer noon sun 60.0°. (astropy install was refused in the sandbox.)
+- `ui/panels/sky_panel.SkyPanel(here)`: time combo (now…+6 h), _Answer (darkness + find north/south), `SkyChart`
+  (painted: overhead centre, N up, E LEFT; dot size by magnitude; planets/moon ringed — shape not colour; the
+  LISTED 14 labelled), list. TOOLS += sky (telescope). app_tools `stars_now` ("what's in the sky", "which planets",
+  "find north by the stars"). tests/test_stars.py (6).
+
+## Battery saver (roadmap 9, 2026-12-08)
+- `battery.saver_level(b, low_at, off_at, current, enabled)` → normal|low|ai_off (plugged/charging/no battery →
+  normal; 5-point hysteresis up). config battery_saver/battery_low_at 30/battery_ai_off_at 10 (Settings → Model).
+- Window `_battery_tick` (60 s + 5 s after start): low → `low_power_active` + `_apply_power_limits` + note;
+  ai_off → also `ollama_local.stop()`, `_check_ollama` returns early, `_generate_response` answers "The AI is off…"
+  AFTER app tools (they still work); normal → power mode restored, `_check_ollama()` if it was off.
+  tests/test_status.py TestBatterySaver; window check scratchpad/codeflow/batt.py.
+
+## Add books from the Library page (roadmap 10, 2026-12-08)
+- `ui/panels/import_bar.py`: `books_in(paths)` (READS .pdf .txt .md .html .htm .json, folders rglob, each once),
+  `shelves()` (knowledge_base dirs minus wikipedia/_/.), `copy_in(books, shelf)` (same name+size skipped, else
+  " (2)"), `ImportBar` (#card on LibraryPanel above the views: shelf combo, Add to the library → QProcess
+  `python -u tools/ingest.py` like ThisCopyPanel, busy/percent bar, Stop = taskkill /T + kill; `imported(n)`).
+  LibraryPanel accepts drops; Library bar "Books › Add books" → `MainWindow._add_books` (QFileDialog);
+  `_books_added` → `knowledge.index.close()` + `ensure_index()` (picks up a waiting .next). Checked end to end in
+  a scratch app copy (scratchpad/codeflow/imp.py: dropped .md searchable right after). tests/test_import_bar.py.
+
+## Read the library aloud (roadmap 11, 2026-12-08)
+- BookReader(tts=) (LibraryPanel.tts = window's tts): checkable "Read aloud"/"Pause" (book-audio; disabled
+  without a voice or for picture books). `_speak_page` (pages.text, hyphen joins, sentence-split → tts.on_token
+  each, flush) → `_listen` 400 ms `_reading_tick` (2 quiet ticks after speaking, 15 if it never started) →
+  `_next_page` (go_to remembers the page) …; 5 empty pages in a row stop; close_reader stops.
+- Fixed on the way: `TextPages.text(i)` returned "" — now line by line from the layout (a paragraph across a
+  page break is split there; every word on exactly one page). tests/test_read_aloud.py (3).
+- Not yet: hands-free voice mode for the whole app.
+
+## Group rota (roadmap 12, 2026-12-08)
+- `core/you/rota.py` (no Qt): `watch(names, start, end, hours, day)` (through midnight, short last shift, order
+  rotated by day), `chores(jobs, names, day)`, `Rota(memory/rota.json)` load (defaults: 22:00–06:00, 2 h, off [],
+  DEFAULT_CHORES, trips)/save (.saving → replace)/set_off/came_back (keeps 50 finished)/out_now/overdue,
+  `Trip.late_minutes/words`, `back_by("16:00")` (tomorrow if past).
+- `ui/panels/rota_page.RotaPage(day, me, people, rota)`: Night watch / Chores today / Out and back cards; `group_names`
+  = you (name or "You") + cards. You bar "rota" (calendar-days) shown only when People().count() ≥ 2
+  (`MainWindow._show_rota_if_group`: on building the bar, PeoplePage.changed, app tool "person"). Status page alerts
+  += late trips. style.qss: QTimeEdit styled like the spin boxes (was white, unreadable). tests/test_rota.py (5).
 
 ## Conventions (owner's standing preferences)
 - Colour never on text — use left bars, borders, small bar widgets. No pills/badges.

@@ -409,6 +409,7 @@ def stylesheet(template: str = None) -> str:
     values = {}
     values.update(THEMES[state.name])
     values["font_family"] = THEME_INFO[state.name]["font"]
+    values["font_mono"] = MONO                 # code (the sandbox card)
     for step in FONTS:
         values["f_" + step] = f"{font_px(step)}px"
     for kind in HEIGHTS:

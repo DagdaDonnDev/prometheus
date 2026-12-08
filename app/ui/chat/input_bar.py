@@ -21,10 +21,9 @@ class ExpandingTextEdit(QTextEdit):
     def __init__(self, parent=None):
         super().__init__(parent)
         from core.app.platform_info import PHONE_LAYOUT
-        self.setPlaceholderText(
-            "Ask anything…" if PHONE_LAYOUT
-            else "Ask anything... (Enter to send, Shift+Enter for new line)"
-        )
+        self.default_placeholder = ("Ask anything…" if PHONE_LAYOUT
+                                    else "Ask anything... (Enter to send, Shift+Enter for new line)")
+        self.setPlaceholderText(self.default_placeholder)
         self.setMinimumHeight(40)
         self.setMaximumHeight(150)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)   # on only once it stops growing
@@ -140,6 +139,19 @@ class InputBar(QFrame):
         self._voice_btn.clicked.connect(self.mic_clicked.emit)
         layout.addWidget(self._voice_btn)
 
+        # Code mode (</>): the next messages are worked out by a program that
+        # runs in the sandbox. Shown only when Settings allow the sandbox;
+        # checked = amber icon on a raised fill, like every chosen thing.
+        self._code_btn = QPushButton()
+        self._code_btn.setObjectName("codeBtn")
+        self._code_btn.setCheckable(True)
+        theme.fix_square(self._code_btn, "action")
+        icons.put(self._code_btn, "code-xml", kind="toolbar",
+                  tip="Code mode: work it out with a program (sandboxed)")
+        self._code_btn.toggled.connect(self._code_toggled)
+        self._code_btn.hide()
+        layout.insertWidget(layout.indexOf(self._voice_btn), self._code_btn)
+
         # Send / Stop button. Click = send. Hold (⅓ s) = talk; let go = send it.
         self._send_btn = QPushButton()
         self._send_btn.setObjectName("sendBtn")
@@ -158,6 +170,19 @@ class InputBar(QFrame):
         # Voice input starts off; speech recognition loads in the background
         # and set_voice_available() turns the button on when it's ready
         self.set_voice_available(stt.available, getattr(stt, "error", "") or "Loading speech recognition…")
+
+    def set_code_available(self, on: bool):
+        """Settings allow the sandbox: show the </> button (off again when they don't)."""
+        self._code_btn.setVisible(bool(on))
+        if not on:
+            self._code_btn.setChecked(False)
+
+    def code_mode(self) -> bool:
+        return self._code_btn.isVisible() and self._code_btn.isChecked()
+
+    def _code_toggled(self, on: bool):
+        self._text.setPlaceholderText(
+            "Write a script or ask Prometheus to solve a calculation…" if on else self._text.default_placeholder)
 
     def set_mic_mode(self, mode: str):
         """'idle', 'listening' (voice conversation on) or 'speaking' (voice talking)."""

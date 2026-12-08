@@ -145,9 +145,18 @@ class LLMEngine:
         and switch to it when it works.
         """
         self.last_error = ""
+        from core.ai import ollama_local
+        own = ollama_local.active_url()
+        mine = bool(own) and ollama_local.own_running()
         for url in self._candidate_urls():
+            # Our own Ollama (models in app\models) is running: wait for it and
+            # never fall back to another one — that one hasn't got the models
+            # (owner, 2026-12-04: a busy USB PC switched to the installed Ollama
+            # on 11434 and said "isn't reading them")
+            if mine and url != own:
+                break
             try:
-                r = requests.get(f"{url}/api/tags", timeout=3)
+                r = requests.get(f"{url}/api/tags", timeout=10 if mine else 3)
                 if r.status_code == 200:
                     self.base_url = url
                     return True
@@ -158,6 +167,8 @@ class LLMEngine:
                 self.last_error = "no answer within 3 seconds"
             except Exception as e:
                 self.last_error = str(e)
+        if mine:
+            self.last_error = "Prometheus's own Ollama is " + ollama_local.own_problem()
         return False
 
     @property

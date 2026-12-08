@@ -27,7 +27,8 @@ from ui import icons, theme
 STATE = Path("memory") / "calculator.json"
 TOOLS = [("calc", "Calculator", "calculator"), ("water", "Water", "droplet"), ("food", "Food energy", "utensils"),
          ("solar", "Solar and battery", "battery-charging"), ("walk", "Walking", "footprints"),
-         ("units", "Units", "ruler"), ("signal", "Signalling", "flashlight")]
+         ("units", "Units", "ruler"), ("signal", "Signalling", "flashlight"), ("planting", "Planting", "sprout"),
+         ("sky", "Night sky", "telescope")]
 
 
 def _big(label: QLabel, times: float = 1.6):
@@ -812,6 +813,7 @@ class SignalPanel(QWidget):
 
 class ToolsPage(QStackedWidget):
     """The page; the window's left bar picks which tool shows."""
+    ask = Signal(str, str)                     # (section id, question): a tool hands a question to a chat
 
     def __init__(self, where=lambda: None, parent=None):
         super().__init__(parent)
@@ -819,6 +821,11 @@ class ToolsPage(QStackedWidget):
         self.panels = {"calc": CalculatorPanel(), "water": WaterPanel(here), "food": FoodPanel(here),
                        "solar": SolarPanel(here), "walk": WalkPanel(here), "units": UnitsPanel(),
                        "signal": SignalPanel()}
+        from ui.panels.planting_panel import PlantingPanel
+        self.panels["planting"] = PlantingPanel(here)
+        self.panels["planting"].ask.connect(self.ask.emit)
+        from ui.panels.sky_panel import SkyPanel
+        self.panels["sky"] = SkyPanel(here)
         for p in self.panels.values():
             self.addWidget(p)
 

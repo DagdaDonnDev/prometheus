@@ -484,7 +484,16 @@ def sync(memory, tab_manager, assistant: str = "Prometheus") -> str:
                      synced=datetime.now().isoformat(timespec="seconds"))
         _save_state(state)
 
+    # Step 5: the people cards, both ways (memory/people ↔ Prometheus/People)
+    try:
+        from core.you.people import sync_vault
+        people_done = sync_vault(vault / FOLDER)
+    except Exception as e:
+        people_done = [f"people cards not synced ({e})"]
+
     parts = [f"{written} note{'s' if written != 1 else ''} updated" if written else "Up to date"]
+    if people_done:
+        parts.append("people: " + ", ".join(people_done))
     if removed:
         parts.append(f"{removed} removed")
     if changed:

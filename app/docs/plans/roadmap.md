@@ -40,7 +40,7 @@ A new top page: Chat · Library · Map · **Tools** · You · Settings. Works wi
 - **Morse and signalling**: type a message → it flashes the screen and beeps it in Morse; SOS on one
   button; a signal-mirror aiming guide; torch-signal timing.
 
-## 4. People cards
+## 4. People cards — built 2026-12-08 (printable cards wait for the field book PDF)
 One card per person in the group: name, relation, skills, allergies, conditions, medications, blood
 type, carrying capacity, notes.
 
@@ -50,7 +50,7 @@ type, carrying capacity, notes.
 - Medical answers take the cards into account ("John is allergic to penicillin").
 - Printable as emergency cards (part of the field book PDF).
 
-## 5. Journal with speech to text
+## 5. Journal with speech to text — built 2026-12-08 (map pins and Obsidian daily notes still to do)
 You › Journal, next to Status.
 
 - Type, or hold the mic and talk: Whisper writes it into the box to fix before saving.
@@ -60,7 +60,7 @@ You › Journal, next to Status.
 - The AI can read it ("when did we last find water?") — on by default, a switch in Settings.
 - Optional: each day to Obsidian as a daily note.
 
-## 6. The AI using the app
+## 6. The AI using the app — fixed-pattern reading + writing tools with Undo built 2026-12-08 (tool calling and messages still to do)
 Prometheus does things in the app when asked, not just talks about them.
 
 **Reading (just does it):**
@@ -92,28 +92,28 @@ device — the P2P privacy contract applies.
   Undo").
 - The model never writes files directly — only through these functions.
 
-## 7. Planting calendar
+## 7. Planting calendar — built 2026-12-08
 From the climate data already on the map: when frosts usually end and start, the growing season's
 length, and what to sow and plant this month where you are (from the farming books in the library).
 
-## 8. Star finder
+## 8. Star finder — built 2026-12-08
 For where you are and now: the bright stars and planets that are up, which way and how high — on the
 sun and moon code already there. The sun compass for the night.
 
-## 9. Battery saver
+## 9. Battery saver — built 2026-12-08
 Below a level you choose (Settings): low power mode. Lower still: guides, map and calculators only —
 the AI stays off. Status says how long the battery has left. Built on the battery reading and low
 power mode that already exist.
 
-## 10. Add books from the Library page
+## 10. Add books from the Library page — built 2026-12-08
 Drag a PDF (or a whole folder) onto the Library page: it's imported and searchable — no command line.
 The same importer as Settings › This copy, with its progress shown on the page.
 
-## 11. Read the library aloud
+## 11. Read the library aloud — built 2026-12-08 (hands-free voice mode for the whole app still to do)
 Piper reads any book page by page, like an audiobook: pause, resume, it remembers where you were.
 Goes with a hands-free voice mode for the whole app.
 
-## 12. Group rota
+## 12. Group rota — built 2026-12-08
 Night watch, chores, who's out where and when they're back. Only shown once there's a group (two or
 more people cards) — someone on their own never sees it.
 
@@ -121,6 +121,10 @@ more people cards) — someone on their own never sees it.
 When the deck has them: each device (GPS, pressure/temperature sensor, the radio) brings its own
 tools, the same way as the map and calculators — "where am I?" answers from the GPS fix, "what's the
 pressure doing?" from the readings. A device's tools only exist while it's connected.
+
+## 14. Sandboxed code interpreter — built 2026-12-08
+Write and run a short program when asked (calculations, data, simulations). Design and what was built:
+sandbox.md.
 
 ## Dropped
 - Weather from what you see (clouds, wind, animals): too many ways to be wrong as a feature (owner,

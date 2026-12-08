@@ -248,12 +248,89 @@ def step_round_trip(voice, whisper_ready: bool) -> bool:
         return False
     heard = stt.transcribe_file(str(out))
     print(f'     said:  "{TEST_SENTENCE}"\n     heard: "{heard}"')
+    if not heard.strip():
+        warn(f"Whisper heard nothing in {voice.name}'s test — some character voices are hard for it "
+             "to make out; your own voice is what matters. The speaker test below is the one to watch.")
+        return True
     words = lambda s: {w.strip(".,!?").lower() for w in s.split()}
     if len(words(TEST_SENTENCE) & words(heard)) >= 4:
         ok("Whisper understood Piper")
         return True
     warn("Whisper heard something different — voice works, but check the result above")
     return False
+
+
+# ── Step 5b ─────────────────────────────────────────────────────────────────
+
+def step_speakers(check_only: bool) -> bool:
+    """
+    Owner, 2026-12-04 (USB on a new PC): "im not hearing anything" while the
+    round trip above passed. That test makes speech the one-off way and never
+    plays it; replies use a long-running Piper and the speakers. So:
+    Step 1: is speaking switched on, and which voice does Settings use?
+    Step 2: make the test sentence the way replies are made.
+    Step 3: play it out loud the way replies are played, on the default output.
+    """
+    from core.app.config import Config
+    from core.voice.voice_manager import VoiceManager
+    from core.voice.tts import _PiperProcess, play_now
+    cfg = Config.load()
+    vm = VoiceManager()
+    if not cfg.voice_enabled:
+        bad("Spoken replies are switched off — tick Settings › Voice › Enable text-to-speech")
+        return False
+    voice = vm.get(cfg.tts_voice) if cfg.tts_voice else None
+    if voice is None:
+        voice = vm.first()
+        if cfg.tts_voice:
+            warn(f"Settings use the voice \"{cfg.tts_voice}\", which isn't in voices/ — {voice.name if voice else 'none'} speaks instead")
+    if voice is None:
+        bad("No voice to speak with")
+        return False
+    out = Path(tempfile.gettempdir()) / "prometheus_reply_test.wav"
+    piper = _PiperProcess(vm)
+    try:
+        made = piper.synth(TEST_SENTENCE, voice, cfg.tts_rate or 1.0, str(out))
+    finally:
+        piper.close()
+    if not made or not out.exists() or out.stat().st_size < 1000:
+        bad(f"Piper made the test above, but not the way replies are made (--json-input) with {voice.name}.\n"
+            f"     Send this line's output: echo {{\"text\": \"hello\", \"output_file\": \"t.wav\"}} | "
+            f'"{vm.find_piper()}" --model "{voice.model}" --json-input')
+        return False
+    ok(f"Replies are made with {voice.name}")
+    try:
+        import wave
+        with wave.open(str(out), "rb") as w:
+            print(f"     The sound file: {w.getframerate()} Hz, {w.getnchannels()} channel(s), "
+                  f"{8 * w.getsampwidth()}-bit, {w.getnframes() / float(w.getframerate()):.1f} s — {out}")
+    except Exception as e:
+        bad(f"The sound file isn't a readable wav: {e}")
+    if cfg.tts_output:
+        print(f"     Sound goes to: {cfg.tts_output} (Settings › Voice › Play through)")
+    else:
+        try:
+            import sounddevice as sd
+            dev = sd.query_devices(kind="output")
+            print(f"     Sound goes to: {' '.join(dev['name'].split())} (the default output)")
+        except Exception:
+            pass
+    if check_only and not sys.stdin.isatty():
+        return True
+    print("     Playing it now — listen…")
+    error = play_now(str(out), cfg.tts_output)
+    if error:
+        bad(error)
+        from core.voice.tts import output_devices
+        names = output_devices()
+        if names:
+            print("     Speakers on this PC — pick the one you use in Settings › Voice › Play through:")
+            for name in names[:10]:
+                print(f"       {name}")
+        return False
+    ok("Played to the end. If you heard nothing, the sound went to the device above —\n"
+       "     pick your speakers in Settings › Voice › Play through")
+    return True
 
 
 # ── Step 6 ──────────────────────────────────────────────────────────────────
@@ -268,12 +345,24 @@ def step_microphones():
     if not devices:
         warn("No microphone found")
         return
-    default = sd.default.device[0] if sd.default.device else None
-    for i, d in enumerate(sd.query_devices()):
-        if d.get("max_input_channels", 0) > 0:
-            mark = "  ← default" if i == default else ""
-            print(f"     {d['name']}{mark}")
-    ok(f"{len(devices)} microphone(s)")
+    # Windows lists each microphone once per sound system (MME, DirectSound,
+    # WASAPI…): show the default and each name once
+    try:
+        default = sd.query_devices(kind="input")["name"]
+    except Exception:
+        default = ""
+    names = []
+    for d in devices:
+        name = " ".join(d["name"].split())
+        if name and name not in names and not any(name.startswith(n) or n.startswith(name) for n in names):
+            names.append(name)
+    if default:
+        print(f"     Default: {' '.join(default.split())}")
+    for name in names[:8]:
+        print(f"     {name}")
+    if len(names) > 8:
+        print(f"     … and {len(names) - 8} more")
+    ok(f"{len(names)} microphone(s)")
 
 
 def main() -> int:
@@ -285,13 +374,18 @@ def main() -> int:
     voice = step_voices(check_only) if piper else None
     print()
     passed = step_round_trip(voice, whisper and model) if piper else False
+    heard = step_speakers(check_only) if piper and voice is not None else False
     if mic:
         step_microphones()
     print()
-    if whisper and mic and model and piper and voice is not None and passed:
+    missing = [what for what, good in (("faster-whisper", whisper), ("sounddevice (microphone)", mic),
+                                       ("the Whisper model", model), ("Piper", piper),
+                                       ("a voice", voice is not None), ("the speech test", passed),
+                                       ("spoken replies", heard)) if not good]
+    if not missing:
         ok("Voice is ready. Restart Prometheus; the mic button and spoken replies will work.")
         return 0
-    warn("Voice isn't fully ready — see the [X] lines above.")
+    warn("Voice isn't fully ready — not working yet: " + ", ".join(missing) + " (see above).")
     return 1
 
 
