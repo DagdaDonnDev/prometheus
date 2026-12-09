@@ -95,5 +95,92 @@ class TestChats(unittest.TestCase):
         self.assertEqual(t.chats, [])
 
 
+class TestChatFiles(unittest.TestCase):
+    """Old chats in memory/chats/<section>/ (owner, 2026-12-09)."""
+
+    def setUp(self):
+        import os
+        import tempfile
+        self.old = os.getcwd()
+        self.tmp = tempfile.mkdtemp()
+        os.chdir(self.tmp)
+
+    def tearDown(self):
+        import os
+        import shutil
+        os.chdir(self.old)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _manager(self):
+        return TabManager()
+
+    def test_moves_over_and_writes_only_what_changed(self):
+        import json
+        import os
+        from pathlib import Path
+        Path("memory").mkdir()
+        # an older tabs.json with the chats inside it
+        old = {"active_tab_id": "prometheus", "tabs": [{
+            "id": "survival", "history": [{"role": "user", "content": "now"}], "chat_id": "cur",
+            "chats": [{"id": "20261201-100000-aaaaaa", "title": "Water", "updated": "2026-12-01",
+                       "history": [{"role": "user", "content": "how to purify water"}]}]}]}
+        Path("memory/tabs.json").write_text(json.dumps(old), encoding="utf-8")
+        m = self._manager()
+        survival = m.get_tab("survival")
+        self.assertEqual([c["title"] for c in survival.chats], ["Water"])
+        m.save()
+        f = Path("memory/chats/survival/20261201-100000-aaaaaa.json")
+        self.assertTrue(f.exists())
+        self.assertNotIn("purify", Path("memory/tabs.json").read_text(encoding="utf-8"))
+        # nothing changed → not written again
+        os.utime(f, (1, 1))
+        m.save()
+        self.assertEqual(f.stat().st_mtime, 1)
+        # read back from the folder alone
+        m2 = self._manager()
+        self.assertEqual(m2.get_tab("survival").chats[0]["history"][0]["content"], "how to purify water")
+        # renamed → written; deleted → file gone
+        m2.get_tab("survival").rename_chat("20261201-100000-aaaaaa", "Clean water")
+        m2.save()
+        self.assertIn("Clean water", f.read_text(encoding="utf-8"))
+        m2.get_tab("survival").delete_chat("20261201-100000-aaaaaa")
+        m2.save()
+        self.assertFalse(f.exists())
+
+    def test_opened_chat_lives_in_tabs_json_and_broken_files_are_left(self):
+        from pathlib import Path
+        m = self._manager()
+        t = m.get_tab("prometheus")
+        t.add_message("user", "first chat")
+        first = t.chat_id
+        t.new_chat()
+        t.add_message("user", "second chat")
+        m.save()
+        f = Path("memory/chats/prometheus") / (first + ".json")
+        self.assertTrue(f.exists())
+        broken = Path("memory/chats/prometheus/odd.json")
+        broken.write_text("{ cut off", encoding="utf-8")
+        t.open_chat(first)                       # now the open one: in tabs.json, file removed
+        m.save()
+        self.assertFalse(f.exists())
+        self.assertIn("first chat", Path("memory/tabs.json").read_text(encoding="utf-8"))
+        self.assertTrue(broken.exists())        # never ours to delete
+        back = self._manager()
+        self.assertEqual(back.get_tab("prometheus").chat_title, "first chat")
+        self.assertEqual([c["title"] for c in back.get_tab("prometheus").chats], ["second chat"])
+
+    def test_removed_section_takes_its_chats(self):
+        from pathlib import Path
+        m = self._manager()
+        tab = m.add_custom_tab("Radio", "radio", "radios")
+        tab.add_message("user", "ham bands")
+        tab.new_chat()
+        m.save()
+        folder = Path("memory/chats") / tab.id
+        self.assertEqual(len(list(folder.glob("*.json"))), 1)
+        m.remove_custom_tab(tab.id)
+        self.assertFalse(folder.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

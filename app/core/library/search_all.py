@@ -122,13 +122,34 @@ def search_wikipedia(query: str, knowledge=None, n: int = 30) -> List[Dict]:
     } for r in found]
 
 
-def search_everything(query: str, knowledge=None) -> Dict[str, List[Dict]]:
-    """{"book": [...], "note": [...], "wikipedia": [...]} — each best first."""
+def search_everything(query: str, knowledge=None, on_group=None) -> Dict[str, List[Dict]]:
+    """
+    {"book": [...], "note": [...], "wikipedia": [...]} — each best first —
+    plus "_ms": how long each group took.
+
+    The three run side by side (they used to wait for each other: a slow book
+    search held up Wikipedia's titles), and `on_group(kind, results)` hears
+    each one as soon as it's done, so the page can show it straight away.
+    """
+    import time
+    from concurrent.futures import ThreadPoolExecutor
     query = (query or "").strip()
     if not query:
-        return {"book": [], "note": [], "wikipedia": []}
-    return {
-        "book": search_books(query, knowledge),
-        "note": search_notes(query),
-        "wikipedia": search_wikipedia(query, knowledge),
-    }
+        return {"book": [], "note": [], "wikipedia": [], "_ms": {}}
+    jobs = {"book": lambda: search_books(query, knowledge),
+            "note": lambda: search_notes(query),
+            "wikipedia": lambda: search_wikipedia(query, knowledge)}
+    out: Dict = {"_ms": {}}
+
+    def timed(kind):
+        started = time.perf_counter()
+        found = jobs[kind]()
+        out["_ms"][kind] = round((time.perf_counter() - started) * 1000)
+        out[kind] = found
+        if on_group:
+            on_group(kind, found)
+        return found
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(timed, jobs))
+    return out

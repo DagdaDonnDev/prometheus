@@ -161,6 +161,13 @@ class InitWorker(QThread):
             self.knowledge.warm_personal()
         except Exception:
             pass
+        # Their Obsidian notes, read and split into words once now — the first
+        # Library search or answer that reads notes doesn't pay for it
+        try:
+            from core.library import obsidian
+            obsidian._own_notes()
+        except Exception:
+            pass
 
         # Initialize STT if enabled
         if self.config.stt_enabled:
@@ -191,12 +198,22 @@ class CodeWriter(QThread):
         prompt = ""
         if self.earlier:
             prompt += f"Earlier in the chat:\n{self.earlier}\n\n"
+        # What it learned in Study mode about this kind of problem (rules of
+        # thumb, mistakes to avoid, an example) — "" when nothing fits
+        try:
+            from core.library.study import notes_for
+            learned = notes_for(self.question)
+        except Exception:
+            learned = ""
+        if learned:
+            prompt += f"From your study notes (follow these):\n{learned}\n\n"
         prompt += f"Their question: {self.question}"
         if self.error:
             prompt += (f"\n\nYour last program:\n```python\n{self.last_code}\n```\n\n"
                        + sandbox.FIX_NOTE.format(error=self.error))
         try:
-            reply = self.llm.complete(sandbox.CODE_SYSTEM, prompt, tab_id=self.tab_id,
+            style = getattr(self.llm.config, "code_style", "procedural")
+            reply = self.llm.complete(sandbox.code_system(style), prompt, tab_id=self.tab_id,
                                       temperature=0.1, max_tokens=900)
         except Exception as e:
             self.failed.emit(str(e))

@@ -832,8 +832,8 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
 - Owner: "ollama not recognised … as a command" → `app/ollama.bat` → `ollama_local --cli ARGS` (`run_cli`:
   find_ollama, our port/models, temporary serve unless `_NO_SERVER`; `pull` uses it). cmd runs ollama.bat from
   the current folder before PATH, so `find_ollama` asks which() for "ollama.exe" and refuses .bat/.cmd, and
-  debug_run.bat uses `where $PATH:ollama.exe` (SYS_OLLAMA) for an installed copy. `kill_ollama.bat` (taskkill
-  /F /T: ollama app.exe, ollama.exe, ollama_llama_server.exe) / `kill_ollama.sh` (pkill -9).
+  debug_run.bat uses `where $PATH:ollama.exe` (SYS_OLLAMA) for an installed copy. (kill_ollama.bat/.sh were
+  replaced by stop_all.bat/.sh on 2026-12-09.)
 - Then "runtime\python\python.exe: … No module named 'core'": the embeddable Python's ._pth replaces
   sys.path and `-m` adds no cwd. `enable_site_packages` also inserts `..\..` (APP_ON_PATH, relative to the
   ._pth = app\), returns changed; `make_portable --fix-runtime` (first thing in main) run by setup.bat,
@@ -871,7 +871,7 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   missed the 3 s /api/tags check, so is_available fell through to 11434 (no models). Now `LLMEngine.is_available`:
   our serve running (`ollama_local.own_running`) → only our URL, 10 s timeout, never another; else as before.
   `own_problem()` = "busy — …" / "stopped (exit code N): <last error line of the serve log>" / "not started";
-  window: own-busy message, and the models-missing message names it + kill_ollama.bat. Each 10 s check calls
+  window: own-busy message, and the models-missing message names it + stop_all.bat. Each 10 s check calls
   start() again, which relaunches a stopped serve.
 
 ## Sandboxed code interpreter (owner's spec 2026-12-04; built 2026-12-08) — app/docs/plans/sandbox.md
@@ -1010,6 +1010,64 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   = you (name or "You") + cards. You bar "rota" (calendar-days) shown only when People().count() ≥ 2
   (`MainWindow._show_rota_if_group`: on building the bar, PeoplePage.changed, app tool "person"). Status page alerts
   += late trips. style.qss: QTimeEdit styled like the spin boxes (was white, unreadable). tests/test_rota.py (5).
+
+## Search speed, backups, chats folder, eject, notes mind map (owner, 2026-12-09)
+- Library search: `obsidian._note_words(path, mtime, title, text)` caches each note's word sets (3,000 notes:
+  ~0.5 s per search → 6 ms; filled while listing, `_own_notes()` warmed in InitWorker). `search_everything(q, k,
+  on_group)` runs books/notes/wikipedia in a ThreadPoolExecutor, `_ms` timings (count label tooltip).
+  WikiSearchWidget: one `_SearchWorker` at a time, `_waiting` = newest query, `group` signal → `_draw_results`
+  partial. FTS itself was fine (200k-article stand-in: ≤110 ms; ORDER BY rank no faster). ingest
+  `build_library_index(force)` skips when `index.fresh()` (`--library-index` forces).
+- `core/you/backup.py`: `_files()` = targets + memory/chats/** ("chats/…" in the zip), `digest` in the manifest;
+  close backup skipped if the newest routine one has the same digest, replaces today's; `_prune`: KEEP_DAYS 7
+  (newest per day) + KEEP_WEEKS 4 (newest per ISO week) + KEEP_RESETS 5 ("_pre_" names). Restore writes chats/.
+- `core/you/tabs.py`: CHATS_DIR memory/chats/<tab id>/<chat id>.json; tabs.json has no "chats". `_load_chat_files`
+  (legacy chats in tabs.json kept, folder wins; `_written` = path → `_chat_signature`); save: `_save_chat_files`
+  (changed only) → tabs.json → `_remove_old_chat_files` (only files we loaded/wrote; removed custom section →
+  folder; switched-off built-ins kept; broken files never touched). TabManager deep-copies DEFAULT_TABS (they were
+  shared: chats leaked between managers in one process — test order failure).
+- `Stop and eject.bat` (top, CRLF) copies `app/tools/stop_all.ps1` to TEMP, cd TEMP, runs it: pid from
+  app/logs/running.pid (main.py writes/removes `RUNNING_FILE`) + python main.py from here → taskkill (polite,
+  20 s) → taskkill /F /T anything whose ExecutablePath starts with / CommandLine contains the folder (not itself
+  or its parent), twice → Explorer windows on the drive Quit → DriveType 2 → Shell Namespace(17) Eject.
+  `app/stop_all.bat` = -NoEject (replaces kill_ollama.bat/.sh). `app/stop_all.sh`: /proc exe/cwd/cmdline, skips
+  zombies and itself, TERM then KILL, udisksctl unmount. PowerShell untested here (pwsh download refused);
+  ASCII-only (5.1 reads BOM-less as ANSI). tests/test_stop_all.py runs the .sh for real.
+- Notes mind map: `library_map.notes_tree(own_notes, vault)` → "Your notes" Node: folders `nf:<rel>`, notes
+  `n:<path>` (data links/linked_from = node ids, `note_links` [[X]], [[a/X|y]], [[X#h]]), headings `h:<path>#i`
+  (nested by level, H1 = title dropped, code fences skipped, data ask), >MAX_IN_FOLDER 60 → letter groups.
+  `build(…, notes=Node)`. MindMap `_draw_links` (dashed text_faint, once per pair, same column bows outward, ≤400).
+  _Details: Headings, Links to / Linked from buttons → `jump` → `LibraryMapPanel.show_on_map`. LibraryPanel._read
+  "n:"/"h:" → open_book(md) (+ mark_passage(heading)). Icons link, hash added. tests/test_notes_map.py.
+
+## Study a topic (owner, 2026-12-09: "learn c coding, python, physics, mathematics, electronics … university
+## material … in its own words … apply those teachings later"; "dont just use wikipedia")
+- `core/library/study.py` (no Qt). Sources: `Wiki(name, host, fetch)` for WIKIS wikibooks/wikipedia/wikiversity
+  (MediaWiki API: list=search, prop=extracts|info|links explaintext exsectionformat=wiki; SEARCH_BONUS) and
+  `Site(start, fetch_text)` (HTML → `_PageText`: skip nav/header/footer/role=navigation/hidden with a [tag, depth]
+  stack, `<main>/<article>/role=main` text when ≥60 words, headings → "== h ==", <pre> kept; links from every <a>
+  even in menus + URLs in the page's JSON-LD, only `inside()` = same host under `prefix` (a start without "." in its
+  last segment is a folder), `_NOT_CHAPTERS` front/back matter, licences, index, glossary…; robots.txt).
+  SUGGESTED_SITES by subject word (python docs tutorial, LibreTexts physics/calculus/linear algebra/chemistry, All
+  About Circuits) — checked live 2026-12-09; cppreference dropped (403). LibreTexts chapter lists are JS → found via
+  the sidebar/JSON-LD links. Both retry 429/503 (Retry-After, else 5/10/20 s; this container's IP got 429 at first).
+- `Study(topic, complete, minutes, max_pages, level, sites, suggested, …).run()`: queue in memory/study/state.json
+  (pages {key: wiki,title,url,file,links}, topics {pages, queue, skipped, seconds}); `_next` = best item of the
+  source read least this run; failing source → `_failed` for the run; in-book items (same Wikibooks book / site)
+  skip the on-topic check; short in-book pages (contents) still queue their links; site children +0.6 and
+  −0.002·position (book order). `make_note`: `clean_math` ({\displaystyle} → plain, \frac → (a)/(b)),
+  `readable_part` (lead + on-topic sections ≤1200 words), NOTE_SYSTEM with LEVELS (university/practical), parts
+  IN SHORT/CONCEPTS/THEORY/FORMULAS/EXAMPLE/RULES OF THUMB/WATCH OUT; `backed_up` (coverage ≥0.5; formulas: each
+  side squashed must be on the page); python examples → `check_example` (sandbox). Files
+  knowledge_base/study/pages/<slug>.md (unique per source: "(host)"), `_link_notes` Related = stems, index
+  <topic>.md grouped by book/source, vault copy Prometheus/Study/. `notes_for(question)` → CodeWriter prompt
+  "From your study notes"; `sandbox.code_system(config.code_style)` (procedural default; Settings › Model).
+  "study" in CROSS_TAB_DOMAINS; knowledge_base/study/ gitignored.
+- `ui/panels/study_page.StudyPage` (Library › Study a topic, stack index 2): subjects (`split_topics`), sites box,
+  "Reads …" line, N minutes each, level, Start/Stop; `StudyWorker` loops subjects; then `IngestRunner` (moved out of
+  ImportBar, shared) `--source study` → `studied` → `MainWindow._studied` → `_reopen_index`. tests/test_study.py (11)
+  incl. a stand-in wiki + site; whole window: scratchpad/codeflow/study_run.py. Env "prometheus" now allows the three
+  wikis + the suggested sites.
 
 ## Conventions (owner's standing preferences)
 - Colour never on text — use left bars, borders, small bar widgets. No pills/badges.

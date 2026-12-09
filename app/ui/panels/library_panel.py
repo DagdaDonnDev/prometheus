@@ -6,6 +6,8 @@ And the book reader (ui/panels/book_reader.py), which opens right here in
 place of both — pages like a book — with "‹ Library" to go back.
 """
 
+from pathlib import Path
+
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QStackedWidget, QTabBar, QVBoxLayout, QWidget
 
@@ -115,6 +117,16 @@ class LibraryPanel(QWidget):
         there's nothing to show (a note, a document, a book whose file has
         moved) → the Search view instead, looking it up.
         """
+        # One of your notes (or a heading in one): the note itself, as pages;
+        # a heading is found and marked like Find
+        if node_id.startswith(("n:", "h:")):
+            path = node_id[2:].rsplit("#", 1)[0] if node_id.startswith("h:") else node_id[2:]
+            if Path(path).exists():
+                name = Path(path).stem
+                if self.open_book(path, name):
+                    if node_id.startswith("h:") and self.reader is not None:
+                        self.reader.mark_passage(title, None)
+                    return
         if node_id.startswith("b:") and "/" in node_id:
             from core.library.search_all import book_file
             domain, source = node_id[2:].rsplit("/", 1)

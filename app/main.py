@@ -47,12 +47,25 @@ from ui.main_window import MainWindow
 from core.app.config import Config
 
 
+RUNNING_FILE = os.path.join("logs", "running.pid")
+
+
 def main():
     # Files rebuilt while the last run had them open (Windows won't replace an
     # open file) wait beside the old ones as ".next" — before anything opens
     # them, they take their place (core/app/swap.py)
     from core.app import swap
     swap.finish_pending([Path("memory"), Path("map"), Path("knowledge_base")])
+
+    # This run's process id, for "Stop and eject.bat" (tools/stop_all.ps1): a
+    # Python from elsewhere running main.py doesn't show this folder in its
+    # command line, so the file is how it's found. Removed again on exit.
+    try:
+        os.makedirs("logs", exist_ok=True)
+        with open(RUNNING_FILE, "w", encoding="utf-8") as f:
+            f.write(str(os.getpid()))
+    except OSError:
+        pass
 
     # High DPI support
     QApplication.setHighDpiScaleFactorRoundingPolicy(
@@ -93,6 +106,10 @@ def main():
     # 2026-12-03). The step times are in logs/close.log.
     sys.stdout.flush()
     sys.stderr.flush()
+    try:
+        os.remove(RUNNING_FILE)
+    except OSError:
+        pass
     os._exit(code)
 
 

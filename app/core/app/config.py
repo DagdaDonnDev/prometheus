@@ -76,6 +76,10 @@ class Config:
     battery_low_at: int = 30
     battery_ai_off_at: int = 10
     sandbox_auto_run: bool = False
+    # How the code it writes looks (core/library/study.STYLE): "procedural" =
+    # C-style, plain functions and loops (owner, 2026-12-09: "default to c style
+    # procedural"), or "any"
+    code_style: str = "procedural"
 
     # Voice
     voice_enabled: bool = True

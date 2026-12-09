@@ -557,8 +557,14 @@ def _own_notes() -> Dict[str, Tuple[float, str, str]]:
                     continue
                 _, body = parse_frontmatter(raw)
                 notes[p] = (mtime, Path(p).stem, body)
+                _note_words(p, mtime, Path(p).stem, body)     # ready for searches
         _notes_cache.update(notes=notes, checked=time.time())
         return notes
+
+
+def own_notes() -> Dict[str, Tuple[float, str, str]]:
+    """{path: (mtime, title, text)} for their own notes (the library mind map draws them)."""
+    return _own_notes()
 
 
 def note_file(title: str) -> Optional[Path]:
@@ -593,9 +599,8 @@ def search_notes(query: str, n: int = 2, words: int = 150) -> List[Dict]:
     if not notes or not want:
         return []
     scored = []
-    for path, (_, title, text) in notes.items():
-        t_words = set(_WORD.findall(title.lower()))
-        body = set(_WORD.findall(text.lower()))
+    for path, (mtime, title, text) in notes.items():
+        t_words, body = _note_words(path, mtime, title, text)
         title_hit = len(want & t_words)
         score = 3 * title_hit + len(want & body)
         if score >= 3:
@@ -612,6 +617,24 @@ def search_notes(query: str, n: int = 2, words: int = 150) -> List[Dict]:
             "title_hit": title_hit > 0,
         })
     return out
+
+
+_words_cache: Dict[str, Tuple[float, frozenset, frozenset]] = {}
+
+
+def _note_words(path: str, mtime: float, title: str, text: str) -> Tuple[frozenset, frozenset]:
+    """
+    A note's title words and body words, worked out once per version of the
+    note. Splitting every note into words on every search took ~0.5 s with
+    3,000 notes — on each Library search and each answer that reads notes.
+    """
+    hit = _words_cache.get(path)
+    if hit is not None and hit[0] == mtime:
+        return hit[1], hit[2]
+    t_words = frozenset(_WORD.findall(title.lower()))
+    body = frozenset(_WORD.findall(text.lower()))
+    _words_cache[path] = (mtime, t_words, body)
+    return t_words, body
 
 
 def _passage(text: str, want: set, words: int) -> str:

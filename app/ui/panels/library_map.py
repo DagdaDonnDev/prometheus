@@ -8,6 +8,10 @@ Double-click (or Enter) opens or closes a branch. Drag to move around,
 wheel or +/− to zoom, "Fit" to see everything. "Find" opens the branches
 that lead to whatever matches and marks the cards.
 
+Your Obsidian notes are a branch too: the vault's folders, its notes, each
+note's headings. Notes that [[link]] to each other get a dashed line between
+them when both are showing, and the details list the links both ways.
+
 Colours: each branch has its own colour on its lines and on the bar at the
 left of its cards (from ui/theme.BRANCHES) — never on the words.
 """
@@ -188,7 +192,50 @@ class MindMap(QGraphicsView):
                 h = self._height(child, 1)
                 self._place(child, 1, side, y, h, root_card)
                 y += h
+        self._draw_links()
         scene.setSceneRect(scene.itemsBoundingRect().adjusted(-80, -80, 80, 80))
+
+    MAX_LINK_LINES = 400
+
+    def _draw_links(self):
+        """
+        Notes that link to each other ([[…]]): a dashed curve between the two
+        cards when both are showing — from the side of each card that faces
+        the other, bowed outwards so it doesn't run along a column of cards.
+        """
+        pen = QPen(QColor(theme.color("text_faint")), 1.2, Qt.DashLine)
+        pen.setCapStyle(Qt.RoundCap)
+        drawn, done = 0, set()
+        for card in list(self._cards.values()):
+            if card.node.kind != "note":
+                continue
+            for target in card.node.data.get("links", []):
+                other = self._cards.get(target)
+                pair = frozenset((card.node.id, target))
+                if other is None or pair in done or drawn >= self.MAX_LINK_LINES:
+                    continue
+                done.add(pair)                      # linked both ways: one line
+                a, b = card.sceneBoundingRect(), other.sceneBoundingRect()
+                if a.left() < b.right() and b.left() < a.right():
+                    # Same column: leave from the outer side (away from the
+                    # middle) and bow outwards, clear of the tree's own lines
+                    out = -1 if card.side < 0 else 1
+                    start = QPointF(a.left() if out < 0 else a.right(), a.center().y())
+                    end = QPointF(b.left() if out < 0 else b.right(), b.center().y())
+                    edge = min(start.x(), end.x()) if out < 0 else max(start.x(), end.x())
+                    bow = out * (28 + abs(end.y() - start.y()) * 0.12)
+                    c1, c2 = QPointF(edge + bow, start.y()), QPointF(edge + bow, end.y())
+                else:
+                    right = b.center().x() >= a.center().x()
+                    start = QPointF(a.right() if right else a.left(), a.center().y())
+                    end = QPointF(b.left() if right else b.right(), b.center().y())
+                    mid = (start.x() + end.x()) / 2
+                    c1, c2 = QPointF(mid, start.y()), QPointF(mid, end.y())
+                path = QPainterPath(start)
+                path.cubicTo(c1, c2, end)
+                item = self.scene().addPath(path, pen)
+                item.setZValue(0.5)
+                drawn += 1
 
     def _height(self, node: Node, depth: int) -> float:
         own = CARD_H + V_GAP
@@ -281,6 +328,7 @@ class _Details(QFrame):
     open_chat = Signal(str, str)        # section id, chat id
     read = Signal(str, str)             # a book or note to read: its node id, its title
     ask = Signal(str)
+    jump = Signal(str)                  # a linked note: show it on the map
 
     def __init__(self):
         super().__init__()
@@ -305,7 +353,8 @@ class _Details(QFrame):
             elif item.layout():
                 self._clear(item.layout())
 
-    def show_node(self, node: Optional[Node], used: List[Dict] = (), where: str = ""):
+    def show_node(self, node: Optional[Node], used: List[Dict] = (), where: str = "",
+                  names: Optional[Dict[str, str]] = None):
         self._clear()
         if node is None:
             hint = QLabel("Click a card to see what it is and where it's been used. "
@@ -331,29 +380,33 @@ class _Details(QFrame):
             line.setObjectName("hint")
             line.setWordWrap(True)
             self.lay.addWidget(line)
-        if node.kind == "book" and node.children:
-            self.lay.addWidget(self._group("Chapters"))
+        if node.kind in ("book", "note") and node.children:
+            self.lay.addWidget(self._group("Chapters" if node.kind == "book" else "Headings"))
             for ch in node.children[:8]:
                 lbl = QLabel(ch.label)
                 lbl.setWordWrap(True)
                 self.lay.addWidget(lbl)
-        if node.kind in ("book", "note"):
-            self.lay.addWidget(self._group("Used in your chats"))
-            if used:
-                for u in used:
-                    b = QPushButton(u["title"])
+        if node.kind == "note" and node.data.get("path"):
+            # Links both ways, each a button that finds that note on the map
+            for heading, key in (("Links to", "links"), ("Linked from", "linked_from")):
+                ids = node.data.get(key) or []
+                if not ids:
+                    continue
+                self.lay.addWidget(self._group(f"{heading} · {len(ids)}"))
+                for nid in ids[:10]:
+                    b = QPushButton((names or {}).get(nid, nid.split("/")[-1]))
                     b.setObjectName("navItem")
-                    b.setToolTip(f"{u['tab_name']} — open this chat")
-                    where_icon = icons.section_icon(u["tab"])
-                    icons.put(b, where_icon)
+                    icons.put(b, "link", tip="Show it on the map")
                     theme.fix_height(b, "row")
-                    b.clicked.connect(lambda _=False, u=u: self.open_chat.emit(u["tab"], u["chat_id"]))
+                    b.clicked.connect(lambda _=False, nid=nid: self.jump.emit(nid))
                     self.lay.addWidget(b)
-            else:
-                none = QLabel("Not yet — answers that draw on it will be listed here.")
-                none.setObjectName("hint")
-                none.setWordWrap(True)
-                self.lay.addWidget(none)
+                if len(ids) > 10:
+                    more = QLabel(f"and {len(ids) - 10} more")
+                    more.setObjectName("hint")
+                    self.lay.addWidget(more)
+        if node.kind in ("book", "note", "heading"):
+            if node.kind != "heading":
+                self._used_in(used)
             row = QHBoxLayout()
             read = QPushButton("Read it")
             icons.put(read, "book-open")
@@ -364,9 +417,28 @@ class _Details(QFrame):
                 theme.fix_height(b, "action")
                 row.addWidget(b)
             read.clicked.connect(lambda: self.read.emit(node.id, node.label))
-            ask.clicked.connect(lambda: self.ask.emit(node.label))
+            ask.clicked.connect(lambda: self.ask.emit(node.data.get("ask") or node.label))
             self.lay.addLayout(row)
         self.lay.addStretch()
+
+    def _used_in(self, used):
+        """The chats whose answers drew on this book or note."""
+        self.lay.addWidget(self._group("Used in your chats"))
+        if used:
+            for u in used:
+                b = QPushButton(u["title"])
+                b.setObjectName("navItem")
+                b.setToolTip(f"{u['tab_name']} — open this chat")
+                where_icon = icons.section_icon(u["tab"])
+                icons.put(b, where_icon)
+                theme.fix_height(b, "row")
+                b.clicked.connect(lambda _=False, u=u: self.open_chat.emit(u["tab"], u["chat_id"]))
+                self.lay.addWidget(b)
+        else:
+            none = QLabel("Not yet — answers that draw on it will be listed here.")
+            none.setObjectName("hint")
+            none.setWordWrap(True)
+            self.lay.addWidget(none)
 
     @staticmethod
     def _group(text):
@@ -429,6 +501,7 @@ class LibraryMapPanel(QWidget):
         self.details.open_chat.connect(self.open_chat)
         self.details.read.connect(self.read)
         self.details.ask.connect(self.ask)
+        self.details.jump.connect(self.show_on_map)
         self._loaded = False
 
     def showEvent(self, e):
@@ -444,10 +517,24 @@ class LibraryMapPanel(QWidget):
     def _picked(self, node: Node):
         where = ""
         for parent in self.map.root.walk():
-            if node in parent.children and parent.kind in ("section", "folder"):
+            if node in parent.children and parent.kind in ("section", "folder", "notes", "note", "heading"):
                 where = parent.label
-        used = self._used(node.label) if (self._used and node.kind == "book") else []
-        self.details.show_node(node, used, where)
+        used = self._used(node.label) if (self._used and node.kind in ("book", "note")) else []
+        names = None
+        if node.kind == "note":
+            wanted = set(node.data.get("links", [])) | set(node.data.get("linked_from", []))
+            names = {n.id: n.label for n in self.map.root.walk() if n.id in wanted}
+        self.details.show_node(node, used, where, names)
+
+    def show_on_map(self, node_id: str):
+        """A linked note: open the branches down to it, centre on it, show its details."""
+        node = next((n for n in self.map.root.walk() if n.id == node_id), None) if self.map.root else None
+        if node is None:
+            return
+        self.map.selected_id = node_id
+        self.map.open_path_to({node_id})
+        self.map.centre_on(node_id)
+        self._picked(node)
 
     def _load_chapters(self, node: Node):
         if self._chapters and not node.children:

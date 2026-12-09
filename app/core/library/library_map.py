@@ -8,7 +8,10 @@ The library as a mind map (no Qt here — ui/panels/library_map.py draws it).
   │   │   └── Firecraft                            fetched when you open it
   │   └── …
   ├── Every section       ← books every section reads (the_knowledge, foxfire…)
-  ├── Your notes          ← the Obsidian vault
+  ├── Your notes          ← the Obsidian vault, as it's laid out:
+  │   ├── Garden              folders → notes → each note's headings,
+  │   │   └── Seed plan         and the [[links]] between notes (drawn as
+  │   │       └── Peas          dashed lines when both ends are showing)
   ├── Your documents      ← Personal documents
   └── Wikipedia           ← how many articles
 
@@ -142,7 +145,9 @@ def build(tabs, counts: Dict[tuple, int], title_for=None, notes: List[str] = (),
 
     ordered = [sections[s] for s in SECTION_ORDER if s in sections]
     ordered += [sections[s] for s in ("*every", "*other") if s in sections]
-    if notes:
+    if isinstance(notes, Node):
+        ordered.append(notes)                 # the vault's tree (notes_tree below)
+    elif notes:
         ordered.append(Node("notes", "Your notes", "notes", "notebook", len(notes),
                             [Node(f"n:{t}", t, "note", "file-text") for t in list(notes)[:40]]))
     if documents:
@@ -155,6 +160,133 @@ def build(tabs, counts: Dict[tuple, int], title_for=None, notes: List[str] = (),
             item.branch = i
     root.children = ordered
     root.count = sum(n.count for n in ordered if n.kind == "section")
+    return root
+
+
+# ── Your Obsidian notes ─────────────────────────────────────────────────────
+
+_NOTE_HEADING = re.compile(r"^(#{1,4})[ \t]+(.+?)[ \t#]*$")
+_WIKILINK = re.compile(r"\[\[([^\]|#^]+)(?:[#^][^\]|]*)?(?:\|[^\]]*)?\]\]")
+MAX_IN_FOLDER = 60          # more notes than this in one folder → split A–F, G–M…
+
+
+def note_headings(text: str) -> List[tuple]:
+    """[(level, heading)] in order — not the ones inside ``` code blocks."""
+    out, fenced = [], False
+    for line in (text or "").splitlines():
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        m = None if fenced else _NOTE_HEADING.match(line)
+        if m and m.group(2).strip():
+            out.append((len(m.group(1)), m.group(2).strip()))
+    return out
+
+
+def note_links(text: str) -> List[str]:
+    """The notes this one links to, by name: [[Seed plan]], [[Garden/Seed plan|plan]], [[Peas#Sowing]]."""
+    seen, out = set(), []
+    for target in _WIKILINK.findall(text or ""):
+        name = target.strip().replace("\\", "/").rsplit("/", 1)[-1]
+        if name.lower().endswith(".md"):
+            name = name[:-3]
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            out.append(name)
+    return out
+
+
+def _heading_nodes(path: str, headings: List[tuple], title: str) -> List[Node]:
+    """A note's headings, nested by level (### under the ## above it)."""
+    top: List[Node] = []
+    stack: List[tuple] = []                  # (level, node)
+    for i, (level, text) in enumerate(headings):
+        node = Node(f"h:{path}#{i}", text, "heading", "hash",
+                    data={"path": path, "heading": text, "ask": f"{text} (from my note {title})"})
+        while stack and stack[-1][0] >= level:
+            stack.pop()
+        (stack[-1][1].children if stack else top).append(node)
+        stack.append((level, node))
+    return top
+
+
+def _split_alphabetically(notes: List[Node], folder_id: str) -> List[Node]:
+    """A big folder → groups of about MAX_IN_FOLDER/2 by first letter ("A–F", "G–M"…)."""
+    notes = sorted(notes, key=lambda n: n.label.lower())
+    size = max(1, MAX_IN_FOLDER // 2)
+    groups = []
+    for i in range(0, len(notes), size):
+        part = notes[i:i + size]
+        a, b = part[0].label[:1].upper() or "?", part[-1].label[:1].upper() or "?"
+        label = a if a == b else f"{a}–{b}"
+        groups.append(Node(f"{folder_id}/{i}", label, "folder", "folder", len(part), part))
+    return groups
+
+
+def notes_tree(notes: Dict[str, tuple], vault=None) -> Optional[Node]:
+    """
+    The vault as a branch of the mind map: {path: (mtime, title, text)}
+    (core/library/obsidian._own_notes) → "Your notes".
+    Step 1: each note → a card, with its headings under it and its links
+            (data["links"], and data["linked_from"] — the notes linking to it)
+    Step 2: folders as in the vault; a folder of more than MAX_IN_FOLDER notes
+            is split by first letter, so one branch doesn't run off the screen
+    Step 3: folders first, then notes, A to Z; counts = notes inside
+    """
+    from pathlib import Path
+    if not notes:
+        return None
+    base = Path(vault) if vault else None
+    # Step 1
+    cards: Dict[str, Node] = {}
+    by_name: Dict[str, Node] = {}
+    for path, (_, title, text) in sorted(notes.items()):
+        node = Node(f"n:{path}", title, "note", "file-text",
+                    data={"path": path, "links": note_links(text), "linked_from": []})
+        # (a "# Title" that just repeats the note's name isn't a heading of its own)
+        heads = [(lvl, h) for lvl, h in note_headings(text) if not (lvl == 1 and h.lower() == title.lower())]
+        node.children = _heading_nodes(path, heads, title)
+        cards[path] = node
+        by_name.setdefault(title.lower(), node)
+    for node in cards.values():
+        node.data["links"] = [by_name[t.lower()].id for t in node.data["links"]
+                              if t.lower() in by_name and by_name[t.lower()] is not node]
+    ids = {n.id: n for n in cards.values()}
+    for node in cards.values():
+        for target in node.data["links"]:
+            ids[target].data["linked_from"].append(node.id)
+    # Step 2
+    folders: Dict[str, Node] = {}
+    root = Node("notes", "Your notes", "notes", "notebook", len(cards))
+
+    def folder(rel: str) -> Node:
+        if rel in ("", "."):
+            return root
+        if rel not in folders:
+            parent = folder(str(Path(rel).parent).replace("\\", "/"))
+            folders[rel] = Node(f"nf:{rel}", Path(rel).name, "folder", "folder")
+            parent.children.append(folders[rel])
+        return folders[rel]
+
+    for path, node in cards.items():
+        try:
+            rel = str(Path(path).parent.relative_to(base)).replace("\\", "/") if base else ""
+        except ValueError:
+            rel = ""
+        folder(rel).children.append(node)
+    # Step 3
+    def tidy(n: Node) -> int:
+        subs = [c for c in n.children if c.kind == "folder"]
+        own = [c for c in n.children if c.kind == "note"]
+        total = len(own) + sum(tidy(c) for c in subs)
+        subs.sort(key=lambda c: c.label.lower())
+        own.sort(key=lambda c: c.label.lower())
+        if len(own) > MAX_IN_FOLDER:
+            own = _split_alphabetically(own, n.id)
+        n.children = subs + own
+        n.count = total
+        return total
+    tidy(root)
     return root
 
 

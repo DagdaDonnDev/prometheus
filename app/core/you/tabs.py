@@ -3,6 +3,7 @@ Tab system - each tab is a focused conversation context
 with its own history, summary, and knowledge domain.
 """
 
+import copy
 import json
 import os
 from dataclasses import dataclass, field, asdict
@@ -11,6 +12,11 @@ from datetime import datetime
 
 
 TABS_PATH = "memory/tabs.json"
+# Old chats, one file each: memory/chats/<section id>/<chat id>.json (owner,
+# 2026-12-09: "a dedicated folder for old chats"). tabs.json keeps the
+# sections and each one's open chat; it used to hold every chat ever, so
+# every message rewrote all of them.
+CHATS_DIR = os.path.join("memory", "chats")
 
 
 @dataclass
@@ -216,6 +222,7 @@ CROSS_TAB_DOMAINS = [
     "rebuild_ladder",        # all domains
     "reasoning",             # all tabs
     "companion",             # companion context always available
+    "study",                 # notes from Study mode (core/library/study.py)
     "wikipedia",             # general reference
 ]
 
@@ -491,6 +498,19 @@ def _read_saved_tabs():
     return None
 
 
+def _chat_file_name(chat_id: str) -> str:
+    """A chat id as a safe file name (ids are made here: 20261209-101500-a1b2c3)."""
+    return "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in chat_id)[:80] + ".json"
+
+
+def _chat_signature(record: Dict) -> tuple:
+    """Cheap "has this chat changed?" — old chats only get renamed or summarised."""
+    history = record.get("history") or []
+    return (record.get("title", ""), record.get("updated", ""), len(history),
+            len(record.get("summary", "")), record.get("summary_upto", 0),
+            history[-1].get("content", "")[:200] if history else "")
+
+
 class TabManager:
     def __init__(self):
         self.tabs: List[Tab] = []
@@ -506,9 +526,11 @@ class TabManager:
                 self.active_tab_id = data.get("active_tab_id", "prometheus")
                 saved_tabs = {t["id"]: t for t in data.get("tabs", [])}
 
-                # Merge defaults with saved state
+                # Merge defaults with saved state (copies: the built-in
+                # sections below are shared, and a chat written into them
+                # would turn up in the next TabManager made in this process)
                 self.tabs = []
-                for default_tab in DEFAULT_TABS:
+                for default_tab in copy.deepcopy(DEFAULT_TABS):
                     if default_tab.id in saved_tabs:
                         # Restore history and summary from saved
                         saved = saved_tabs[default_tab.id]
@@ -526,12 +548,40 @@ class TabManager:
                     if tab_data.get("custom"):
                         self.tabs.append(Tab.from_dict(tab_data))
 
+                self._load_chat_files()
                 return
             except Exception:
                 pass
 
         # First run — use defaults
-        self.tabs = list(DEFAULT_TABS)
+        self.tabs = copy.deepcopy(DEFAULT_TABS)
+        self._load_chat_files()
+
+    def _load_chat_files(self):
+        """
+        Each section's old chats from memory/chats/<section>/.
+        Chats still inside an older tabs.json are kept too (the file wins when
+        both have one) — they're written out to the folder at the next save,
+        which is how an older install moves over.
+        """
+        self._written = {}
+        for tab in self.tabs:
+            folder = os.path.join(CHATS_DIR, tab.id)
+            by_id = {c.get("id"): c for c in tab.chats if c.get("id")}
+            if os.path.isdir(folder):
+                for name in os.listdir(folder):
+                    if not name.endswith(".json"):
+                        continue
+                    path = os.path.join(folder, name)
+                    try:
+                        with open(path, "r", encoding="utf-8") as f:
+                            record = json.load(f)
+                    except (OSError, ValueError):
+                        continue                    # a broken file is left alone, never overwritten
+                    if record.get("id"):
+                        by_id[record["id"]] = record
+                        self._written[path] = _chat_signature(record)
+            tab.chats = sorted(by_id.values(), key=lambda c: c.get("updated", ""))
 
     def _drop_disabled(self):
         """Hide tabs for features that are switched off (core/app/features.py)."""
@@ -550,11 +600,15 @@ class TabManager:
         Step 2: keep the last good one as tabs.json.bak, then swap the new one
                 in. It used to write straight over the file: a crash or power
                 cut mid-save left it half-written, and every chat was lost.
+        Step 3: old chats go to memory/chats/<section>/ — only the ones that
+                changed are written; files of chats deleted (or opened again,
+                so they're in tabs.json) are removed AFTER tabs.json is saved
         """
         os.makedirs(os.path.dirname(TABS_PATH), exist_ok=True)
+        keep = self._save_chat_files()
         data = {
             "active_tab_id": self.active_tab_id,
-            "tabs": [t.to_dict() for t in self.tabs]
+            "tabs": [{k: v for k, v in t.to_dict().items() if k != "chats"} for t in self.tabs]
         }
         tmp = TABS_PATH + ".saving"
         with open(tmp, "w", encoding="utf-8") as f:
@@ -565,6 +619,55 @@ class TabManager:
             except OSError:
                 pass
         os.replace(tmp, TABS_PATH)
+        self._remove_old_chat_files(keep)
+
+    def _save_chat_files(self) -> set:
+        """Step 3a: write each old chat that's new or changed. Returns every file that should exist."""
+        written = self.__dict__.setdefault("_written", {})
+        keep = set()
+        for tab in self.tabs:
+            folder = os.path.join(CHATS_DIR, tab.id)
+            for record in tab.chats:
+                if not record.get("id"):
+                    continue
+                path = os.path.join(folder, _chat_file_name(record["id"]))
+                keep.add(path)
+                sig = _chat_signature(record)
+                if written.get(path) == sig and os.path.exists(path):
+                    continue
+                os.makedirs(folder, exist_ok=True)
+                tmp = path + ".saving"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(record, f, ensure_ascii=False, separators=(",", ":"))
+                os.replace(tmp, path)
+                written[path] = sig
+        return keep
+
+    def _remove_old_chat_files(self, keep: set):
+        """Step 3b: chats no longer in a section's list; a removed section you added goes whole."""
+        if not os.path.isdir(CHATS_DIR):
+            return
+        ids = {t.id for t in self.tabs}
+        written = self.__dict__.setdefault("_written", {})
+        for section in os.listdir(CHATS_DIR):
+            folder = os.path.join(CHATS_DIR, section)
+            if not os.path.isdir(folder):
+                continue
+            if section not in ids and not section.startswith("custom_"):
+                continue        # a built-in section switched off (P2P): its chats stay
+            for name in os.listdir(folder):
+                path = os.path.join(folder, name)
+                if name.endswith(".json") and path not in keep and (section not in ids or path in written):
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+                    written.pop(path, None)
+            if section not in ids:
+                try:
+                    os.rmdir(folder)
+                except OSError:
+                    pass
 
     def get_tab(self, tab_id: str) -> Optional[Tab]:
         for tab in self.tabs:

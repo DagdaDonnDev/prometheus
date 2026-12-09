@@ -1141,7 +1141,7 @@ def main():
         sys.exit(0 if ok else 1)
 
     if args.library_index:
-        sys.exit(0 if build_library_index() else 1)
+        sys.exit(0 if build_library_index(force=True) else 1)
 
     if args.figures:
         from core.library import figures
@@ -1171,14 +1171,22 @@ def main():
     build_library_index()
 
 
-def build_library_index() -> bool:
-    """memory/chunks_fallback.json → memory/library_search.sqlite (the word search)."""
+def build_library_index(force: bool = False) -> bool:
+    """
+    memory/chunks_fallback.json → memory/library_search.sqlite (the word search).
+    Skipped when the index already matches the passages: every run of ingest
+    used to rebuild it from scratch, even when nothing new was added.
+    """
     from core.library.library_index import LibraryIndex, CHUNKS_PATH
     if not CHUNKS_PATH.exists():
         print("  (no memory/chunks_fallback.json yet — run python tools/ingest.py first)")
         return False
     started = time.time()
     index = LibraryIndex()
+    if not force and index.fresh(CHUNKS_PATH):
+        index.close()
+        print("✓ Library word search already up to date")
+        return True
     n = index.build_from_file(CHUNKS_PATH)
     print(f"✓ Library word search: {n:,} passages indexed in {time.time() - started:.0f} s")
     if not getattr(index, "in_place", True):

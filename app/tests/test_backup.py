@@ -45,7 +45,7 @@ class TestBackups(unittest.TestCase):
         self.assertTrue(b.restore_latest())
         self.assertIn("Árainn", Path("memory/tabs.json").read_text(encoding="utf-8"))
 
-    def test_old_folders_become_zips_and_only_thirty_are_kept(self):
+    def test_old_folders_become_zips(self):
         from core.you import backup as bk
         for i in range(3):
             folder = bk.BACKUP_DIR / f"backup_2026-11-0{i + 1}_10-00-00"
@@ -54,14 +54,58 @@ class TestBackups(unittest.TestCase):
             (folder / "manifest.json").write_text(json.dumps({"timestamp": "x", "day": 1}))
         b = bk.BackupManager()
         self.assertEqual(len(b.list_backups()), 3)                        # older folders still listed
-        with unittest.mock.patch.object(bk, "MAX_BACKUPS", 3):
-            b.backup()
+        b.backup()
         names = sorted(p.name for p in bk.BACKUP_DIR.iterdir())
         self.assertTrue(all(n.endswith(".zip") for n in names), names)   # folders converted
-        self.assertEqual(len(names), 3)                                   # the oldest went
-        self.assertNotIn("backup_2026-11-01_10-00-00.zip", names)
         with zipfile.ZipFile(bk.BACKUP_DIR / "backup_2026-11-02_10-00-00.zip") as z:
             self.assertIn("tabs.json", z.namelist())
+
+    def test_one_a_day_and_none_when_nothing_changed(self):
+        """Owner, 2026-12-09: "too aggressive with making backups"."""
+        from core.you import backup as bk
+        b = bk.BackupManager()
+        b.backup("day4")
+        b.backup("day4")                                                  # closed again, nothing changed
+        self.assertEqual(len(list(bk.BACKUP_DIR.glob("*.zip"))), 1)
+        Path("memory/user_memory.json").write_text(json.dumps({"user": {"day_count": 5}}))
+        import time
+        time.sleep(1.1)                                                   # a new name (seconds)
+        b.backup("day5")                                                  # changed, same day → replaces
+        zips = list(bk.BACKUP_DIR.glob("*.zip"))
+        self.assertEqual(len(zips), 1)
+        self.assertIn("day5", zips[0].name)
+        b.backup("pre_tab_reset")                                         # a reset's backup is always made
+        self.assertEqual(len(list(bk.BACKUP_DIR.glob("*.zip"))), 2)
+
+    def test_kept_last_week_daily_then_weekly(self):
+        from datetime import date, timedelta
+        from core.you import backup as bk
+        bk.BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        today = date(2026, 12, 9)
+        for d in range(60):                                               # two a day for 60 days
+            day = today - timedelta(days=d)
+            for hour in ("09", "21"):
+                (bk.BACKUP_DIR / f"backup_{day:%Y-%m-%d}_{hour}-00-00_day1.zip").write_bytes(b"")
+        for i in range(8):
+            (bk.BACKUP_DIR / f"backup_2026-10-0{i + 1}_08-00-00_pre_tab_reset.zip").write_bytes(b"")
+        bk.BackupManager()._prune()
+        left = sorted(p.name for p in bk.BACKUP_DIR.iterdir())
+        daily = [n for n in left if "pre_" not in n]
+        self.assertEqual(len(daily), bk.KEEP_DAYS + bk.KEEP_WEEKS)
+        self.assertIn("backup_2026-12-09_21-00-00_day1.zip", daily)      # the newest of a day
+        self.assertNotIn("backup_2026-12-09_09-00-00_day1.zip", daily)
+        self.assertEqual(len([n for n in left if "pre_" in n]), bk.KEEP_RESETS)
+
+    def test_old_chats_go_in_and_come_back(self):
+        from core.you import backup as bk
+        chat = bk.CHATS_DIR / "survival" / "c1.json"
+        chat.parent.mkdir(parents=True)
+        chat.write_text('{"id": "c1", "history": []}', encoding="utf-8")
+        b = bk.BackupManager()
+        b.backup()
+        chat.unlink()
+        self.assertTrue(b.restore_latest())
+        self.assertTrue(chat.exists())
 
     def test_good_files_with_any_letters_are_never_called_broken(self):
         from core.you.backup import BackupManager

@@ -208,7 +208,8 @@ class MainWindow(QMainWindow):
         bar = self._new_bar(page, icon)
         if page == "Library":
             bar.add_group("", [("search", "Search", "search"), ("map", "Mind map", "network"),
-                               ("docs", "Personal documents", "paperclip")], "one")
+                               ("docs", "Personal documents", "paperclip"),
+                               ("study", "Study a topic", "graduation-cap")], "one")
             bar.add_group("Books", [("add", "Add books", "book-plus")], "action")
             bar.set_checked("search")
             bar.picked.connect(lambda k: self._open_sub("Library", k))
@@ -275,6 +276,13 @@ class MainWindow(QMainWindow):
             self._library_stack = QStackedWidget()
             self._library_stack.addWidget(self._library_widget)
             self._library_stack.addWidget(docs)
+            # Study a topic (core/library/study.py): reads online, writes notes the library keeps
+            from ui.panels.study_page import StudyPage
+            from core.library import obsidian
+            self._study_page = StudyPage(self.llm, self.config, ai_ready=lambda: getattr(self, "_ai_ready", False),
+                                         vault=obsidian.vault_path)
+            self._study_page.studied.connect(self._studied)
+            self._library_stack.addWidget(self._study_page)
             widget = self._library_stack
         elif page == "Map":
             self._map_widget = MapWidget(self.map_engine, self, globe_style=self.config.globe_style,
@@ -323,6 +331,9 @@ class MainWindow(QMainWindow):
             bar.set_checked(key)
             if key == "docs":
                 self._library_stack.setCurrentIndex(1)
+            elif key == "study":
+                self._library_stack.setCurrentIndex(2)
+                self._study_page.refresh()
             else:
                 self._library_stack.setCurrentIndex(0)
                 self._library_widget.show_view(1 if key == "map" else 0)
@@ -1016,7 +1027,7 @@ class MainWindow(QMainWindow):
                 why = ollama_local.own_problem()
                 msg = (f"⚠ Your models are in app\\models, but Prometheus's own Ollama is {why}, "
                        f"and the Ollama at {url} doesn't have them. Trying again every 10 s; if this "
-                       "stays, run app\\kill_ollama.bat, then hold Shift while opening "
+                       "stays, close Prometheus, run app\\stop_all.bat, then hold Shift while opening "
                        "Prometheus.exe for a debug log")
             else:
                 pulls = "   ".join(f"python -m core.ai.ollama_local --pull {m}" for m in result["missing"])
@@ -1378,7 +1389,9 @@ class MainWindow(QMainWindow):
             docs = [d.get("original_name", "") for d in PersonalDocIndex().all_docs()]
         except Exception:
             docs = []
-        return library_map.build(self.tab_manager.tabs, counts, titles.title_for, obsidian.note_titles(),
+        # Their Obsidian vault as it's laid out: folders, notes, headings, links
+        notes = library_map.notes_tree(obsidian.own_notes(), obsidian.vault_path())
+        return library_map.build(self.tab_manager.tabs, counts, titles.title_for, notes,
                                  docs, wiki_lookup.article_count(), CROSS_TAB_DOMAINS)
 
     def _library_chapters(self, node):
@@ -1436,13 +1449,21 @@ class MainWindow(QMainWindow):
         self._open_sub("Library", "search")
         self._library_widget.importer.choose(self)
 
-    def _books_added(self, count: int):
-        """New books are in: re-open the word index so they're searchable straight away."""
+    def _studied(self, notes: int):
+        """Study notes are in the library: searchable now (the mind map shows them next time it's built)."""
+        self._reopen_index()
+        self._say(f"✓ {notes} study note{'s' if notes != 1 else ''} added to the library", 8000)
+
+    def _reopen_index(self):
+        """New passages are in: re-open the word index so they're searchable straight away."""
         try:
             self.knowledge.index.close()
             self.knowledge.ensure_index()
         except Exception:
             pass
+
+    def _books_added(self, count: int):
+        self._reopen_index()
         self._say(f"✓ {count} book{'s' if count != 1 else ''} added to the library", 8000)
 
     def _ask_in_section(self, tab_id: str, question: str):

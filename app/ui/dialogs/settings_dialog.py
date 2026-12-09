@@ -315,6 +315,12 @@ class SettingsForms:
         self._sandbox_auto.setEnabled(self._sandbox.isChecked())
         self._sandbox.toggled.connect(self._sandbox_auto.setEnabled)
         form.addRow(self._sandbox_auto)
+        self._code_style = QComboBox()
+        self._code_style.addItem("C-style procedural (plain functions and loops)", "procedural")
+        self._code_style.addItem("Whatever suits the problem", "any")
+        i = self._code_style.findData(getattr(self.config, "code_style", "procedural"))
+        self._code_style.setCurrentIndex(max(0, i))
+        form.addRow("Code it writes:", self._code_style)
         # Battery saver: two levels, only while on battery
         self._battery_saver = QCheckBox("Battery saver (only while on battery)")
         self._battery_saver.setChecked(getattr(self.config, "battery_saver", True))
@@ -598,6 +604,7 @@ class SettingsForms:
         self.config.think_hard      = self._think.isChecked()
         self.config.sandbox_enabled = self._sandbox.isChecked()
         self.config.sandbox_auto_run = self._sandbox_auto.isChecked()
+        self.config.code_style = self._code_style.currentData() or "procedural"
         self.config.battery_saver = self._battery_saver.isChecked()
         self.config.battery_low_at = self._battery_low.value()
         self.config.battery_ai_off_at = min(self._battery_off.value(), self._battery_low.value())

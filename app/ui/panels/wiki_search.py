@@ -52,7 +52,8 @@ def _muted(words: str) -> str:
 
 
 class _SearchWorker(QThread):
-    done = Signal(int, dict)      # request number, {"book": [...], "note": [...], "wikipedia": [...]}
+    group = Signal(int, str, list)   # request number, "book"/"note"/"wikipedia", its results
+    done = Signal(int, dict)         # request number, everything (+ "_ms" timings)
 
     def __init__(self, number: int, query: str, knowledge):
         super().__init__()
@@ -61,7 +62,8 @@ class _SearchWorker(QThread):
     def run(self):
         from core.library.search_all import search_everything
         try:
-            results = search_everything(self.query, self.knowledge)
+            results = search_everything(self.query, self.knowledge,
+                                        on_group=lambda k, r: self.group.emit(self.number, k, r))
         except Exception:
             results = {}
         self.done.emit(self.number, results)
@@ -108,6 +110,8 @@ class WikiSearchWidget(QWidget):
         self.knowledge = knowledge
         self._request = 0
         self._workers = []
+        self._waiting = None          # (request number, query) to run when the current search ends
+        self._shown = {}
         self._current_title = ""
         self._current_file = ""
         self._current_domain = ""
@@ -242,15 +246,46 @@ class WikiSearchWidget(QWidget):
             return
         self._request += 1
         self._count.setText("Searching…")
-        w = _SearchWorker(self._request, q, self.knowledge)
+        self._shown = {}
+        # One search at a time. Each pause in typing used to start another
+        # one beside those still running — they all fought over the disk and
+        # the newest finished last. Now a newer query waits for the running
+        # one, and any typed in between are skipped.
+        if any(w.isRunning() for w in self._workers):
+            self._waiting = (self._request, q)
+            return
+        self._start_search(self._request, q)
+
+    def _start_search(self, number: int, q: str):
+        self._waiting = None
+        w = _SearchWorker(number, q, self.knowledge)
+        w.group.connect(self._on_group)
         w.done.connect(self._on_results)
-        w.finished.connect(lambda w=w: self._workers.remove(w) if w in self._workers else None)
+        w.finished.connect(lambda w=w: self._search_finished(w))
         self._workers.append(w)
         w.start()
+
+    def _search_finished(self, w):
+        if w in self._workers:
+            self._workers.remove(w)
+        waiting = getattr(self, "_waiting", None)
+        if waiting:
+            self._start_search(*waiting)
+
+    def _on_group(self, number: int, kind: str, results: list):
+        """One group is ready: show what's in so far (books, notes, Wikipedia in that order)."""
+        if number != self._request:
+            return
+        self._shown = dict(getattr(self, "_shown", {}), **{kind: results})
+        self._draw_results(self._shown, final=False)
 
     def _on_results(self, number: int, results: dict):
         if number != self._request:
             return                    # an older search finished late — ignore it
+        self._last_ms = results.get("_ms", {})
+        self._draw_results(results, final=True)
+
+    def _draw_results(self, results: dict, final: bool):
         self._list.clear()
         total = 0
         for kind, heading in GROUPS:
@@ -273,7 +308,12 @@ class WikiSearchWidget(QWidget):
                 self._list.addItem(item)
                 self._list.setItemWidget(item, row)
                 total += 1
-        self._count.setText(f"{total} found" if total else "Nothing found")
+        if final:
+            self._count.setText(f"{total} found" if total else "Nothing found")
+            ms = results.get("_ms", {})
+            self._count.setToolTip(" · ".join(f"{k} {v} ms" for k, v in ms.items()))
+        else:
+            self._count.setText("Searching…")
         self._fit_rows()
 
     def eventFilter(self, obj, event):

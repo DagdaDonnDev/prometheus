@@ -18,7 +18,7 @@ import shutil
 from pathlib import Path
 from typing import List
 
-from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, Signal
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, Signal
 from PySide6.QtWidgets import QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, \
     QVBoxLayout
 
@@ -73,6 +73,73 @@ def copy_in(books: List[Path], shelf: str, root: Path = KB) -> List[Path]:
     return copied
 
 
+class IngestRunner(QObject):
+    """
+    tools/ingest.py as its own process (the window never waits on it): its
+    output → `line`, a percentage in it → `percent`, the end → `done(ok, code)`.
+    Used by Add books and by Study a topic (ui/panels/study_page.py).
+    """
+    line = Signal(str)
+    percent = Signal(float)
+    done = Signal(bool, int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.proc = None
+
+    def running(self) -> bool:
+        return self.proc is not None
+
+    def start(self, args: List[str] = ()):
+        from ui.panels.this_copy import python_program
+        proc = QProcess(self)
+        env = QProcessEnvironment.systemEnvironment()
+        for k, val in (("PYTHONUNBUFFERED", "1"), ("PYTHONUTF8", "1"), ("PYTHONIOENCODING", "utf-8")):
+            env.insert(k, val)
+        proc.setProcessEnvironment(env)
+        proc.setWorkingDirectory(str(PROJECT_DIR))
+        proc.setProcessChannelMode(QProcess.MergedChannels)
+        if os.name == "nt" and hasattr(proc, "setCreateProcessArgumentsModifier"):
+            def no_window(a):
+                a.flags |= 0x08000000            # CREATE_NO_WINDOW: no black window
+            try:
+                proc.setCreateProcessArgumentsModifier(no_window)
+            except Exception:
+                pass
+        proc.readyReadStandardOutput.connect(self._read)
+        proc.finished.connect(lambda code, status: self._end(status == QProcess.NormalExit and code == 0, code))
+        proc.errorOccurred.connect(lambda e: e == QProcess.FailedToStart and self._end(False, -1))
+        self.proc = proc
+        proc.start(python_program(), ["-u", "tools/ingest.py", *args])
+
+    def _read(self):
+        if self.proc is None:
+            return
+        text = bytes(self.proc.readAllStandardOutput()).decode("utf-8", "replace").replace("\r", "\n")
+        lines = [ln.strip() for ln in text.split("\n") if ln.strip()]
+        if lines:
+            self.line.emit(lines[-1][:200])
+            pct = re.findall(r"(\d+(?:\.\d+)?)\s*%", lines[-1])
+            if pct:
+                self.percent.emit(min(100.0, float(pct[-1])))
+
+    def _end(self, ok: bool, code: int):
+        if self.proc is None:
+            return
+        self.proc = None
+        self.done.emit(ok, code)
+
+    def stop(self):
+        if self.proc is None:
+            return
+        pid = self.proc.processId()
+        if os.name == "nt" and pid:
+            import subprocess
+            from core.app import quiet
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, **quiet.tool())
+        self.proc.kill()
+
+
 class ImportBar(QFrame):
     imported = Signal(int)                    # how many books went in
 
@@ -80,7 +147,11 @@ class ImportBar(QFrame):
         super().__init__(parent)
         self.setObjectName("card")
         self._books: List[Path] = []
-        self._proc = None
+        self._count = 0
+        self._runner = IngestRunner(self)
+        self._runner.line.connect(lambda t: self._last.setText(t))
+        self._runner.percent.connect(self._percent)
+        self._runner.done.connect(lambda ok, code: self._finish(ok, self._count, code))
         v = QVBoxLayout(self)
         v.setContentsMargins(14, 10, 14, 10)
         v.setSpacing(8)
@@ -124,7 +195,7 @@ class ImportBar(QFrame):
             self.offer(files)
 
     def offer(self, paths: List[str]):
-        if self._proc is not None:
+        if self._runner.running():
             return
         self._books = books_in(paths)
         self._bar.hide()
@@ -169,42 +240,13 @@ class ImportBar(QFrame):
                            f"{shelf_name(shelf)} — a minute or so per few books.")
         self._bar.setRange(0, 0)
         self._cancel.setText("Stop")
-        from ui.panels.this_copy import python_program
-        proc = QProcess(self)
-        env = QProcessEnvironment.systemEnvironment()
-        for k, val in (("PYTHONUNBUFFERED", "1"), ("PYTHONUTF8", "1"), ("PYTHONIOENCODING", "utf-8")):
-            env.insert(k, val)
-        proc.setProcessEnvironment(env)
-        proc.setWorkingDirectory(str(PROJECT_DIR))
-        proc.setProcessChannelMode(QProcess.MergedChannels)
-        if os.name == "nt" and hasattr(proc, "setCreateProcessArgumentsModifier"):
-            def no_window(args):
-                args.flags |= 0x08000000            # CREATE_NO_WINDOW: no black window
-            try:
-                proc.setCreateProcessArgumentsModifier(no_window)
-            except Exception:
-                pass
-        proc.readyReadStandardOutput.connect(self._read)
-        proc.finished.connect(lambda code, status: self._finish(status == QProcess.NormalExit and code == 0,
-                                                                 self._count, code))
-        proc.errorOccurred.connect(lambda e: e == QProcess.FailedToStart and self._finish(False, 0, -1))
-        self._proc = proc
-        proc.start(python_program(), ["-u", "tools/ingest.py"])
+        self._runner.start()
 
-    def _read(self):
-        if self._proc is None:
-            return
-        text = bytes(self._proc.readAllStandardOutput()).decode("utf-8", "replace").replace("\r", "\n")
-        lines = [ln.strip() for ln in text.split("\n") if ln.strip()]
-        if lines:
-            self._last.setText(lines[-1][:200])
-            pct = re.findall(r"(\d+(?:\.\d+)?)\s*%", lines[-1])
-            if pct:
-                self._bar.setRange(0, 1000)
-                self._bar.setValue(int(min(100.0, float(pct[-1])) * 10))
+    def _percent(self, pct: float):
+        self._bar.setRange(0, 1000)
+        self._bar.setValue(int(pct * 10))
 
     def _finish(self, ok: bool, count: int, code: int = 0):
-        self._proc = None
         self._bar.setRange(0, 1000)
         self._bar.setValue(1000 if ok else 0)
         self._shelf.setEnabled(True)
@@ -219,13 +261,8 @@ class ImportBar(QFrame):
                                "why; adding them again carries on.")
 
     def _cancel_or_stop(self):
-        if self._proc is not None:
+        if self._runner.running():
             self._last.setText("Stopping…")
-            pid = self._proc.processId()
-            if os.name == "nt" and pid:
-                import subprocess
-                from core.app import quiet
-                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, **quiet.tool())
-            self._proc.kill()
+            self._runner.stop()
             return
         self.hide()

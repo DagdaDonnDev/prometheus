@@ -23,7 +23,7 @@ A self-contained AI assistant that works when everything else fails. Built for o
 - **Personal documents** — add your own PDFs, notes, maps as searchable context
 - **Printable reference** — 6-page emergency PDF ready to print and laminate
 - **Confident where warranted, honest where uncertain** — confidence scoring on all knowledge
-- **Automatic backup** — silent backup on every close, auto-restores if files corrupt
+- **Automatic backup** — at most one a day when you close it (none if nothing changed), auto-restores if files corrupt
 - **Runs on anything** — laptop, Raspberry Pi, old Android phone
 - **Powers from sunlight** — 5W solar panel sufficient for Raspberry Pi
 
@@ -125,11 +125,12 @@ python main.py
 ```
 prometheus/
 ├── Prometheus.exe, prometheus.sh            start it
+├── Stop and eject.bat                       close it and everything it started, then eject the USB
 └── app/
 ├── main.py                                  what both of those run
 ├── setup.bat, setup.sh, debug_run.bat       first-time setup / a run with a saved log
 ├── ollama.bat                              the ollama command on the folder's copy and models
-├── kill_ollama.bat, kill_ollama.sh         force-stop every Ollama process
+├── stop_all.bat, stop_all.sh               stop everything running from this folder (no eject)
 ├── tools/        commands you run: ingest (library), setup_voice, make_portable,
 │                 bootstrap (downloads), bootstrap_map, generate_reference,
 │                 build_exe (Prometheus.exe), build_apk, move_into_app,
@@ -437,7 +438,10 @@ count: "I watched a movie yesterday" pulls in nothing. Never used in the
 Medical tab or for step-by-step/diagnosis questions.
 
 **The Library section** (second in the menu; it was called Search), its
-**Search** view: one search over **your books, your notes and Wikipedia**. Results come in groups — *In your books*, *Your notes*,
+**Search** view: one search over **your books, your notes and Wikipedia**. The
+three are searched side by side and each group shows as soon as it's ready;
+one search runs at a time (typing more waits for it, and skips what was typed
+in between). Results come in groups — *In your books*, *Your notes*,
 *Wikipedia* — and each says where it's from ("Edible Wild Plants · p. 12 ·
 plants"). Click one to read it:
 - a **book** result shows the passage, the page itself as a picture, and
@@ -952,6 +956,10 @@ pages, 110,000 Wikipedia articles) — the app's own work, before the model:**
   last good copy as `memory/tabs.json.bak` — it used to write straight over
   the file, so a crash mid-save lost every chat. A damaged file is set aside as
   `tabs.json.broken` and the last good copy is used. Compact and 40% quicker.
+- **Old chats** have their own folder, `memory/chats/<section>/`, one file
+  each, written only when that chat changes (renamed, summarised). tabs.json
+  keeps the sections and the chat open in each; it used to hold every chat
+  ever, rewritten at every message. An older tabs.json moves over by itself.
 
 ### Speak-start timing
 Replies stream straight into the voice, so you hear an answer as soon as the
@@ -998,19 +1006,73 @@ it; the page is remembered, so opening the book again starts where you left off.
 Pages with no words (pictures) are skipped; books that are only page pictures can't
 be read aloud.
 
+### Study a topic (Library › Study a topic)
+While the computer is online, Prometheus teaches itself a subject and keeps
+what it learned for when it's offline. Type one subject or several, with
+commas, for example *C programming, Python, physics, mathematics, electronics*.
+Pick how long each one gets (10 minutes to 2 hours) and a level, then press **Start**.
+- **University** (the default): concepts, the theory behind them step by step,
+  formulas with what each symbol means, a worked example, rules of thumb and
+  common mistakes.
+- **Practical**: how to do it.
+
+**What it reads:**
+- free textbooks first: Wikibooks (whole university books: Calculus, the C and
+  Python programming books, physics…)
+- LibreTexts for physics, maths and chemistry, *Lessons in Electric Circuits*
+  (All About Circuits) for electronics, and the Python tutorial for Python
+- Wikipedia, and Wikiversity course pages
+- any website you add in *Also read these websites* (an online textbook's
+  contents page)
+
+It takes turns between sources, so no single site uses all the time. Inside a
+book it reads in the book's order (chapter, then its sections). It skips front
+and back matter, indexes and licence pages, stays inside that book's part of
+the website, respects robots.txt, and waits when a site asks it to slow down.
+
+**What it writes:** one note per page, in its own plain words, but **only what
+the page says**. A line whose words aren't on the page is dropped, and so is
+a formula whose sides aren't. A Python example is run in the sandbox to check
+it. Notes link to each other (`[[…]]`), and each subject gets an index note.
+- Where they go: `knowledge_base/study/` (the **study** shelf, read by every
+  section), with a copy in your Obsidian vault under `Prometheus/Study/`.
+  Obsidian's graph view shows how the ideas connect.
+- When a run ends, the new notes are added to the library, so searches and
+  answers find them straight away.
+- **Study more** carries on where the last run stopped; pages already read are
+  never read twice.
+
+**How it uses them:** answers in every section draw on the study shelf like on
+any book. When it writes code (the sandbox), it's given the study notes that
+fit the question (rules of thumb, mistakes to avoid, the example) and writes
+in your chosen style: **C-style procedural** by default (plain functions and
+loops, no classes unless needed, early returns, a short step comment before
+each part), or *whatever suits the problem* (Settings › Model › Code it writes).
+
+What it can't do: the models themselves aren't retrained, and it doesn't
+change Prometheus's own program. What it learns is written down and looked up.
+
 ### Library mind map
 The **Library** section has two views, switched at the top: **Search** (type
 and find) and **Mind map** — the whole library at a glance.
 - "Your library" is in the middle; each section branches out (left and
   right), then its folders, its books, and a book's chapters (read from its
-  own headings). Books every section reads sit under **Every section**; your
-  Obsidian notes, Personal documents and Wikipedia have branches too.
+  own headings). Books every section reads sit under **Every section**;
+  Personal documents and Wikipedia have branches too.
+- **Your notes** is your Obsidian vault laid out as it is: its folders, the
+  notes in them, and each note's own headings (## and ### under them; a
+  "# Title" that repeats the note's name is left out). A folder of more than
+  60 notes is split by first letter (A–F, G–M…) so it fits. Notes that
+  `[[link]]` to each other get a **dashed line** between them when both are
+  showing, and a note's details list **Links to** and **Linked from** — click
+  one to jump to it on the map. *Read it* opens the note in the reader (a
+  heading: at that heading). Prometheus's own folder in the vault isn't shown.
 - Each branch has its own colour, on its lines and on the bar at the side of
   its cards — never on the words.
 - **Click** a card: on the right (phone: underneath) — where it is, how many
   passages, its chapters, and **which of your chats drew on it** (answers
   save the books they used, from 2026-12-02 on), with *Read it* (opens the
-  book in the reader, below; notes and documents are looked up in Search
+  book or note in the reader, below; documents are looked up in Search
   instead) and *Ask about it*. **Double-click** (or Enter) opens or closes a branch.
 - Drag to move around, the wheel or + / − to zoom, the fit button to see
   everything, and **Find in the map** opens the branches that lead to what
@@ -1185,10 +1247,16 @@ switched on. The answer is remembered for that PC in `memory/ollama_gpu.json`
 week, in case a driver was installed. That first start can take up to a minute
 longer. The debug log's Ollama status says which route this PC uses.
 
-**Ollama stuck?** `app\kill_ollama.bat` (Linux/macOS: `app/kill_ollama.sh`)
-force-stops every Ollama process — the server, its model runners and the tray
-app, whichever copy they came from — and frees the graphics card. Nothing is
-deleted; Prometheus starts its own again next time.
+**Taking the USB out:** run **`Stop and eject.bat`** in the top folder. It
+asks Prometheus to close (so it saves, as any close does), then stops
+anything still running from that folder — Ollama and its model runners,
+Python, Piper, an import or map download — closes File Explorer windows on
+the drive, and ejects it. Programs from anywhere else are never touched. If
+Windows still won't eject, it says so (another program has a file open there).
+
+**Ollama stuck?** `app\stop_all.bat` (Linux/macOS: `app/stop_all.sh`) does the
+same without ejecting, and frees the graphics card. Nothing is deleted;
+Prometheus starts its own again next time.
 
 ### Two models: a speaker and a librarian
 Prometheus runs two models side by side:
@@ -1689,8 +1757,12 @@ or give amounts in the same unit more than 2× apart. It used to fire on any
 "do" next to any "do not", and compared milligrams with minutes.
 
 ### Automatic Backup
-On every close: silent backup to `memory/backups/`, one zip per backup, the
-last 30 kept. On startup: validates all JSON files (read as UTF-8) —
+When you close it: a backup to `memory/backups/` (one zip: memory, settings,
+chats) — but **at most one a day**: closing again the same day replaces that
+day's, and nothing is made when nothing changed since the last one. Kept: the
+last 7 days, then one a week for 4 more weeks, plus the last 5 taken before a
+reset (every 30 closes used to be kept — a few restarts pushed out last
+week's). On startup: validates all JSON files (read as UTF-8) —
 auto-restores from the latest backup if any file is corrupted. With a big
 library the import record alone is tens of MB, so plain copies came to ~1 GB;
 zipped it's about a tenth (older backup folders are zipped at the next close).
@@ -1795,9 +1867,11 @@ python tools/ingest.py --figures                        # note figure pages + ca
 ```
 
 The **word search** lives in `memory/library_search.sqlite`. It's built from
-`memory/chunks_fallback.json` (written by every ingest) — after every ingest,
-and by the app itself in the background whenever the library has changed
-(25,000 passages: about 5 s to build, ~10 ms per search). Once it's there the
+`memory/chunks_fallback.json` (written by every ingest) — after an ingest
+that added something (a run that found nothing new leaves it as it is;
+`--library-index` always rebuilds), and by the app itself in the background
+whenever the library has changed (25,000 passages: about 5 s to build, ~10 ms
+per search). Once it's there the
 app no longer reads the whole chunks file into memory at startup.
 
 **Rebuilt while Prometheus has it open (Windows):** Windows won't replace a
@@ -1922,10 +1996,11 @@ prometheus/
 └── memory/                    # Auto-created on first run
     ├── config.json
     ├── user_memory.json
-    ├── tabs.json
+    ├── tabs.json              # sections + each one's open chat
+    ├── chats/<section>/       # old chats, one file each
     ├── training/              # graph.json (learning), history.json (attempts)
     ├── query_traces.jsonl     # Every query trace, incl. speak-start
-    ├── backups/               # Rolling backups — last 30
+    ├── backups/               # One a day: last 7 days + 4 weekly + 5 before resets
     ├── personal_docs/         # Uploaded personal documents
     ├── personal_chroma_db/    # Personal document vectors
     ├── chroma_db/             # Main knowledge base vectors

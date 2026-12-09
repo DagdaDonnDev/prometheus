@@ -1,0 +1,261 @@
+"""
+Study a topic while online (owner, 2026-12-09): pages read through the wiki API,
+notes that keep only what the page says, linked to each other, an index per topic,
+a copy in the vault, carrying on next time, and the code writer using them.
+"""
+import json
+import shutil
+import tempfile
+import unittest
+import urllib.parse
+from pathlib import Path
+
+from core.library import study
+
+POINTERS = ("A pointer in C holds the memory address of another variable. " * 12 +
+            "\n\n== Declaring pointers ==\nDeclare a pointer with an asterisk: int *p. "
+            "Initialise every pointer before use; an uninitialised pointer points anywhere. " * 8 +
+            "\n\n== Pointer arithmetic ==\nAdding one to a pointer moves it by the size of the type it points to. " * 6 +
+            "\n\n== See also ==\nArrays\n")
+ARRAYS = ("An array in C is a block of elements of one type stored next to each other in memory. "
+          "The array name decays to a pointer to its first element. " * 14)
+GARDEN = "Gardening is growing plants. Soil, water and sun matter. " * 30
+
+PAGES = {
+    "wikibooks": {
+        "C Programming/Pointers": (POINTERS, ["C Programming/Arrays", "Gardening", "Help:Contents"]),
+        "C Programming/Arrays": (ARRAYS, ["C Programming/Pointers"]),
+        "C Programming/Stub": ("C pointer stub.", []),
+    },
+    "wikipedia": {
+        "Gardening": (GARDEN, []),
+    },
+}
+
+
+def fake_fetch(calls):
+    def fetch(url):
+        calls.append(url)
+        host = urllib.parse.urlparse(url).netloc
+        wiki = "wikibooks" if "wikibooks" in host else "wikipedia"
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))
+        if q.get("list") == "search":
+            return {"query": {"search": [{"title": t, "snippet": " ".join(PAGES[wiki][t][0].split()[:12])}
+                                         for t in PAGES[wiki]]}}
+        title = q["titles"]
+        if title not in PAGES[wiki]:
+            return {"query": {"pages": [{"title": title, "missing": True}]}}
+        text, links = PAGES[wiki][title]
+        return {"query": {"pages": [{"title": title, "extract": text, "fullurl": f"https://{host}/wiki/{title}",
+                                     "links": [{"title": l} for l in links]}]}}
+    return fetch
+
+
+def fake_model(system, prompt):
+    page = prompt.split("Page: ", 1)[1].split("\n", 1)[0]
+    return (f"IN SHORT: {page} is about pointers and memory addresses in C.\n"
+            "KEY IDEAS:\n- A pointer holds the memory address of another variable.\n"
+            "- Pointers were invented on Mars in 1802 by squirrels.\n"
+            "RULES OF THUMB:\n- Initialise every pointer before use.\n"
+            "EXAMPLE:\n```c\nint x = 1;\nint *p = &x;\n```\n"
+            "WATCH OUT:\n- An uninitialised pointer points anywhere.\n")
+
+
+class TestStudyRun(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.calls = []
+        study.PAUSE = 0
+        self.vault = self.d / "vault"
+        self.vault.mkdir()
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def _run(self, topic="C pointers", **kw):
+        s = study.Study(topic, fake_model, minutes=5, fetch=fake_fetch(self.calls), shelf=self.d / "study",
+                        state_path=self.d / "state.json", vault=self.vault, run_code=lambda l, c: "",
+                        suggested=False, **kw)
+        return s.run()
+
+    def test_reads_writes_links_and_indexes(self):
+        p = self._run()
+        pages = self.d / "study" / "pages"
+        names = sorted(f.name for f in pages.glob("*.md"))
+        self.assertEqual(names, ["C Programming - Arrays.md", "C Programming - Pointers.md"])
+        self.assertEqual(p.read, 2)
+        self.assertGreaterEqual(p.skipped, 1)                          # the stub (too short)
+        note = (pages / "C Programming - Pointers.md").read_text(encoding="utf-8")
+        self.assertIn("A pointer holds the memory address", note)
+        self.assertNotIn("Mars", note)                                 # the page doesn't say that
+        self.assertIn("```c\nint x = 1;", note)
+        self.assertIn("source: https://en.wikibooks.org/wiki/C Programming/Pointers", note)
+        self.assertIn("## Related\n[[C Programming - Arrays]]", note)  # linked to each other
+        self.assertIn("[[C Programming - Pointers]]", (pages / "C Programming - Arrays.md").read_text())
+        index = (self.d / "study" / "C pointers.md").read_text(encoding="utf-8")
+        self.assertIn("## C Programming (Wikibooks)\n- [[C Programming - Arrays]]\n- [[C Programming - Pointers]]", index)
+        self.assertIn("C-style procedural", index)                     # a coding topic says how code is written
+        self.assertTrue((self.vault / "Prometheus" / "Study" / "pages" / "C Programming - Pointers.md").exists())
+        self.assertFalse(any("Help%3AContents" in c or "Help:Contents" in c for c in self.calls))
+        self.assertFalse(any("Gardening" in c and "titles=" in c for c in self.calls))   # off topic: never read
+
+    def test_carries_on_and_doesnt_read_twice(self):
+        self._run()
+        read_before = [c for c in self.calls if "titles=" in c]
+        self.calls.clear()
+        p = self._run()
+        self.assertEqual([c for c in self.calls if "titles=" in c], [])    # nothing new to read
+        self.assertEqual(p.read, 0)
+        listed = study.topics(self.d / "state.json")
+        self.assertEqual(listed[0]["topic"], "C pointers")
+        self.assertEqual(listed[0]["pages"], 2)
+        self.assertTrue(read_before)
+
+    def test_stops_when_asked(self):
+        s = study.Study("C pointers", fake_model, minutes=5, fetch=fake_fetch(self.calls),
+                        shelf=self.d / "study", state_path=self.d / "state.json", run_code=lambda l, c: "",
+                        suggested=False)
+        s.stop()
+        self.assertEqual(s.run().read, 0)
+
+    def test_no_connection_says_so(self):
+        said = []
+
+        def offline(url):
+            raise OSError("no route to host")
+        s = study.Study("C pointers", fake_model, minutes=5, fetch=offline, shelf=self.d / "study",
+                        state_path=self.d / "state.json", progress=lambda t, p: said.append(t),
+                        fetch_text=offline)
+        self.assertEqual(s.run().read, 0)
+        self.assertTrue(any("Couldn't search" in t for t in said))
+
+
+BOOK = "https://book.example/physics/"
+SITE = {
+    "https://book.example/robots.txt": "User-agent: *\nDisallow: /physics/secret.html\n",
+    BOOK: ("<html><head><title>Physics - Free Book</title></head><body><nav><a href='/about'>About</a>"
+           "menu words here</nav><h1>University Physics</h1><p>" + "Physics studies matter and energy. " * 30 +
+           "</p><a href='kinematics.html'>Kinematics</a> <a href='secret.html'>Secret</a> "
+           "<a href='https://other.example/x'>Elsewhere</a> <a href='/shop/'>Shop</a></body></html>"),
+    BOOK + "kinematics.html": ("<html><body><h1>Kinematics</h1><h2>Velocity</h2><p>" +
+                               "Velocity is the rate of change of position with time. " * 25 +
+                               "</p><pre>v = d / t\n  units: m/s</pre></body></html>"),
+    BOOK + "secret.html": "<html><body><h1>Secret</h1>" + "<p>hidden page</p>" * 50 + "</body></html>",
+}
+
+
+class TestWebsites(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        study.PAUSE = 0
+        self.asked = []
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def fetch_text(self, url):
+        self.asked.append(url)
+        if url not in SITE:
+            raise OSError("404")
+        return SITE[url]
+
+    def test_a_site_page_as_text(self):
+        site = study.Site(BOOK, self.fetch_text)
+        page = site.page(BOOK + "kinematics.html")
+        self.assertEqual(page["title"], "Kinematics")
+        self.assertIn("== Velocity ==", page["text"])
+        self.assertIn("v = d / t\n  units: m/s", page["text"])        # code and formulas keep their lines
+        start = site.page(BOOK)
+        self.assertEqual(start["title"], "University Physics")
+        self.assertNotIn("menu words", start["text"])                   # the site's menu isn't the book
+        self.assertEqual(start["links"], [BOOK + "kinematics.html", BOOK + "secret.html"])  # only inside the book
+        self.assertIsNone(site.page(BOOK + "secret.html"))              # robots.txt says no
+
+    def test_sites_and_wikis_take_turns(self):
+        calls = []
+        s = study.Study("physics", fake_model, minutes=5, fetch=fake_fetch(calls), fetch_text=self.fetch_text,
+                        sites=[BOOK], suggested=False, shelf=self.d / "study", state_path=self.d / "s.json",
+                        run_code=lambda l, c: "")
+        s.run()
+        names = sorted(f.stem for f in (self.d / "study" / "pages").glob("*.md"))
+        self.assertIn("Kinematics", names)                 # a chapter that never says "physics" is still read
+        self.assertIn("University Physics", names)
+        self.assertNotIn(BOOK + "secret.html", self.asked)
+        note = (self.d / "study" / "pages" / "University Physics.md").read_text(encoding="utf-8")
+        self.assertIn("licence: as on book.example", note)
+        self.assertIn("[[Kinematics]]", note)               # linked like the wiki notes
+        index = (self.d / "study" / "physics.md").read_text(encoding="utf-8")
+        self.assertIn("## book.example", index)
+
+    def test_suggested_textbooks_by_subject(self):
+        self.assertIn("https://docs.python.org/3/tutorial/index.html", study.suggested_sites("Python"))
+        self.assertTrue(any("libretexts" in u for u in study.suggested_sites("university physics")))
+        self.assertEqual(study.suggested_sites("tanning hides"), [])
+
+
+class TestNotes(unittest.TestCase):
+    def test_parse_and_slug(self):
+        got = study.parse_note("**IN SHORT:** Soap is fat and lye.\nKEY IDEAS:\n1. Lye is caustic\n* Wear gloves\n"
+                               "RULES OF THUMB: NONE\nEXAMPLE:\nNONE\nWATCH OUT:\n- Splashes burn")
+        self.assertEqual(got["short"], "Soap is fat and lye.")
+        self.assertEqual(got["ideas"], ["Lye is caustic", "Wear gloves"])
+        self.assertEqual(got["rules"], [])
+        self.assertEqual(got["example"], "")
+        self.assertEqual(study.slug("C Programming/Pointers: a #1 guide?"), "C Programming - Pointers - a - 1 guide")
+        self.assertTrue(study.is_coding("learn C programming"))
+        self.assertFalse(study.is_coding("tanning hides"))
+
+    def test_university_notes_keep_only_the_pages_formulas(self):
+        page = {"title": "Ohm's law", "url": "u", "links": [],
+                "text": ("Ohm's law states that the current through a conductor is proportional to the voltage "
+                         "across it: {\\displaystyle V=IR} where V is voltage, I is current and R is resistance. "
+                         "Resistance is measured in ohms. " * 8)}
+        seen = {}
+
+        def model(system, prompt):
+            seen["system"], seen["prompt"] = system, prompt
+            return ("IN SHORT: Ohm's law relates voltage, current and resistance.\n"
+                    "CONCEPTS:\n- Resistance: how much a conductor opposes current, measured in ohms\n"
+                    "THEORY:\n- Current through a conductor is proportional to the voltage across it\n"
+                    "FORMULAS:\n- V = I R — V voltage, I current, R resistance\n"
+                    "- P = I^2 R — power\n"
+                    "EXAMPLE:\n12 V across 4 ohms: I = 12 / 4 = 3 A\n"
+                    "RULES OF THUMB: NONE\nWATCH OUT: NONE")
+        note = study.make_note(page, "electronics", "wikipedia", model, run_code=lambda l, c: "")
+        self.assertIn("teaching yourself a university subject", seen["system"])
+        self.assertIn("in your own plain words", seen["system"])
+        self.assertIn("V=IR", seen["prompt"])                      # {\displaystyle …} cleaned
+        self.assertEqual(note.formulas, ["V = I R — V voltage, I current, R resistance"])   # P = I^2 R isn't there
+        self.assertEqual(len(note.theory), 1)
+        text = study.note_text(note, "electronics")
+        self.assertIn("## Concepts\n- Resistance", text)
+        self.assertIn("## Theory\n", text)
+        self.assertIn("## Formulas\n- V = I R", text)
+        self.assertEqual(study.split_topics("C programming, Python; physics, mathematics and electronics"),
+                         ["C programming", "Python", "physics", "mathematics", "electronics"])
+
+    def test_python_examples_are_run(self):
+        self.assertEqual(study.check_example("python", "print(sum(range(4)))"), "ran without errors")
+        self.assertEqual(study.check_example("python", "print(1/0)"), "")
+        self.assertEqual(study.check_example("c", "int main(void){return 0;}"), "")
+
+    def test_code_writer_gets_the_fitting_notes(self):
+        d = Path(tempfile.mkdtemp())
+        try:
+            (d / "pages").mkdir()
+            (d / "pages" / "Pointers.md").write_text(
+                "# Pointers\n## In short\nPointers hold memory addresses.\n## Key ideas\n- pointer arithmetic\n"
+                "## Rules of thumb\n- Initialise every pointer\n## Example (written for this note)\n```c\nint *p = 0;\n```\n",
+                encoding="utf-8")
+            (d / "pages" / "Compost.md").write_text("# Compost\n## Key ideas\n- greens and browns\n", encoding="utf-8")
+            got = study.notes_for("walk an array with pointer arithmetic", shelf=d)
+            self.assertIn("Initialise every pointer", got)
+            self.assertIn("int *p = 0;", got)
+            self.assertNotIn("Compost", got)
+            self.assertEqual(study.notes_for("bake bread", shelf=d), "")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

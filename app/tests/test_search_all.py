@@ -61,7 +61,7 @@ class TestSearchEverything(unittest.TestCase):
 
     def test_empty(self):
         from core.library.search_all import search_everything
-        self.assertEqual(search_everything("  "), {"book": [], "note": [], "wikipedia": []})
+        self.assertEqual(search_everything("  "), {"book": [], "note": [], "wikipedia": [], "_ms": {}})
 
 
 if __name__ == "__main__":

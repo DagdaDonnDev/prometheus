@@ -140,6 +140,12 @@ CODE_SYSTEM = (
     "Put the numbers from their question in variables at the top. Keep it under 40 lines."
 )
 
+def code_system(style: str = "procedural") -> str:
+    """CODE_SYSTEM plus how the code should look (Settings → Model → Code it writes)."""
+    from core.library.study import STYLE
+    return CODE_SYSTEM + " Write it " + STYLE.get(style, STYLE["procedural"]) + "."
+
+
 FIX_NOTE = ("Your code failed with this error:\n{error}\n"
             "Write the corrected program, in the same form (REASONING line, then the ```python block).")
 
