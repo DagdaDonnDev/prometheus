@@ -52,6 +52,23 @@ def output_devices() -> list:
         return []
 
 
+def refresh_devices() -> list:
+    """
+    Read the sound devices again (owner, 2026-12-10: "need a way to refresh
+    seen audio devices"): PortAudio lists them once, when it starts, so
+    speakers or a headset plugged in later weren't there. Returns the
+    speaker names, as output_devices().
+    """
+    try:
+        import sounddevice as sd
+        sd.stop()
+        sd._terminate()
+        sd._initialize()
+    except Exception:
+        pass
+    return output_devices()
+
+
 def _device_index(name: str):
     """sounddevice's index for a speaker name (None = the default)."""
     if not name:
@@ -85,7 +102,11 @@ def play_with_sounddevice(path: str, device: str = "", stopped=None) -> str:
             data = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
         data = data.reshape(-1, channels).astype(np.float32) / 32768.0
         seconds = len(data) / float(rate)
-        index = _device_index(device)
+        try:
+            index = _device_index(device)
+        except ValueError:
+            refresh_devices()                        # plugged in since Prometheus started?
+            index = _device_index(device)
         try:
             sd.play(data, rate, device=index)
         except Exception:

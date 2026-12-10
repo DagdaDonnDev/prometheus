@@ -64,6 +64,8 @@ SOURCE_TIERS = {
     "soil_maps":          80,
     "companion":          78,
     "personal":           75,     # your own documents and Obsidian notes
+    "study":              74,     # its own study notes: written from textbooks, every line checked
+                                  # against the page (core/library/study.backed_up)
 
     # Wikipedia — variable quality
     "wikipedia":          68,
@@ -276,6 +278,7 @@ class ConfidenceScorer:
             "companion":          "Psychological Support Resources",
             "scientific_reference": "Scientific Reference (laws and constants)",
             "personal":           "Personal Document",
+            "study":              "Study notes",
         }
         # Your Obsidian notes keep their own name ("Obsidian — Sourdough Starter")
         if source.startswith("Obsidian — "):

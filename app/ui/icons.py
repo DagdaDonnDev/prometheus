@@ -28,7 +28,7 @@ ICON_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 SECTION_ICONS = {
     "prometheus": "message-circle", "wikipedia": "library-big", "survival": "flame",
     "medical": "heart-pulse", "electronics": "zap", "navigation": "compass",
-    "farming": "sprout", "build": "hammer", "chemistry": "flask-conical",
+    "farming": "sprout", "build": "hammer", "chemistry": "flask-conical", "coding": "code-xml",
     "messages": "radio", "review": "list-checks",
 }
 

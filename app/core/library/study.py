@@ -115,8 +115,250 @@ def slug(title: str) -> str:
 
 
 def topic_dir(shelf: Path, topic: str) -> Path:
-    """The subject's own folder on the study shelf."""
-    return Path(shelf) / slug(topic)
+    """The subject's own folder on the study shelf — inside its field's folder
+    when it has one (study/Software/Python (programming language)/)."""
+    field = field_of(topic)
+    return Path(shelf) / field / slug(topic) if field else Path(shelf) / slug(topic)
+
+
+# ── Fields: subjects grouped into folders (owner, 2026-12-10: "a software folder
+#    when you have c programming, software architecture, python") ─────────────────
+# First match wins, so the order matters (software architecture is Software, not
+# Engineering; electromagnetism is Physics). A subject matching none stays at the top.
+FIELDS = [
+    ("Software", r"programming|software|(?<!monty )python|javascript|typescript|\bjava\b|c\+\+|c#|\bc\b|\brust\b|golang|"
+                 r"kotlin|\bswift\b|\bruby\b|\bphp\b|\bperl\b|haskell|\blisp\b|\bsql\b|database|algorithm|"
+                 r"data structures?|computer science|computing|operating systems?|\blinux\b|\bunix\b|compilers?|"
+                 r"web development|\bhtml\b|\bcss\b|\bgit\b|design patterns?|object.oriented|machine learning|"
+                 r"artificial intelligence|neural networks?|computer network|cryptograph|cyber"),
+    ("Medicine", r"anatomy|physiology|medicine|medical|first aid|pharmacolog|surgery|nursing|diseases?|pathology|"
+                 r"wounds?|trauma|dentistry|nutrition|emergency care|infections?"),
+    ("Electronics", r"electronics?|electrical|circuits?|\bohm|voltage|semiconductors?|transistors?|"
+                    r"microcontrollers?|arduino|raspberry pi|\bradio\b|antennas?|solar (?:panels?|power|cells?)|"
+                    r"batter(?:y|ies)|wiring|soldering|signal processing"),
+    ("Chemistry", r"chemistry|chemical|\belements?\b|organic|inorganic|biochemistry|reactions?|acids?|\bsoap|metallurgy"),
+    ("Physics", r"physics|mechanics|thermodynamics|optics|quantum|relativity|electromagnet|kinematics|dynamics|"
+                r"acoustics|fluids?|nuclear|astrophysics|astronomy|planets?|stars?"),
+    ("Mathematics", r"\bmath|maths|mathematics|calculus|algebra|geometry|trigonometry|statistics|probability|"
+                    r"differential equations?|number theory|topology|arithmetic|\blogic\b"),
+    ("Biology", r"biology|botany|zoology|ecology|genetics|microbiology|mycology|fungi|evolution|\bgenus\b|"
+                r"species|plants?|animals?|insects?"),
+    ("Engineering", r"engineering|machining|metalwork|welding|blacksmith|carpentry|woodwork|construction|structural|"
+                    r"materials science|architecture|mechanisms?|engines?"),
+    ("Farming", r"farming|agriculture|gardening|soil|crops?|livestock|horticulture|permaculture|beekeeping|"
+                r"composting|orchards?"),
+    ("Survival", r"survival|bushcraft|foraging|navigation|shelters?|fire.?making|water purification|hunting|"
+                 r"trapping|fishing|tracking"),
+]
+_FIELD_RES = [(name, re.compile(pat, re.I)) for name, pat in FIELDS]
+
+
+def field_of(topic: str) -> str:
+    """
+    "Python (programming language)" → "Software"; a subject matching no field → "".
+    A name with a meaning in brackets goes by the brackets: "Python (genus)" is
+    Biology, "Java (island of Indonesia)" has no field.
+    """
+    m = re.search(r"\(([^)]+)\)\s*$", topic or "")
+    text = m.group(1) if m else (topic or "")
+    for name, pat in _FIELD_RES:
+        if pat.search(text):
+            return name
+    return ""
+
+
+# Words that don't change what a subject IS ("python programming" = "Python
+# (programming language)"; but "quantum physics" isn't "physics")
+_FILLER = {"programming", "language", "languages", "coding", "code", "learn", "learning", "basics", "basic",
+           "intro", "introduction", "fundamentals", "the", "of", "for", "beginners", "beginner", "course",
+           "tutorial", "study", "studies", "how", "to", "and", "a", "an", "in", "guide"}
+
+
+def _subject_words(topic: str) -> frozenset:
+    words = re.findall(r"[a-z0-9+#]+", (topic or "").lower())
+    return frozenset(w[:-1] if len(w) > 3 and w.endswith("s") else w for w in words if w not in _FILLER)
+
+
+def same_subject(a: str, b: str) -> bool:
+    """Two names for one subject: the same words once the filler is gone."""
+    wa, wb = _subject_words(a), _subject_words(b)
+    return bool(wa) and wa == wb
+
+
+def existing_subject(topic: str, state_path: Path = None) -> str:
+    """The subject already studied under another name ("" if none)."""
+    for name in _load_state(state_path).get("topics", {}):
+        if name != topic and same_subject(name, topic):
+            return name
+    return ""
+
+
+def merge(keep: str, drop: str, shelf: Path = None, state_path: Path = None, vault: Optional[Path] = None,
+          style: str = "procedural") -> int:
+    """
+    Two subjects that are one (owner: "auto consolidate"): `drop`'s notes,
+    reading list, time and self-test go to `keep`; its notes move into
+    `keep`'s folder; its index goes. Returns the notes it brought.
+    """
+    shelf = Path(shelf or KB_SHELF)
+    state = _load_state(state_path)
+    a, b = state["topics"].get(keep), state["topics"].get(drop)
+    if a is None or b is None or keep == drop:
+        return 0
+    added = [k for k in b.get("pages", []) if k not in a.get("pages", [])]
+    a.setdefault("pages", []).extend(added)
+    seen = {(q.get("wiki"), q.get("title")) for q in a.get("queue", [])}
+    a.setdefault("queue", []).extend(q for q in b.get("queue", []) if (q.get("wiki"), q.get("title")) not in seen)
+    a.setdefault("skipped", []).extend(b.get("skipped", []))
+    a["weak"] = list(dict.fromkeys(a.get("weak", []) + b.get("weak", [])))
+    a["seconds"] = a.get("seconds", 0) + b.get("seconds", 0)
+    a["updated"] = max(a.get("updated", ""), b.get("updated", ""))
+    for key in a["pages"]:
+        v = state["pages"].get(key)
+        if v:
+            v["topics"] = list(dict.fromkeys([keep] + [t for t in v.get("topics", []) if t != drop]))
+    del state["topics"][drop]
+    _save_state(state, state_path)
+    # Its index goes; its notes move into keep's folder (organise); keep's index is written again
+    old_index = topic_dir(shelf, drop) / index_name(drop)
+    _unlink(_vault_twin(shelf, old_index, vault))
+    _unlink(old_index)
+    organise(shelf, state_path, vault, say=lambda s: None)
+    state = _load_state(state_path)
+    write_index(shelf, state, keep, style)
+    _remove_empty(shelf)
+    return len(added)
+
+
+def consolidate(shelf: Path = None, state_path: Path = None, vault: Optional[Path] = None,
+                style: str = "procedural") -> List[Tuple[str, str]]:
+    """Every pair of subjects that are one, merged (into the one with more notes). → [(kept, merged in)]."""
+    done = []
+    while True:
+        names = list(_load_state(state_path).get("topics", {}).items())
+        pair = next(((x, y) for i, (x, tx) in enumerate(names) for (y, ty) in names[i + 1:]
+                     if same_subject(x, y)), None)
+        if pair is None:
+            return done
+        x, y = pair
+        t = dict(names)
+        keep, drop = (x, y) if len(t[x].get("pages", [])) >= len(t[y].get("pages", [])) else (y, x)
+        merge(keep, drop, shelf, state_path, vault, style)
+        done.append((keep, drop))
+
+
+def _remove_empty(folder: Path):
+    """Empty folders left after notes moved (deepest first; the folder itself stays)."""
+    if not folder or not Path(folder).is_dir():
+        return
+    for d in sorted((p for p in Path(folder).rglob("*") if p.is_dir()), key=lambda p: -len(p.parts)):
+        try:
+            if not any(d.iterdir()):
+                d.rmdir()
+        except OSError:
+            pass
+
+
+# ── Which meaning? (owner, 2026-12-10: "learn python … choose the programming
+#    language, the snake, monty python") ──────────────────────────────────────────
+# Sections of a disambiguation page that are worth studying (Java the island
+# AND Java the language: ask) — not just journals, bands and places (Physics: don't)
+_STUDY_SECTIONS = re.compile(r"comput|science|math|medic|biolog|anim|plant|snake|engineer|chem|physic|"
+                             r"technolog|software|electron|agricult", re.I)
+# A word with its own article is only asked about when a computing meaning clashes
+# (Java, Rust — not "calculus", whose others are a spider and tooth plaque)
+_ASK_SECTIONS = re.compile(r"comput|software|programming", re.I)
+# Meanings nobody studies: a film, an album, a company, a journal…
+_NOT_STUDY = re.compile(r"^(?:an?|the)?\s*(?:\d{4}\s+)?(?:[\w-]+\s+){0,3}(?:film|album|song|single|band|company|"
+                        r"journal|magazine|newspaper|brand|novel|video game|tv series|television series|"
+                        r"episode|character|ship|footballer|rapper|singer|hamlet|village|town|roller coaster|ride|"
+                        r"amusement|horse|racehorse)\b", re.I)
+_SKIP_MEANINGS = re.compile(r"^(people|persons?|places?|geography|united states|companies|businesses|ships|"
+                            r"sports?|music|albums?|songs?|extended plays|other uses|see also|transport|vehicles|"
+                            r"fictional|roller coasters?|amusement|weaponry|war|military|journals?|film|television|"
+                            r"games?|brands?|products?)", re.I)
+
+
+def meanings(topic: str, wiki=None, limit: int = 8) -> List[Dict[str, str]]:
+    """
+    [{"topic", "about"}] when the subject could mean different things, else [].
+    Step 1: Wikipedia's page for the word: a list of meanings → ask
+    Step 2: a real article, but "<word> (disambiguation)" has a meaning in a
+            field worth studying → ask (the article's own meaning first)
+    Step 3: each line "Title, what it is" under a section kept (no people,
+            places, companies…); "Monty Python or the Pythons" → "Monty Python"
+    Offline, or anything odd → [] (study what they typed).
+    """
+    wiki = wiki or Wiki("wikipedia", "en.wikipedia.org")
+    topic = " ".join((topic or "").split())
+    if not topic or len(topic.split()) > 3:
+        return []
+
+    def look(title):
+        # one try, no waiting: a busy Wikipedia means "don't ask", not a 50 s wait
+        params = dict(action="query", titles=title, redirects=1, prop="pageprops|extracts",
+                      ppprop="disambiguation", explaintext=1, exsectionformat="plain", format="json",
+                      formatversion="2")
+        d = wiki.fetch(f"{wiki.base}/w/api.php?" + urllib.parse.urlencode(params))
+        pages = (d.get("query") or {}).get("pages") or [{}]
+        p = pages[0]
+        if p.get("missing"):
+            return None
+        return {"title": p.get("title", title), "text": p.get("extract") or "",
+                "disambiguation": "disambiguation" in (p.get("pageprops") or {})}
+    try:
+        main = look(topic)
+        if main and main["disambiguation"]:
+            page, first, main_field = main, None, ""
+        else:
+            page = look(f"{topic} (disambiguation)")
+            if not page or not page["disambiguation"]:
+                return []
+            first = None
+            if main:                                   # the article's own meaning, from the page's first line
+                lead = (page["text"].strip().splitlines() or [""])[0].rstrip(".")
+                what = re.search(r"\bis (?:an?|the) (.+)$", lead)
+                short = re.split(r"\b(?:that|which|who|whose|where|concerned|used|located|found|formed|made|"
+                                 r"produced|caused)\b|,", what.group(1))[0] if what else ""
+                short = re.sub(r"\s+(?:by|of|in|from|for|with|to|on|at)$", "", " ".join(short.split()[:4]))
+                first = {"topic": f"{main['title']} ({short})" if short else main["title"], "about": lead}
+                main_field = field_of(re.sub(re.escape(topic), " ", lead, flags=re.I))
+    except Exception:
+        return []
+    out, section, worth = [], "", False
+    word = topic.lower().split()[0]
+    for line in page["text"].splitlines():
+        line = line.strip()
+        if not line or line.endswith(":") or line.lower().startswith(f"{word} is ") or \
+                line.lower().startswith(f"{word} most commonly"):
+            continue
+        if "," not in line and len(line.split()) <= 5:
+            section = line                             # a heading ("Snakes", "Computing")
+            continue
+        if _SKIP_MEANINGS.match(section or ""):
+            continue
+        if first is not None and not _ASK_SECTIONS.search(section or ""):
+            continue                     # a real article first: only a clashing computing meaning
+        title, _, about = line.partition(",")
+        title = re.sub(r"\s+or\s+.+$", "", title.strip())     # "Monty Python or the Pythons"
+        about = about.strip().rstrip(".")
+        if word not in title.lower() or len(title) > 60 or title.lower() == topic.lower() or \
+                title.count("(") != title.count(")"):
+            continue                                   # (a bare "Python, a compiler…" can't be told apart)
+        if _NOT_STUDY.search(about) or any(o["topic"].lower() == title.lower() for o in out):
+            continue
+        out.append({"topic": title, "about": about})
+        if first is not None:
+            # worth asking only if it's a different field from the article's own
+            # meaning (Java the island vs the language — not "AP Chemistry")
+            mine = field_of(re.sub(word, " ", f"{title} {about}", flags=re.I))
+            if mine and mine != main_field:
+                worth = True
+    if first is not None:
+        if not worth:
+            return []                                  # Physics: the others are journals and bands
+        out.insert(0, first)
+    return out[:limit] if len(out) >= 2 else []
 
 
 def index_name(topic: str) -> str:
@@ -166,6 +408,7 @@ def organise(shelf: Path = None, state_path: Path = None, vault: Optional[Path] 
     state = _load_state(state_path)
     home = home_topics(state)
     moved = indexes = 0
+    gone_from: List[Tuple[Path, Path]] = []          # (old place, new place) — for the Obsidian copies
     # Step 1
     for key, v in state.get("pages", {}).items():
         old = Path(v["file"])
@@ -178,20 +421,25 @@ def organise(shelf: Path = None, state_path: Path = None, vault: Optional[Path] 
                 say(f"  ! {want} is there already — {old.name} left where it is")
                 continue
             shutil.move(str(old), str(want))
+            gone_from.append((old, want))
             moved += 1
         elif not want.exists():
             continue                                    # gone from both: nothing to point at
         v["file"] = str(want)
-    # Step 2
+    # Step 2: the index, from wherever it is (the top of the shelf before subject
+    # folders; the subject's folder before field folders) to where it belongs
     for name in state.get("topics", {}):
-        old = shelf / f"{slug(name)}.md"
-        if old.exists():
-            want = topic_dir(shelf, name) / index_name(name)
+        want = topic_dir(shelf, name) / index_name(name)
+        found = [shelf / f"{slug(name)}.md"] + list(shelf.rglob(index_name(name)))
+        for old in found:
+            if not old.exists() or old.resolve() == want.resolve():
+                continue
             want.parent.mkdir(parents=True, exist_ok=True)
             if want.exists():
                 old.unlink()                            # a newer index is there already
             else:
                 shutil.move(str(old), str(want))
+                gone_from.append((old, want))
             indexes += 1
     _save_state(state, state_path)
     # Step 3
@@ -220,11 +468,26 @@ def organise(shelf: Path = None, state_path: Path = None, vault: Optional[Path] 
             old = dest / f"{slug(name)}.md"
             if old.exists():
                 old.unlink()                            # (made by the app; the new index replaces it)
+        # Copies of moved notes at their old place: gone if unchanged (copied afresh below)
+        for old, new in gone_from:
+            twin = _vault_twin(shelf, old, vault) if _inside_shelf(shelf, old) else None
+            if twin is not None and twin.exists() and new.exists() and twin.read_bytes() == new.read_bytes():
+                twin.unlink()
         if old_vault_pages.is_dir() and not any(old_vault_pages.iterdir()):
             old_vault_pages.rmdir()
         for name, t in state.get("topics", {}).items():
             copied += _vault_copy(shelf, state, name, t, Path(vault))
+        _remove_empty(dest)
+    _remove_empty(shelf)
     return {"moved": moved, "indexes": indexes, "copied": copied}
+
+
+def _inside_shelf(shelf: Path, p: Path) -> bool:
+    try:
+        Path(p).resolve().relative_to(Path(shelf).resolve())
+        return True
+    except ValueError:
+        return False
 
 
 # ── Forgetting (owner, 2026-12-10: "purge existing study material if the model
@@ -355,6 +618,49 @@ def forget_missing(state_path: Path = None) -> int:
     if missing:
         _save_state(state, state_path)
     return len(missing)
+
+
+def write_index(shelf: Path, state: Dict, topic: str, style: str = "procedural"):
+    """The subject's own note: every page read for it, Wikibooks chapters grouped by book."""
+    t = state["topics"][topic]
+    groups: Dict[str, List[str]] = {}
+    for key in t.get("pages", []):
+        v = state["pages"].get(key)
+        if not v:
+            continue
+        # A Wikibooks/Wikiversity book: its front page and chapters together
+        group = (f"{v['title'].split('/')[0]} ({source_label(v['wiki'])})"
+                 if v["wiki"] in ("wikibooks", "wikiversity") else source_label(v["wiki"]))
+        groups.setdefault(group, []).append(Path(v["file"]).stem)
+    lines = ["---", f"topic: {topic}", f"pages: {len(t.get('pages', []))}", f"updated: {t.get('updated', '')}",
+             "---", f"# {topic}", "",
+             f"What Prometheus has read about {topic}: Wikibooks, Wikipedia and Wikiversity "
+             f"({LICENCE}) and the websites listed below. "
+             "Each note keeps only what its page says.", ""]
+    if is_coding(topic):
+        lines += ["## How its code is written", STYLE.get(style, STYLE["procedural"]) + ".", ""]
+    for group in sorted(groups):
+        lines += [f"## {group}"] + [f"- [[{name}]]" for name in sorted(groups[group], key=str.lower)] + [""]
+    folder = topic_dir(shelf, topic)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / index_name(topic)).write_text("\n".join(lines), encoding="utf-8")
+
+
+def _page_names(state: Dict) -> Dict[Tuple[str, str], str]:
+    """{(source, title or address, any case): page key} — every page there's a note for."""
+    out = {}
+    for key, v in state.get("pages", {}).items():
+        if not Path(v.get("file", "")).exists():
+            continue
+        for name in (v.get("title", ""), v.get("url", ""), key.split(":", 1)[-1]):
+            if name:
+                out[(v["wiki"], _norm_title(name))] = key
+    return out
+
+
+def _norm_title(t: str) -> str:
+    """"C_Programming/Pointers" = "c programming/pointers" (and a site's address without its #part)."""
+    return " ".join((t or "").replace("_", " ").split()).lower().split("#")[0].rstrip("/")
 
 
 def _vault_copy(shelf: Path, state: Dict, topic: str, t: Dict, vault: Path) -> int:
@@ -1055,6 +1361,7 @@ def topics(state_path: Path = None) -> List[Dict]:
 @dataclass
 class Progress:
     read: int = 0
+    known: int = 0                 # pages it already had notes for: not read again
     skipped: int = 0
     dropped: int = 0
     last: str = ""
@@ -1178,6 +1485,16 @@ class Study:
 
     def run(self) -> Progress:
         forget_missing(self.state_path)                  # notes thrown away since the last run
+        # Notes where they belong (field and subject folders) and subjects that are one merged
+        # — the library is updated after the run anyway
+        try:
+            organise(self.shelf, self.state_path, self.vault, say=lambda s: None)
+            for keep, drop in consolidate(self.shelf, self.state_path, self.vault, self.style):
+                self.say(f"\"{drop}\" is the same subject as \"{keep}\" — merged into it", self.p)
+                if self.topic == drop:
+                    self.topic = keep
+        except Exception as e:
+            self.say(f"Couldn't tidy the study folders: {e}", self.p)
         state = _load_state(self.state_path)
         t = state["topics"].setdefault(self.topic, {"pages": [], "queue": [], "seconds": 0, "updated": ""})
         done = {(state["pages"][k]["wiki"], state["pages"][k]["title"]) for k in t["pages"] if k in state["pages"]}
@@ -1217,10 +1534,16 @@ class Study:
             done.add((q["wiki"], q["title"]))
             self.p.last = q["title"]
             self.say(f"Reading {q['title']}", self.p)
-            # Read by another topic already: shared, just listed here too
-            if not q.get("reread") and key in state["pages"] and Path(state["pages"][key]["file"]).exists():
-                t["pages"].append(key)
-                self.p.read += 1
+            # A note for this page already (any subject, any spelling of its title or
+            # address): listed here too, not read and written again (owner: "skip pages
+            # it already has notes for")
+            known = _page_names(state).get((q["wiki"], _norm_title(q["title"])))
+            if not q.get("reread") and known:
+                if known not in t["pages"]:
+                    t["pages"].append(key if key == known else known)
+                    v = state["pages"][known]
+                    v["topics"] = list(dict.fromkeys(v.get("topics", []) + [self.topic]))
+                self.p.known += 1
                 continue
             try:
                 page = self.sources[q["wiki"]].page(q["title"])
@@ -1232,6 +1555,17 @@ class Study:
                 done.discard((q["wiki"], q["title"]))
                 self._failed.add(q["wiki"])
                 continue
+            # The same page under another name (a redirect, another spelling): its note is there
+            if page and not q.get("reread"):
+                known = (_page_names(state).get((q["wiki"], _norm_title(page.get("title", ""))))
+                         or _page_names(state).get((q["wiki"], _norm_title(page.get("url", "")))))
+                if known:
+                    if known not in t["pages"]:
+                        t["pages"].append(known)
+                        v = state["pages"][known]
+                        v["topics"] = list(dict.fromkeys(v.get("topics", []) + [self.topic]))
+                    self.p.known += 1
+                    continue
             # (a chapter of the textbook being read needn't name the subject: "Kinematics" in physics)
             if page and q.get("in_book") and len(page["text"].split()) < MIN_WORDS:
                 # A contents page of the book (a shelf of books, a chapter list):
@@ -1350,28 +1684,7 @@ class Study:
                     p.write_text(new, encoding="utf-8")
 
     def _write_index(self, state: Dict, t: Dict):
-        """The topic's own note: every page read for it, Wikibooks chapters grouped by book."""
-        groups: Dict[str, List[str]] = {}
-        for key in t["pages"]:
-            v = state["pages"].get(key)
-            if not v:
-                continue
-            # A Wikibooks/Wikiversity book: its front page and chapters together
-            group = (f"{v['title'].split('/')[0]} ({source_label(v['wiki'])})"
-                     if v["wiki"] in ("wikibooks", "wikiversity") else source_label(v["wiki"]))
-            groups.setdefault(group, []).append(Path(v["file"]).stem)
-        lines = ["---", f"topic: {self.topic}", f"pages: {len(t['pages'])}", f"updated: {t['updated']}", "---",
-                 f"# {self.topic}", "",
-                 f"What Prometheus has read about {self.topic}: Wikibooks, Wikipedia and Wikiversity "
-                 f"({LICENCE}) and the websites listed below. "
-                 "Each note keeps only what its page says.", ""]
-        if is_coding(self.topic):
-            lines += ["## How its code is written", STYLE.get(self.style, STYLE["procedural"]) + ".", ""]
-        for group in sorted(groups):
-            lines += [f"## {group}"] + [f"- [[{name}]]" for name in sorted(groups[group], key=str.lower)] + [""]
-        folder = topic_dir(self.shelf, self.topic)
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / index_name(self.topic)).write_text("\n".join(lines), encoding="utf-8")
+        write_index(self.shelf, state, self.topic, self.style)
 
     def _copy_to_vault(self, state: Dict, t: Dict):
         """<vault>/Prometheus/Study/<Topic>/ — the same notes, for Obsidian (graph view shows how they link)."""

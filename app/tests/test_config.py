@@ -39,6 +39,43 @@ class TestConfig(unittest.TestCase):
         c.use_voice("Data")
         self.assertEqual(c.assistant_name, "Data")
 
+    def test_character_voices_have_their_own_personality(self):
+        c = Config()
+        c.use_voice("Glados")
+        self.assertEqual(c.assistant_name, "GLaDOS")
+        self.assertIn("passive-aggressive", c.assistant_persona)
+        self.assertIn("drop the act", c.assistant_persona)          # emergencies: plain and kind
+        c.use_voice("cave_johnson")
+        self.assertEqual(c.assistant_name, "Cave Johnson")
+        c.store_profile("PDA", "Theo", "my own words")              # written by them: theirs wins
+        c.use_voice("PDA")
+        self.assertEqual((c.assistant_name, c.assistant_persona), ("Theo", "my own words"))
+
+    def test_characters_are_separate_from_voices(self):
+        """Any character on any voice (Settings › Assistant › Character), or your own words."""
+        from core.voice.personas import built_in, character
+        c = Config()
+        glados = built_in("glados")
+        c.store_profile("Data", glados["name"], glados["persona"])     # GLaDOS's manner, Data's voice
+        c.use_voice("Data")
+        self.assertEqual(c.assistant_name, "GLaDOS")
+        self.assertEqual(character(c.assistant_persona), "glados")
+        self.assertEqual(character("a calm old sailor"), "")
+
+    def test_profiles_from_before_are_set_aside_once(self):
+        os.makedirs(os.path.dirname(self.path))
+        with open(self.path, "w") as f:
+            json.dump({"tts_voice": "Data", "assistant_name": "THEO",
+                       "voice_profiles": {"Data": {"name": "THEO", "persona": "copied"},
+                                          "Vasco": {"name": "Vasco", "persona": "old sailor"}}}, f)
+        c = Config.load()
+        self.assertEqual(c.assistant_name, "Data")                    # the character's own
+        self.assertEqual(c.voice_profiles_before["Data"]["name"], "THEO")
+        self.assertIn("Vasco", c.voice_profiles)                      # not a character voice: kept
+        c.store_profile("Data", "THEO", "mine again")
+        c.save()
+        self.assertEqual(Config.load().assistant_name, "THEO")       # only once
+
     def test_old_single_persona_moves_to_the_chosen_voice(self):
         os.makedirs(os.path.dirname(self.path))
         with open(self.path, "w") as f:

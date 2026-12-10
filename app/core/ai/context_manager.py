@@ -45,8 +45,9 @@ class ContextManager:
         # An answer worked out in the sandbox carries its program and output, so
         # the model can retrace it ("now for 20 m", "why that number?")
         from core.sandbox import code_note
+        from core.ai.tool_calls import tools_note
         body = [{"role": m["role"], "content": m["content"].replace(CUT_SHORT_NOTE, "").rstrip()
-                 + code_note(m.get("code"))
+                 + code_note(m.get("code")) + tools_note(m.get("tools"))
                  if m["role"] == "assistant" else m["content"]} for m in history[first:]]
         upto = min(getattr(tab, "summary_upto", 0), len(history))
         head = ([{"role": "system", "content": f"[Conversation summary so far: {tab.summary}]"}]

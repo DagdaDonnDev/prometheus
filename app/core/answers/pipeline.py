@@ -254,6 +254,9 @@ class PreparedAnswer:
     # along for "go on", "what's the story of it?") — the window uses it to
     # find earlier lines of the chat that have left the model's view
     topic:         str = ""
+    # The passages the speaker was given (book and Wikipedia text) — a high-risk
+    # answer is checked against them afterwards (core/answers/verify.py)
+    passages:      List[str] = field(default_factory=list)
 
     @property
     def full_prompt(self) -> str:
@@ -749,6 +752,7 @@ class QueryPipeline:
             sources=sources,
             source_links=self._source_links(sources),
             topic=about,
+            passages=[c[3] for c in on_subject],
         )
 
     def _pictures_for(self, about: str, images: List[str], lines: List[str], found=None):
@@ -862,16 +866,27 @@ class QueryPipeline:
 
     def companion_personality(self) -> str:
         """The companion prompt with the chosen name and persona filled in."""
+        # A voice's character leads (core/voice/personas); without one, a plain real person
         persona = (getattr(self.config, "assistant_persona", "") or "").strip()
-        return COMPANION_PERSONALITY.strip().format(
-            name=self.assistant_name(),
-            persona=f"\nHow you come across: {persona}" if persona else "",
-        )
+        style = (f" Talk in character: {persona}" if persona else
+                 " Talk like a real person — calm, plain, a bit dry. Not a performer.")
+        return COMPANION_PERSONALITY.strip().format(name=self.assistant_name(), style=style)
 
     def _tab_system(self, tab) -> str:
         """Tab prompt with the assistant's chosen name."""
         name = self.assistant_name()
-        return tab.system_prompt.replace("You are Prometheus", f"You are {name}")
+        text = tab.system_prompt.replace("You are Prometheus", f"You are {name}")
+        if tab.id == "coding":                       # the code style chosen in Settings › Model
+            from core import code_styles
+            text += "\n\nCode style unless they ask for another — " + code_styles.get(
+                getattr(self.config, "code_style", "procedural")).line()
+        # The voice's character carries into every section (owner, 2026-12-10) — in
+        # manner only: the library's facts, numbers and steps stay exact
+        persona = (getattr(self.config, "assistant_persona", "") or "").strip()
+        if persona:
+            text += (f"\n\nHow you come across: {persona}\nKeep the library's facts, numbers and steps "
+                     "exactly; the character is only in how you say them.")
+        return text
 
     def _prepare_crisis(self, trace=None) -> PreparedAnswer:
         if trace:

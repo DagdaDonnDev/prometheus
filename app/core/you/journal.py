@@ -141,14 +141,14 @@ class Journal:
 
     # ── For answers ─────────────────────────────────────────────────────────
 
-    def for_prompt(self, question: str, limit: int = 4, words: int = 60) -> str:
+    def for_prompt(self, question: str, limit: int = 4, words: int = 60, asked: bool = False) -> str:
         """
         Step 1: is the question about what happened? (wants_journal)
         Step 2: the entries on its subject (core/ai/librarian.relevant), newest
                 first; none on the subject → the newest few
         Step 3: each with its date, day and place, cut to `words`
         """
-        if not wants_journal(question):
+        if not asked and not wants_journal(question):        # (asked: the AI's journal tool)
             return ""
         entries = self.all(limit=300)
         if not entries:

@@ -80,7 +80,7 @@ class TestStudyRun(unittest.TestCase):
 
     def test_reads_writes_links_and_indexes(self):
         p = self._run()
-        pages = self.d / "study" / "C pointers"                         # the subject's own folder
+        pages = study.topic_dir(self.d / "study", "C pointers")                         # the subject's own folder
         names = sorted(f.name for f in pages.glob("*.md"))
         self.assertEqual(names, ["C Programming - Arrays.md", "C Programming - Pointers.md",
                                  "C pointers (index).md"])
@@ -96,8 +96,8 @@ class TestStudyRun(unittest.TestCase):
         index = (pages / "C pointers (index).md").read_text(encoding="utf-8")
         self.assertIn("## C Programming (Wikibooks)\n- [[C Programming - Arrays]]\n- [[C Programming - Pointers]]", index)
         self.assertIn("C-style procedural", index)                     # a coding topic says how code is written
-        self.assertTrue((self.vault / "Prometheus" / "Study" / "C pointers" / "C Programming - Pointers.md").exists())
-        self.assertTrue((self.vault / "Prometheus" / "Study" / "C pointers" / "C pointers (index).md").exists())
+        self.assertTrue((study.topic_dir(self.vault / "Prometheus" / "Study", "C pointers") / "C Programming - Pointers.md").exists())
+        self.assertTrue((study.topic_dir(self.vault / "Prometheus" / "Study", "C pointers") / "C pointers (index).md").exists())
         self.assertFalse(any("Help%3AContents" in c or "Help:Contents" in c for c in self.calls))
         self.assertFalse(any("Gardening" in c and "titles=" in c for c in self.calls))   # off topic: never read
 
@@ -179,14 +179,14 @@ class TestWebsites(unittest.TestCase):
                         sites=[BOOK], suggested=False, shelf=self.d / "study", state_path=self.d / "s.json",
                         run_code=lambda l, c: "")
         s.run()
-        names = sorted(f.stem for f in (self.d / "study" / "physics").glob("*.md"))
+        names = sorted(f.stem for f in (study.topic_dir(self.d / "study", "physics")).glob("*.md"))
         self.assertIn("Kinematics", names)                 # a chapter that never says "physics" is still read
         self.assertIn("University Physics", names)
         self.assertNotIn(BOOK + "secret.html", self.asked)
-        note = (self.d / "study" / "physics" / "University Physics.md").read_text(encoding="utf-8")
+        note = (study.topic_dir(self.d / "study", "physics") / "University Physics.md").read_text(encoding="utf-8")
         self.assertIn("licence: as on book.example", note)
         self.assertIn("[[Kinematics]]", note)               # linked like the wiki notes
-        index = (self.d / "study" / "physics" / "physics (index).md").read_text(encoding="utf-8")
+        index = (study.topic_dir(self.d / "study", "physics") / "physics (index).md").read_text(encoding="utf-8")
         self.assertIn("## book.example", index)
 
     def test_suggested_textbooks_by_subject(self):
@@ -235,7 +235,7 @@ class TestSelfTest(unittest.TestCase):
         self.assertEqual(r.with_notes, 2)                                   # the pointer question, twice
         self.assertGreaterEqual(r.revisit, 1)                               # the other one missed
         self.assertIn("Knew 0 of 4 by itself, 2 of 4 with its notes", r.words())
-        note = next((self.d / "study" / "C pointers").glob("C Programming - Pointers.md")).read_text()
+        note = next((study.topic_dir(self.d / "study", "C pointers")).glob("C Programming - Pointers.md")).read_text()
         self.assertIn("## Self-test\n- What should you do before using a pointer? → Initialise", note)
         listed = study.topics(self.d / "state.json")[0]
         self.assertEqual(listed["test"]["with"], 2)
@@ -245,7 +245,7 @@ class TestSelfTest(unittest.TestCase):
         self._study()
         read = [c for c in self.calls if "titles=" in c]
         self.assertTrue(read and "Pointers" in read[0])                       # in the order they were missed
-        note = (self.d / "study" / "C pointers" / "C Programming - Pointers.md").read_text()
+        note = (study.topic_dir(self.d / "study", "C pointers") / "C Programming - Pointers.md").read_text()
         self.assertIn("## Self-test", note)
         state = json.loads((self.d / "state.json").read_text())
         self.assertEqual(state["topics"]["C pointers"]["pages"].count("wikibooks:C Programming/Pointers"), 1)
@@ -400,10 +400,10 @@ class TestSections(TestStudyRun):
         done = study.organise(shelf, self.d / "state.json", vault, said.append)
         self.assertEqual(done["moved"], 3)
         self.assertEqual(done["indexes"], 2)
-        self.assertTrue((shelf / "C pointers" / "Pointers.md").exists())
-        self.assertTrue((shelf / "C pointers" / "Arrays.md").exists())        # first subject that read it
-        self.assertTrue((shelf / "physics" / "Kinematics.md").exists())
-        self.assertTrue((shelf / "physics" / "physics (index).md").exists())
+        self.assertTrue((study.topic_dir(shelf, "C pointers") / "Pointers.md").exists())
+        self.assertTrue((study.topic_dir(shelf, "C pointers") / "Arrays.md").exists())        # first subject that read it
+        self.assertTrue((study.topic_dir(shelf, "physics") / "Kinematics.md").exists())
+        self.assertTrue((study.topic_dir(shelf, "physics") / "physics (index).md").exists())
         self.assertFalse((shelf / "pages").exists())
         state = json.loads((self.d / "state.json").read_text())
         self.assertTrue(all(Path(v["file"]).exists() for v in state["pages"].values()))
@@ -411,8 +411,8 @@ class TestSections(TestStudyRun):
         study_vault = vault / "Prometheus" / "Study"
         self.assertFalse((study_vault / "pages").exists())
         self.assertFalse((study_vault / "physics.md").exists())
-        self.assertTrue((study_vault / "C pointers" / "Arrays.md").exists())
-        self.assertTrue((study_vault / "physics" / "physics (index).md").exists())
+        self.assertTrue((study.topic_dir(study_vault, "C pointers") / "Arrays.md").exists())
+        self.assertTrue((study.topic_dir(study_vault, "physics") / "physics (index).md").exists())
         # Twice is harmless
         self.assertEqual(study.organise(shelf, self.d / "state.json", vault, said.append)["moved"], 0)
         self.assertEqual(said, [])
@@ -437,9 +437,9 @@ class TestSections(TestStudyRun):
             id, name, domains = "survival", "Survival", ["survival"]
         root = library_map.build([T()], counts, None, cross_tab=["study"], study_subjects=subjects)
         shelf_node = next(n for n in root.walk() if n.id == "f:study")
-        self.assertEqual([c.label for c in shelf_node.children], ["C pointers", "physics"])
-        physics = shelf_node.children[1]
-        self.assertEqual(physics.id, "f:study/physics")
+        self.assertEqual([c.label for c in shelf_node.children], ["Physics", "Software"])   # by field
+        physics = shelf_node.children[0].children[0]
+        self.assertEqual(physics.id, "f:study/Physics/physics")
         self.assertEqual(physics.children[0].data["source"], "physics_(index)")    # the index first
         self.assertEqual(physics.count, 10)
 
@@ -447,19 +447,19 @@ class TestSections(TestStudyRun):
         """It learned something wrong: the subject's notes go; a note another subject uses stays."""
         shelf, vault = self._old_layout()
         study.organise(shelf, self.d / "state.json", vault, lambda s: None)
-        (shelf / "physics" / "Kinematics.md").write_text("# Kinematics\n## Related\n[[Arrays]] · [[Pointers]]\n",
+        (study.topic_dir(shelf, "physics") / "Kinematics.md").write_text("# Kinematics\n## Related\n[[Arrays]] · [[Pointers]]\n",
                                                         encoding="utf-8")
         done = study.forget("C pointers", shelf, self.d / "state.json", vault)
         self.assertEqual(done, {"deleted": 1, "kept": 1})                # Pointers gone; Arrays physics' too
-        self.assertFalse((shelf / "C pointers").exists())
-        self.assertFalse((vault / "Prometheus" / "Study" / "C pointers").exists())
-        self.assertTrue((shelf / "physics" / "Arrays.md").exists())       # moved to the subject still using it
-        self.assertTrue((vault / "Prometheus" / "Study" / "physics" / "Arrays.md").exists())
+        self.assertFalse((study.topic_dir(shelf, "C pointers")).exists())
+        self.assertFalse((study.topic_dir(vault / "Prometheus" / "Study", "C pointers")).exists())
+        self.assertTrue((study.topic_dir(shelf, "physics") / "Arrays.md").exists())       # moved to the subject still using it
+        self.assertTrue((study.topic_dir(vault / "Prometheus" / "Study", "physics") / "Arrays.md").exists())
         state = json.loads((self.d / "state.json").read_text())
         self.assertEqual(list(state["topics"]), ["physics"])
         self.assertNotIn("wikibooks:Pointers", state["pages"])
         self.assertEqual(state["pages"]["wikibooks:Arrays"]["topics"], ["physics"])
-        related = (shelf / "physics" / "Kinematics.md").read_text(encoding="utf-8")
+        related = (study.topic_dir(shelf, "physics") / "Kinematics.md").read_text(encoding="utf-8")
         self.assertIn("[[Arrays]]", related)
         self.assertNotIn("Pointers", related)                              # no link to a deleted note
 
@@ -475,7 +475,7 @@ class TestSections(TestStudyRun):
     def test_a_note_thrown_away_elsewhere_leaves_the_records(self):
         shelf, vault = self._old_layout()
         study.organise(shelf, self.d / "state.json", vault, lambda s: None)
-        (shelf / "physics" / "Kinematics.md").unlink()                   # the Library's Trash, emptied
+        (study.topic_dir(shelf, "physics") / "Kinematics.md").unlink()                   # the Library's Trash, emptied
         self.assertEqual(study.forget_missing(self.d / "state.json"), 1)
         listed = {t["topic"]: t["pages"] for t in study.topics(self.d / "state.json")}
         self.assertEqual(listed, {"C pointers": 2, "physics": 1})
@@ -486,6 +486,139 @@ class TestSections(TestStudyRun):
         study._notes_cache.clear()
         found = study._study_notes(shelf)
         self.assertEqual(sorted(Path(p).stem for p in found), ["Arrays", "Kinematics", "Pointers"])
+
+
+PYTHON_DISAMBIG = """Python may refer to:
+Snakes
+Pythonidae, a family of nonvenomous snakes found in Africa, Asia, and Australia
+Python (genus), a genus of Pythonidae found in Africa and Asia
+Arts and entertainment
+Python (film), a 2000 horror film by Richard Clabaugh
+Monty Python or the Pythons, a British comedy group
+Computing
+Python (programming language), a widely used high-level programming language
+Python, a native code compiler for CMU Common Lisp
+People
+Python Lee Jackson, a musician
+Roller coasters
+Python (Efteling), in the Netherlands, a steel roller coaster"""
+JAVA_DISAMBIG = """Java is an island of Indonesia.
+Java may also refer to:
+Computing
+Java (programming language), an object-oriented high-level programming language
+Java (software platform), software and specifications developed by Sun
+Food and drink
+Java coffee, a variety of coffee grown on the island of Java"""
+PHYSICS_DISAMBIG = """Physics is a natural science that studies matter.
+Physics may also refer to:
+Journals and magazines
+Physics (magazine), published by the American Physical Society
+Other uses
+Physics (band), an American rock music group"""
+
+
+def wiki_with(pages):
+    """A stand-in Wikipedia: {title: (text, is it a disambiguation page)}."""
+    def fetch(url):
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))
+        title = q["titles"]
+        if title not in pages:
+            return {"query": {"pages": [{"title": title, "missing": True}]}}
+        text, disambig = pages[title]
+        return {"query": {"pages": [{"title": title, "extract": text,
+                                     "pageprops": {"disambiguation": ""} if disambig else {}}]}}
+    return study.Wiki("wikipedia", "en.wikipedia.org", fetch)
+
+
+class TestMeanings(unittest.TestCase):
+    """Owner, 2026-12-10: "learn python … choose the programming language, the snake, monty python"."""
+
+    def test_a_word_with_many_meanings(self):
+        got = study.meanings("python", wiki_with({"python": (PYTHON_DISAMBIG, True)}))
+        self.assertEqual([m["topic"] for m in got],
+                         ["Pythonidae", "Python (genus)", "Monty Python", "Python (programming language)"])
+        self.assertIn("British comedy group", got[2]["about"])
+
+    def test_a_main_article_with_a_clashing_language(self):
+        got = study.meanings("java", wiki_with({"java": ("Java is an island.", False),
+                                                "java (disambiguation)": (JAVA_DISAMBIG, True)}))
+        self.assertEqual([m["topic"] for m in got],
+                         ["java (island of Indonesia)", "Java (programming language)", "Java (software platform)"])
+
+    def test_no_question_when_the_others_are_journals_and_bands(self):
+        self.assertEqual(study.meanings("physics", wiki_with({"physics": ("Physics is…", False),
+                                                              "physics (disambiguation)": (PHYSICS_DISAMBIG, True)})),
+                         [])
+        self.assertEqual(study.meanings("Ohm's law", wiki_with({})), [])
+
+    def test_offline_means_no_question(self):
+        def broken(url):
+            raise OSError("no network")
+        self.assertEqual(study.meanings("python", study.Wiki("wikipedia", "en.wikipedia.org", broken)), [])
+
+
+class TestSubjects(TestStudyRun):
+    def test_fields(self):
+        self.assertEqual(study.field_of("Python (programming language)"), "Software")
+        self.assertEqual(study.field_of("software architecture"), "Software")
+        self.assertEqual(study.field_of("C programming"), "Software")
+        self.assertEqual(study.field_of("Python (genus)"), "Biology")
+        self.assertEqual(study.field_of("Monty Python"), "")
+        self.assertEqual(study.field_of("quantum physics"), "Physics")
+        self.assertEqual(study.field_of("anatomy"), "Medicine")
+        self.assertEqual(study.topic_dir(Path("s"), "C pointers"), Path("s/Software/C pointers"))
+
+    def test_same_subject(self):
+        self.assertTrue(study.same_subject("python programming", "Python (programming language)"))
+        self.assertTrue(study.same_subject("C", "C programming"))
+        self.assertFalse(study.same_subject("physics", "quantum physics"))
+        self.assertFalse(study.same_subject("Python (genus)", "Python (programming language)"))
+
+    def test_two_names_for_one_subject_are_merged(self):
+        self._run("C pointers")
+        state = json.loads((self.d / "state.json").read_text())
+        state["topics"]["pointers in C programming"] = {"pages": [], "queue": [], "seconds": 30, "updated": ""}
+        study._save_state(state, self.d / "state.json")
+        self.assertTrue(study.same_subject("pointers in C programming", "C pointers"))
+        done = study.consolidate(self.d / "study", self.d / "state.json", self.vault)
+        self.assertEqual(done, [("C pointers", "pointers in C programming")])
+        listed = study.topics(self.d / "state.json")
+        self.assertEqual([t["topic"] for t in listed], ["C pointers"])
+
+    def test_notes_already_there_are_not_read_again(self):
+        self._run("C pointers")
+        self.calls.clear()
+        # Another subject meets the same pages (another spelling of the title)
+        state = json.loads((self.d / "state.json").read_text())
+        state["topics"]["memory addresses"] = {"pages": [], "seconds": 0, "updated": "", "queue": [
+            {"wiki": "wikibooks", "title": "C_Programming/Pointers", "score": 2.0, "in_book": True}]}
+        study._save_state(state, self.d / "state.json")
+        p = study.Study("memory addresses", fake_model, minutes=5, fetch=fake_fetch(self.calls),
+                        shelf=self.d / "study", state_path=self.d / "state.json", run_code=lambda l, c: "",
+                        suggested=False).run()
+        self.assertGreaterEqual(p.known, 1)
+        self.assertFalse(any("C_Programming%2FPointers" in c or "C_Programming/Pointers" in c
+                             for c in self.calls if "titles=" in c))
+        state = json.loads((self.d / "state.json").read_text())
+        self.assertIn("wikibooks:C Programming/Pointers", state["topics"]["memory addresses"]["pages"])
+
+    def test_subject_folders_move_into_their_field(self):
+        """The layout the one-time move left (study/<Subject>/) → field folders, by itself."""
+        self._run("C pointers")
+        shelf = self.d / "study"
+        state = json.loads((self.d / "state.json").read_text())
+        # put everything back the way the .bat left it: study/<Subject>/
+        old = shelf / "C pointers"
+        old.mkdir()
+        for f in list(study.topic_dir(shelf, "C pointers").glob("*.md")):
+            f.rename(old / f.name)
+        for v in state["pages"].values():
+            v["file"] = str(old / Path(v["file"]).name)
+        study._save_state(state, self.d / "state.json")
+        study.organise(shelf, self.d / "state.json", self.vault, lambda s: None)
+        self.assertFalse(old.exists())
+        self.assertTrue((shelf / "Software" / "C pointers" / "C pointers (index).md").exists())
+        self.assertTrue((shelf / "Software" / "C pointers" / "C Programming - Pointers.md").exists())
 
 
 if __name__ == "__main__":

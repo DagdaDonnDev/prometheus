@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QTabWidget, QWidget, QSpinBox, QDoubleSpinBox,
     QGroupBox, QFormLayout, QScrollArea, QPlainTextEdit, QStackedWidget
 )
-from PySide6.QtCore import Qt, QSize, QTimer, Signal
+from PySide6.QtCore import Qt, QSize, QThread, QTimer, Signal
 
 from core.app.config import Config
 from core.you.memory import Memory
@@ -81,6 +81,32 @@ class SettingsForms:
         learned.setObjectName("noteLabel")
         form.addRow(learned)
 
+        # From a file you already have (core/you/about_file): one in your vault that looks
+        # like it's about you, or any you pick
+        from core.library import obsidian
+        from core.you import about_file
+        row = QHBoxLayout()
+        row.setSpacing(theme.GAP)
+        pick = QPushButton("Fill in from a file…")
+        icons.put(pick, "file-text")
+        theme.fix_height(pick, "row")
+        pick.clicked.connect(lambda: self._fill_from_file(None))
+        row.addWidget(pick)
+        for found in about_file.find_in_vault(obsidian.vault_path())[:2]:
+            b = QPushButton(f"Fill in from {found.name}")
+            icons.put(b, "notebook-pen")
+            theme.fix_height(b, "row")
+            b.setToolTip(f"Found in your Obsidian vault: {found}")
+            b.clicked.connect(lambda _=False, f=found: self._fill_from_file(f))
+            row.addWidget(b)
+        row.addStretch()
+        form.addRow(row)
+        self._fill_said = QLabel("")
+        self._fill_said.setObjectName("hint")
+        self._fill_said.setWordWrap(True)
+        self._fill_said.hide()
+        form.addRow(self._fill_said)
+
         self._notice = QCheckBox("Let the model notice things about you too (you confirm each in Review)")
         self._notice.setChecked(self.config.notice_facts)
         form.addRow(self._notice)
@@ -96,6 +122,49 @@ class SettingsForms:
         form.addRow("Current day:", self._day_spin)
 
         return w
+
+    def _fill_from_file(self, path=None):
+        """
+        Step 1: the file (picked, or found in the vault)
+        Step 2: what it says about them — properties and "Key: value" lines at once,
+                the rest by the small model on a thread (FileReader)
+        Step 3: you tick what to keep (ChooseFacts); only then is it saved
+        """
+        from PySide6.QtWidgets import QFileDialog
+        if path is None:
+            name, _ = QFileDialog.getOpenFileName(self if isinstance(self, QWidget) else None,
+                                                  "A file about you", "", "Notes (*.md *.txt);;All files (*)")
+            if not name:
+                return
+            path = name
+        try:
+            text = open(path, encoding="utf-8", errors="replace").read()
+        except OSError as e:
+            self._fill_said.setText(f"Couldn't read it: {e}")
+            self._fill_said.show()
+            return
+        llm = getattr(self, "llm", None)
+        self._fill_said.setText("Reading it…" + (" (the small model reads the plain sentences)" if llm else ""))
+        self._fill_said.show()
+        from ui.threads import keep_alive
+        self._file_reader = FileReader(text, llm)
+        self._file_reader.read.connect(lambda found, p=str(path): self._choose_facts(p, found))
+        keep_alive(self._file_reader)
+        self._file_reader.start()
+
+    def _choose_facts(self, path: str, found):
+        from pathlib import Path
+        from core.you import about_file
+        if not found:
+            self._fill_said.setText(f"Found nothing about you in {Path(path).name}.")
+            return
+        box = ChooseFacts(Path(path).name, found, self if isinstance(self, QWidget) else None)
+        if box.exec() != QDialog.Accepted:
+            self._fill_said.setText("Nothing changed.")
+            return
+        n = about_file.apply(self.memory, box.chosen())
+        self._refresh_user_fields()
+        self._fill_said.setText(f"Filled in {n} thing{'s' if n != 1 else ''} from {Path(path).name}.")
 
     def _refresh_user_fields(self):
         """Show memory again after Obsidian edits were read back into it."""
@@ -212,7 +281,18 @@ class SettingsForms:
         form.addRow("Voice:", self._voice_combo)
         self._shown_voice = self._current_voice()
 
-        # Step 2: that voice's name and personality
+        # Step 2: which character it plays — separate from the voice (owner, 2026-12-10:
+        # "interchange voice personalities to be separate to the voices"): the voice's
+        # own, any of the characters on any voice, or your own words
+        from core.voice.personas import PERSONAS
+        self._character = QComboBox()
+        self._character.addItem("This voice's own", "own")
+        for key, p in PERSONAS.items():
+            self._character.addItem(p["name"], key)
+        self._character.addItem("My own (write it below)", "custom")
+        form.addRow("Character:", self._character)
+
+        # Step 3: that voice's name and personality
         self._assistant_name = QLineEdit(self.config.assistant_name or "Prometheus")
         self._assistant_name.setPlaceholderText("Prometheus")
         self._assistant_name.setMaxLength(40)
@@ -226,6 +306,9 @@ class SettingsForms:
         )
         self._assistant_persona.setFixedHeight(96)
         form.addRow("Personality:", self._assistant_persona)
+        self._show_character()
+        self._character.activated.connect(self._pick_character)
+        self._assistant_persona.textChanged.connect(self._show_character)
         self._voice_combo.currentTextChanged.connect(self._swap_profile)
 
         note = QLabel(
@@ -238,6 +321,44 @@ class SettingsForms:
         note.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         form.addRow(note)
         return w
+
+    @staticmethod
+    def _built_in_for(voice: str):
+        from core.voice.personas import built_in
+        return built_in(voice)
+
+    def _pick_character(self, _index=None):
+        """A character picked: its name and manner fill the fields (they stay editable);
+        "My own" keeps what's typed, or empties a character's text to write your own."""
+        from core.voice.personas import PERSONAS, built_in, character
+        key = self._character.currentData()
+        if key == "own":
+            prof = self._built_in_for(self._current_voice())
+            if prof is None:                         # a voice with no character: plain
+                self._assistant_persona.setPlainText("")
+                return
+        elif key == "custom":
+            if character(self._assistant_persona.toPlainText()):
+                self._assistant_persona.setPlainText("")
+            self._assistant_persona.setFocus()
+            return
+        else:
+            prof = built_in(key)
+        self._assistant_name.setText(prof["name"])
+        self._assistant_persona.setPlainText(prof["persona"])
+
+    def _show_character(self):
+        """The list shows which character the personality text is (or "My own")."""
+        from core.voice.personas import character
+        key = character(self._assistant_persona.toPlainText())
+        own = self._built_in_for(self._current_voice())
+        if key and own and own["persona"] == self._assistant_persona.toPlainText().strip():
+            key = "own"
+        i = self._character.findData(key or ("own" if not self._assistant_persona.toPlainText().strip()
+                                              and own is None else "custom"))
+        self._character.blockSignals(True)
+        self._character.setCurrentIndex(max(0, i))
+        self._character.blockSignals(False)
 
     def _current_voice(self) -> str:
         return self._voice_combo.currentText() if self._voice_combo.isEnabled() else ""
@@ -254,10 +375,14 @@ class SettingsForms:
         self._keep_profile()
         self._shown_voice = voice
         prof = self._profiles.get(voice)
+        if not prof:
+            from core.voice.personas import built_in      # a character voice's own personality
+            prof = built_in(voice) or {"name": voice or "Prometheus", "persona": ""}   # else plain, its own name
         if prof:
             self._assistant_name.setText(prof.get("name") or "Prometheus")
             self._assistant_persona.setPlainText(prof.get("persona", ""))
         # a voice with no profile yet starts from what's showing — edit it from there
+        self._show_character()
 
     def _build_model_tab(self) -> QWidget:
         """
@@ -302,6 +427,12 @@ class SettingsForms:
                                "never used in low-power mode.")
         self._think.setChecked(getattr(self.config, "think_hard", False))
         form.addRow(self._think)
+        self._ai_tools = QCheckBox("Let it use the app's tools itself (map, sky, journal, people, notes…)")
+        self._ai_tools.setToolTip("It looks things up when a question needs them — how far to a place, sunset,\n"
+                                  "your journal, a person's card — and saves things only when you ask\n"
+                                  "(each with Undo). Never in an emergency or on low power.")
+        self._ai_tools.setChecked(getattr(self.config, "ai_tools", True))
+        form.addRow(self._ai_tools)
         # The sandboxed code interpreter — off until ticked, then only when asked
         from core import sandbox
         self._sandbox = QCheckBox("Allow Prometheus to write and test code (sandboxed)")
@@ -467,6 +598,43 @@ class SettingsForms:
             box.setEnabled(box.count() > 0)
             box.blockSignals(False)
 
+    def _refresh_speakers(self):
+        """The speaker list read again; the chosen one stays chosen if it's still there."""
+        import os as _os
+        from core.voice.tts import refresh_devices
+        chosen = self._tts_output.currentData() or ""
+        names = refresh_devices()
+        self._tts_output.blockSignals(True)
+        self._tts_output.clear()
+        self._tts_output.addItem("Windows default" if _os.name == "nt" else "System default", "")
+        for name in names:
+            self._tts_output.addItem(name, name)
+        if chosen and self._tts_output.findData(chosen) < 0:
+            self._tts_output.addItem(f"{chosen} (not connected)", chosen)
+        self._tts_output.setCurrentIndex(max(0, self._tts_output.findData(chosen)))
+        self._tts_output.blockSignals(False)
+        self._voice_said.setText(f"Found {len(names)} speaker{'s' if len(names) != 1 else ''}"
+                                 + (": " + ", ".join(names[:4]) if names else
+                                    " — none listed; the system default is used."))
+        self._voice_said.show()
+
+    def _test_voice(self):
+        """A sentence in the chosen voice, through the chosen speakers (what's typed here, not yet saved)."""
+        tts = getattr(self, "tts", None)
+        if tts is None or not getattr(tts, "available", True):
+            self._voice_said.setText("The voice isn't set up on this computer (Settings › Updates › This copy › Voice).")
+            self._voice_said.show()
+            return
+        # (speech is made and played on its own threads: the choice must stay set —
+        # the Settings page saves it anyway as soon as it's picked)
+        self.config.tts_output = self._tts_output.currentData() or ""
+        tts.begin_reply()
+        tts.on_token("Testing. This is how I sound through these speakers.")
+        tts.flush()
+        self._voice_said.setText("Playing a test sentence… Heard nothing? Pick the speakers above, or press "
+                                 "the refresh button after plugging them in.")
+        self._voice_said.show()
+
     def _build_voice_tab(self) -> QWidget:
         w = QWidget()
         form = QFormLayout(w)
@@ -488,7 +656,27 @@ class SettingsForms:
         if chosen and self._tts_output.findData(chosen) < 0:
             self._tts_output.addItem(f"{chosen} (not connected)", chosen)
         self._tts_output.setCurrentIndex(max(0, self._tts_output.findData(chosen)))
-        form.addRow("Play through:", self._tts_output)
+        # Refresh: speakers plugged in since Prometheus started; Test: hear it now
+        out_row = QHBoxLayout()
+        out_row.setSpacing(theme.GAP)
+        out_row.addWidget(self._tts_output, 1)
+        refresh = QPushButton()
+        refresh.setObjectName("smallBtn")
+        icons.put(refresh, "refresh-cw", tip="Look for speakers again (plugged in since it started)")
+        theme.fix_square(refresh, "row")
+        refresh.clicked.connect(self._refresh_speakers)
+        out_row.addWidget(refresh)
+        test = QPushButton("Test")
+        icons.put(test, "volume-2")
+        theme.fix_height(test, "row")
+        test.clicked.connect(self._test_voice)
+        out_row.addWidget(test)
+        form.addRow("Play through:", out_row)
+        self._voice_said = QLabel("")
+        self._voice_said.setObjectName("hint")
+        self._voice_said.setWordWrap(True)
+        self._voice_said.hide()
+        form.addRow("", self._voice_said)
         # Less robotic (core/voice/polish.py) — the voices themselves stay as they are
         from core.voice import polish as _polish
         self._tts_sound = QComboBox()
@@ -627,6 +815,7 @@ class SettingsForms:
         self.config.two_models      = self._two_models.isChecked()
         self.config.power_mode      = self._power.currentData() or "auto"
         self.config.think_hard      = self._think.isChecked()
+        self.config.ai_tools        = self._ai_tools.isChecked()
         self.config.sandbox_enabled = self._sandbox.isChecked()
         self.config.sandbox_auto_run = self._sandbox_auto.isChecked()
         self.config.code_style = self._code_style.currentData() or "procedural"
@@ -659,6 +848,66 @@ class SettingsForms:
         self.config.stt_model     = self._stt_model.currentText()
 
         self._saved()
+
+
+class FileReader(QThread):
+    """core/you/about_file.proposals off the UI thread (the small model may read the file)."""
+    read = Signal(object)
+
+    def __init__(self, text: str, llm=None):
+        super().__init__()
+        self.text, self.llm = text, llm
+
+    def run(self):
+        from core.you import about_file
+        complete = None
+        if self.llm is not None:
+            cfg = self.llm.config
+            model = cfg.librarian_model if getattr(cfg, "two_models", True) else cfg.speaker_model
+            complete = lambda s, p: self.llm.complete(s, p, model=model, temperature=0.0, max_tokens=300,
+                                                      timeout=90)
+        try:
+            self.read.emit(about_file.proposals(self.text, complete))
+        except Exception:
+            self.read.emit([])
+
+
+class ChooseFacts(QDialog):
+    """What a file says about you, each with a tick (all ticked); Fill in saves the ticked ones."""
+
+    def __init__(self, name: str, found, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"From {name}")
+        self._found = found
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(6)
+        head = QLabel(f"{name} says this about you. Untick anything that's wrong:")
+        head.setWordWrap(True)
+        lay.addWidget(head)
+        self._ticks = []
+        for p in found:
+            t = QCheckBox(p.words())
+            t.setChecked(True)
+            if p.how == "model":
+                t.setToolTip("Read by the small model from your sentences — check it")
+            self._ticks.append(t)
+            lay.addWidget(t)
+        row = QHBoxLayout()
+        row.addStretch()
+        cancel = QPushButton("Cancel")
+        ok = QPushButton("Fill in")
+        ok.setObjectName("primaryBtn")
+        ok.setDefault(True)
+        for b in (cancel, ok):
+            theme.fix_height(b, "action")
+            row.addWidget(b)
+        cancel.clicked.connect(self.reject)
+        ok.clicked.connect(self.accept)
+        lay.addLayout(row)
+
+    def chosen(self):
+        return [p for p, t in zip(self._found, self._ticks) if t.isChecked()]
 
 
 class SettingsDialog(SettingsForms, QDialog):

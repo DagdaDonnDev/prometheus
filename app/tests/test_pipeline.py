@@ -54,7 +54,9 @@ class TestPipeline(unittest.TestCase):
     def test_companion_prompt_is_small(self):
         # The old companion prompt was ~2,600 tokens — the main cause of a 3 s wait
         plan, out = self.prepare("hey, how's it going?", "prometheus")
-        self.assertLess(len(out.full_prompt), 1400)
+        # (+~200: who it is vs who they are — it described the person's town and work as its own)
+        # (+~350 more: no stock closing lines — "What do you think?" on every reply)
+        self.assertLess(len(out.full_prompt), 1850)
         self.assertNotIn("I hear you\" must", out.full_prompt)
         self.assertEqual(out.images, [])
         self.assertEqual(out.sources, [])
@@ -79,7 +81,7 @@ class TestPipeline(unittest.TestCase):
             for bit in ("Cork", "Kate (sister)", "hiking", "sourdough"):
                 self.assertIn(bit, p)
             self.assertTrue(p.rstrip().split("\n")[-1].startswith("Right now:"))
-            self.assertLess(len(p), 2000)
+            self.assertLess(len(p), 2250)              # (who it is vs who they are, no stock endings)
         finally:
             self.pipe.memory.data = saved
 

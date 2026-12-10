@@ -3,7 +3,7 @@ Background worker threads.
 Keeps UI responsive during LLM generation and initialization.
 """
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QObject, Qt, QThread, Signal
 
 from core.ai.llm import LLMEngine
 from core.library.rag import KnowledgeBase
@@ -20,13 +20,16 @@ class LLMWorker(QThread):
     thinking       = Signal()          # the speaker is reasoning first (think_hard)
 
     def __init__(self, llm: LLMEngine, messages: list,
-                 system_prompt: str, tab_id: str = "", intent: str = ""):
+                 system_prompt: str, tab_id: str = "", intent: str = "",
+                 tools: list = None, tool_runner=None):
         super().__init__()
         self.llm           = llm
         self.messages      = messages
         self.system_prompt = system_prompt
         self.tab_id        = tab_id
         self.intent        = intent
+        self.tools         = tools              # core/ai/tool_calls.specs(), or None
+        self.tool_runner   = tool_runner        # ToolRunner (lives on the UI thread)
 
     def run(self):
         self.llm.stream(
@@ -38,7 +41,55 @@ class LLMWorker(QThread):
             tab_id=self.tab_id,
             intent=self.intent,
             on_thinking=self.thinking.emit,
+            tools=self.tools,
+            run_tools=self.tool_runner.run_from_thread if self.tool_runner is not None else None,
         )
+
+
+class ToolRunner(QObject):
+    """
+    Runs the tools the speaker asks for (core/ai/tool_calls) for LLMWorker.
+    The app's data (map, people cards, journal, waypoints) belongs to the UI
+    thread, so each call is handed over and the worker waits for it; a Python
+    program runs on the worker's own thread instead (it can take seconds).
+    used(outcome) fires on the UI thread for each tool run (the chat says so;
+    a saved thing gets Undo).
+    """
+    used = Signal(object)              # tool_calls.Outcome
+    _ask = Signal(object)
+
+    def __init__(self, context, allow_write: bool = True, allow_python: bool = False, parent=None):
+        super().__init__(parent)
+        self._context = context        # () -> app_tools.AppContext
+        self.allow_write, self.allow_python = allow_write, allow_python
+        self.outcomes = []
+        self._ask.connect(self._run_here, Qt.BlockingQueuedConnection)
+
+    def run_from_thread(self, calls: list) -> list:
+        """[tool call] → the "tool" messages to hand back to the model, in order."""
+        out = []
+        for call in calls:
+            fn = (call or {}).get("function", {}) or {}
+            box = {"name": fn.get("name", ""), "args": fn.get("arguments", {}), "outcome": None}
+            if box["name"] == "run_python" or QThread.currentThread() is self.thread():
+                self._run(box)
+            else:
+                self._ask.emit(box)           # runs on the UI thread; this one waits
+            o = box["outcome"]
+            out.append({"role": "tool", "tool_name": box["name"], "content": o.text if o else "No result."})
+        return out
+
+    def _run_here(self, box):
+        self._run(box)
+
+    def _run(self, box):
+        from core.ai import tool_calls
+        box["outcome"] = tool_calls.run(box["name"], box["args"], self._context(),
+                                        self.allow_write, self.allow_python)
+        box["outcome"].name = box["name"]
+        box["outcome"].args = box["args"] if isinstance(box["args"], dict) else {}
+        self.outcomes.append(box["outcome"])
+        self.used.emit(box["outcome"])        # (from the worker thread it's queued to the UI)
 
 
 class PrepareWorker(QThread):

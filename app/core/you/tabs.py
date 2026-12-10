@@ -267,6 +267,10 @@ TAB_DOMAINS = {
         "electronics",        # electrochemistry
     ] + CROSS_TAB_DOMAINS,
 
+    "coding": [
+        "coding", "programming", "software", "study", "reasoning", "wikipedia",
+    ],
+
     "prometheus": None,  # None = search all domains
 }
 
@@ -401,6 +405,21 @@ DEFAULT_TABS = [
             "Give circuit descriptions clearly. Include component values. "
             "Explain both the how and the why so the user can adapt. "
             "Cover building from scratch, salvage, retrofitting and modification."
+        )
+    ),
+    # Coding (owner, 2026-12-10: "add a dedicated coding chat tab"): programming help,
+    # drawing on what it studied first; code in the style chosen in Settings
+    Tab(
+        id="coding",
+        name="Coding",
+        icon="💻",
+        domains=TAB_DOMAINS["coding"],
+        system_prompt=(
+            "You are Prometheus, a programming mentor and pair programmer. "
+            "Write correct, runnable code in fenced blocks with the language named, and explain it briefly. "
+            "Draw on the study notes you were given — they come from the textbooks and documentation you read. "
+            "If you're not sure an API or function exists, say so instead of inventing it. "
+            "When debugging, say what's wrong and why before the fix."
         )
     ),
     Tab(

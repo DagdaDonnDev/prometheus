@@ -193,5 +193,24 @@ class TestEngine(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--sentence_silence") + 1], f"{polish.PAUSE_AFTER['sentence']:.2f}")
 
 
+class TestYears(unittest.TestCase):
+    """Owner, 2026-12-10: "years turn into 19 hundred and 63"."""
+
+    def test_said_like_people_say_them(self):
+        from core.voice.polish import speech_text, year_words
+        self.assertEqual(year_words(1963), "nineteen sixty-three")
+        self.assertEqual(year_words(1905), "nineteen oh five")
+        self.assertEqual(year_words(1900), "nineteen hundred")
+        self.assertEqual(year_words(2005), "two thousand and five")
+        self.assertEqual(year_words(2026), "twenty twenty-six")
+        self.assertEqual(speech_text("It was founded in 1963."), "It was founded in nineteen sixty-three.")
+        self.assertIn("nineteen sixties", speech_text("music of the 1960s"))
+        self.assertIn("December 10, twenty twenty-six", speech_text("On December 10, 2026 we left."))
+        self.assertIn("nineteen thirty-nine to nineteen forty-five", speech_text("from 1939–1945"))
+        # amounts aren't years
+        self.assertIn("1963 metres", speech_text("We walked 1963 metres."))
+        self.assertIn("1500", speech_text("There were 1500 people."))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -265,6 +265,12 @@ player can't play to the default (it said "Failed to play sound" on a laptop
 with SteelSeries Sonar), the reply goes through sounddevice instead — the
 same library the microphone uses — and if that fails too the chat says why,
 once.
+- **Refresh** (the circular arrow beside *Play through*) looks for speakers
+  again. Speakers or a headset plugged in after Prometheus started weren't
+  listed before. A chosen speaker that seems missing is also looked for again
+  by itself before it gives up.
+- **Test** says a sentence in the chosen voice through the chosen speakers,
+  straight away. If nothing plays, the line under it says what to try.
 
 **How speech plays:** one Piper process stays loaded for the whole session,
 replies are spoken in whole sentences, and the next sentence is made while
@@ -284,6 +290,11 @@ are left exactly as they are; what changed is how they're fed and joined
   between sentences were 0.55–0.72 s of uneven dead air; now a steady 0.32 s
   (shorter after a comma). Loudness jumped up to 4.2 dB from one sentence to
   the next; now 0.2–1.6 dB. Each piece also fades in and out.
+- **Years are read as people say them:** "in 1963" is "nineteen sixty-three"
+  (not "one thousand nine hundred and sixty-three"), "the 1960s", "2005" is
+  "two thousand and five", "December 2026" is "twenty twenty-six", and
+  "1939–1945" is "nineteen thirty-nine to nineteen forty-five". Amounts stay
+  as numbers ("1963 metres", "1500 people").
 - **Words it would stumble on are written out:** "20-25 cm" is read as "20 to
   25 centimetres", "60°C" as "60 degrees Celsius", "e.g." as "for example",
   "~2 L" as "about 2 litres". Brackets become pauses, and emoji are dropped.
@@ -822,7 +833,13 @@ instead of looking it up.
 
 ### The chat tab
 Talks like a real person, not a counsellor or a performer: calm, plain,
-curious, has opinions, no gushing. **Tone is read from each message** — annoyed,
+has opinions, no gushing. It answers and stops: it asks a question only when
+it actually needs to know something, never a stock "What do you think?",
+"Go on" or "What's on your mind?" on the end. Any that slip through are cut
+before the reply is saved, so it doesn't pick up the habit from its own
+history. Asked about itself ("give them the spiel"), it says it's an AI
+companion running on your device and what it can do. What it knows about
+*you* (your town, your work) is never described as its own. **Tone is read from each message** — annoyed,
 low, excited, asking, or neutral (wording, CAPITALS, "!!", emoji, and what you
 said just before) — and the model is told how to sound for that one reply:
 short and direct when you're annoyed, quiet when you're low, into it when
@@ -832,6 +849,20 @@ so ("I don't have The Juror in my database") instead of making something up.
 That holds through follow-ups that don't repeat the name ("go into the lore",
 "tell me more", "their missions") until you change the subject. When it does
 have an article, it's told that's all it has, and to say so rather than fill in.
+
+### Filling in "About you" from a file you already have
+Settings › You › **Fill in from a file…**: pick a note or text file about
+yourself. If your Obsidian vault has one (named *About me*, *Me*, *Profile*,
+*Bio*…, outside Prometheus's own folder), a button for it is there too.
+- It reads the properties at the top of the note (name, location, work,
+  people, likes, skills…) and lines like "Job: electronics technician".
+- The small model reads the plain sentences ("My sister Kate lives with me,
+  along with our dog Max"). Everything it takes must be made of words in the
+  file.
+- You see a list with every item ticked. Untick anything wrong, then **Fill
+  in**. Nothing is saved before that, and lists are added to, not replaced.
+- With the real model, a paragraph gave its name, town, job, sister and dog,
+  likes, dislikes and a skill, with nothing made up.
 
 ### What it remembers about you — only what you confirm
 When you mention something about yourself ("my sister Kate", "my dog is
@@ -925,8 +956,47 @@ Pick a **voice**, then give that voice its own **name** (header, chat tab,
 and what the model calls itself) and **personality** in plain words, e.g. "a
 calm old sailor who doesn't rush you". Each voice keeps its own: switch voices
 and its name and personality come back with it. Everything in Settings is
-kept when you close and reopen Prometheus. Library answers stay factual
-whatever you choose.
+kept when you close and reopen Prometheus.
+
+**The character voices speak as themselves.** Choose one and it takes that
+character's name and manner straight away, in every section, not just the
+chat:
+
+| Voice | Name | How it talks |
+|---|---|---|
+| Cave Johnson | Cave Johnson | a bombastic, fast-talking mid-century tycoon: shouting energy, grand declarations, wild boasts about past experiments, total confidence |
+| Chamber | Chamber | smug, smooth, theatrical French designer, the best-dressed man in the room |
+| Clove | Clove | mischievous young Scot, troublemaker energy ("wee", "dinnae") |
+| Data | Data | formal, precise android who never uses contractions |
+| Glados | GLaDOS | cold, clinical, deadpan sarcasm, everything is a test |
+| Jarvis | JARVIS | cool, polite British AI with dry wit, status-report style |
+| PDA | PDA | flat, emotionless survival computer ("Warning:", "Recommendation:"), not your friend |
+| Prime | Optimus Prime | deep, calm, gentle strength; courage and duty, never boastful |
+| Scorch | Scorch | big, burly fire Titan with come-at-me swagger, blunt and terse |
+| Tejo | Tejo | seasoned intelligence veteran, firm and measured, plans like a mission |
+
+- The character is only in *how* it says things: the library's facts, numbers
+  and steps stay exact.
+- In an emergency, or when you're hurt, scared or grieving, it drops the act
+  and is plain and kind.
+- **Character** (Settings › Assistant), above Name and Personality, is
+  separate from the voice:
+  - **This voice's own**
+  - **any of the ten characters, on any voice**: GLaDOS's manner in Data's
+    voice, Cave Johnson in Jarvis's
+  - **My own**: write your own words below it
+  Each voice remembers its choice. Editing a character's text makes it your
+  own; picking the character again puts it back.
+- No character makes up readings, odds, places or details from its world.
+  PDA has "no sensors": it puts levels in words (low, critical, stable), and
+  when a figure is needed that nobody gave, it says "Insufficient data." and
+  asks for it, as the game's PDA does. Measured with the 4B model on six
+  questions, twice each: replies with a made-up figure went from 8 of 12 to
+  1 of 12. Asked how far the nearest town is, it used to answer "17.3 km" and
+  now says it has insufficient data.
+- Updating set aside, once, the names and personalities saved for these voices
+  before. They're still in `memory/config.json` under `voice_profiles_before`.
+- A voice not in the table keeps whatever you give it.
 
 ### Sources and pictures
 Under each library answer: **From**, then a button for each source — the book
@@ -1097,20 +1167,46 @@ the website, respects robots.txt, and waits when a site asks it to slow down.
 the page says**. A line whose words aren't on the page is dropped, and so is
 a formula whose sides aren't. A Python example is run in the sandbox to check
 it. Notes link to each other (`[[…]]`), and each subject gets an index note.
-- Where they go: `knowledge_base/study/` (the **study** shelf, read by every
-  section), **one folder per subject**: `study/Physics/` holds `Physics
-  (index).md` and every note read for physics. A page two subjects both read
-  stays in the first one's folder, and both indexes link to it. The same
-  folders are copied into your Obsidian vault under `Prometheus/Study/`, and
-  Obsidian's graph view shows how the ideas connect.
-- On the Library mind map, the study shelf has a branch per subject, with
-  the index first.
-- **Notes from before subject folders** (all together in `study/pages/`):
-  close Prometheus and run **Move study notes.bat** in the top folder once.
-  It moves each note into its subject's folder (and the Obsidian copies; a
-  copy you edited in Obsidian is kept where it is), then updates the library
-  so searches find them in their new place. Running it twice does no harm.
-  Delete the .bat afterwards.
+- Where they go: `knowledge_base/study/` (the **study** shelf), **one folder
+  per field, then one per subject**: `study/Software/Python (programming
+  language)/` holds `Python (programming language) (index).md` and every note
+  read for it. The fields are Software, Medicine, Electronics, Chemistry,
+  Physics, Mathematics, Biology, Engineering, Farming and Survival. A subject
+  that fits none stays at the top. A page two subjects both read stays in the
+  first one's folder, and both indexes link to it. The same folders are copied
+  into your Obsidian vault under `Prometheus/Study/`, and Obsidian's graph view
+  shows how the ideas connect.
+- Notes from an earlier layout are moved into place by themselves at the
+  start of the next study run. Their Obsidian copies move too, except one
+  you've edited there.
+- On the Library mind map, the study shelf branches by field, then subject,
+  with each index first. The Study page lists subjects under their field too.
+- **Where the notes are used:** every section searches them. They come first
+  in Coding, Electronics and Chemistry (after that section's own books), and
+  second elsewhere. In Medical they always come after the medical books.
+  Before this, no section actually searched them, even though they were on
+  its reading list.
+
+**Which "python"?** When a subject could mean different things, it asks before
+reading anything. "python" offers the snakes (Pythonidae, the genus), Monty
+Python, or the programming language; "mercury" offers the planet, the element,
+the god or a programming language. A word with its own main article only asks
+when a programming language shares its name ("java": the island or the
+language; "rust"). "physics", "anatomy" and "calculus" just start. The list
+comes from Wikipedia's page of meanings, leaving out films, albums, companies,
+people and places. *Just "python"* studies the word as you typed it. Offline,
+or with Wikipedia busy, it doesn't ask.
+
+**One subject, two names.** "python programming" and "Python (programming
+language)" are the same subject: starting the second carries on with the first
+instead of making a new one. Subjects already studied under two such names are
+merged by themselves, with all their notes, time and self-test results. A
+narrower subject isn't merged: "quantum physics" is not "physics".
+
+**Pages it already has notes for aren't read again**, whichever subject meets
+them and however the title is written (a redirect, another spelling,
+underscores, the page's web address). The page is listed under the new subject
+too, with no reading and no model call.
 - When a run ends, the new notes are added to the library, so searches and
   answers find them straight away.
 - **Study more** carries on where the last run stopped; pages already read are
@@ -1150,6 +1246,15 @@ The row then says, for example, *Knew 2 of 8 by itself, 7 of 8 with its notes ·
 any book. When it writes code (the sandbox), it's given the study notes that
 fit the question (rules of thumb, mistakes to avoid, the example) and writes
 in your chosen coding style (below).
+
+### Coding (a section of its own)
+**Coding** (the code icon in the rail) is for programming: writing code,
+explaining it, debugging. Its answers draw first on what it studied
+(textbooks, the language's own tutorial), then any programming books in
+`knowledge_base/coding/`, `programming/` or `software/`, then Wikipedia. It
+writes in the code style chosen in Settings › Model, shows code in fenced
+blocks, and says when it isn't sure a function exists rather than inventing
+one. With the sandbox on, it can run a short program to check itself.
 
 ### Coding styles
 The code it writes (the sandbox) follows a style. Pick the default in
@@ -1836,8 +1941,59 @@ even when the AI isn't running:
 | "save this spot as camp" | a waypoint where you are |
 
 Anything it saves says exactly what it saved, with **Undo** under it. Something
-it only *noticed* in passing still goes to You › Review, as before. Anything else
-gets the normal answer.
+it only *noticed* in passing still goes to You › Review, as before.
+
+**Anything else, in your own words.** Every other message goes to the AI with a
+list of the app's tools, and it uses them itself when the answer depends on
+them. For example, "how long to walk to Llyn Padarn, and will I make it before
+dark?" makes it look at the map, which includes the daylight left. "Could Mary
+take amoxicillin?" makes it read Mary's card.
+- **Looking things up**: sums, units, distance and walking time to a place or
+  waypoint, nearest water, height, places on the map, sunrise and sunset,
+  moon, night sky, the usual weather, what to plant this month, your journal,
+  a person's card, its study notes, and (with the sandbox on) a short Python
+  program.
+- **Saving things** (a card, a journal entry, a waypoint) happens only when you
+  ask, and each one gets **Undo**, the same as the plain commands.
+- While it works, the chat says what it's doing ("Looked at the map…"). Under
+  the answer, "Used: …" lists the tools, and what they returned stays with the
+  message, so a follow-up ("and back?") starts from it.
+- A line like "I'll check the map…" before it looks something up isn't shown
+  or spoken.
+- It's never told about the tools in an emergency, on low power, or while the
+  two models keep swapping on the graphics card.
+- Switch it off in **Settings › Model › Let it use the app's tools itself**.
+- The tools add about 1,400 words of instructions to read. Ollama keeps them
+  in memory between messages, so only the first message pays for them.
+- Checked with qwen3:4b-instruct. It picked the right tool for "how far, and
+  before dark?", "when did we last find water?", "is Mary ok to take
+  amoxicillin?" (her card says penicillin), "17.5 litres for 3 people for 4
+  days" and "remember that Tom can carry 25 kg". It used none for "capital of
+  France" or "explain a bow drill".
+- A model Ollama says can't use tools just answers without them.
+
+### Answers that could hurt someone are checked against the books
+
+Medical and chemistry sections, emergencies and diagnosis, and questions about
+doses, poisons, eating wild plants, purifying water, lye, fuel and the like are
+checked against the books after the answer appears, so the answer itself isn't
+slowed down:
+- Each sentence with a number, a dose, a time, or a claim like "safe to eat"
+  or "do not…" is looked for in the passages the answer was given. Its numbers
+  must all be there (½, 1/2, 0.5 and "half" count as the same), with most of
+  its words.
+- The small model then double-checks only the sentences that failed, all in
+  one go, so a fair rewording isn't flagged. For example, "4 drops if it's
+  cloudy" is fine when the book says "double the dose".
+- What's left is listed under the answer, behind a warning bar: "Not in your
+  books — check before relying on it", followed by the lines. It's saved with
+  the chat and shows again when you reopen it.
+- If no book covered a high-risk question at all, it says the answer is from
+  the model's own memory.
+- Checked with the real model: in an answer about bleach and boiling, it kept
+  "boil for at least 10 minutes" (the book says 1) and an iodine dose the book
+  doesn't give, and cleared the rest. That took about 3 s on a 4-core
+  processor, after the answer had appeared.
 
 ### Journal
 
@@ -2046,12 +2202,23 @@ it takes its place when Prometheus next starts. The map downloads
 (`locations.db`, `local.sqlite`, `climate.sqlite`) and the Wikipedia build do
 the same.
 
-**Scanned books** (pictures of pages, no text in them — common with archive.org
-scans) can't be searched. The import notes each one once ("no text in it — it
-opens in the reader but can't be searched") instead of skipping it silently
-and trying again every time; Settings › This copy lists them as scanned, not as
-"not imported". A book that can't be read at all is noted the same way, and the
-rest of the import carries on.
+**Scanned books** (pictures of pages, no text in them, common with archive.org
+scans) are **read by text recognition** when they're imported, offline:
+- The text recognition is RapidOCR (`rapidocr_onnxruntime` in
+  requirements.txt, about 80 MB with its models).
+- Each page becomes text with its page number, so answers quote it, "From"
+  opens the right page, and the page pictures work as for any PDF.
+- It takes about 1.5 s a page on a 4-core processor, and the import shows
+  "page 30 of 412" as it goes.
+- On a clean test scan it got every word right except "2,000" read as "2,0o0".
+- Books set aside before as "no text in it": Settings › This copy ›
+  *Scanned books* › **Read them** (or `python tools/ingest.py --ocr`).
+- Without text recognition installed, a scanned book is noted once ("no text
+  in it — install text recognition to read it") instead of being skipped
+  silently and tried again every time. Settings › This copy lists it as
+  scanned, not "not imported".
+- A book that can't be read at all is noted the same way, and the rest of the
+  import carries on.
 
 **Upgrading from v19 or earlier:** run `python tools/ingest.py` once. It indexes the new
 `scientific_reference/` folder (needed by the Training Path) and, with the v22

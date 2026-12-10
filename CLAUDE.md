@@ -1155,15 +1155,86 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   shelf layout into <vault>/Prometheus/Study/. `subject_of_notes()` {source_key: subject} → `library_map.build(…,
   study_subjects)` → `f:study/<subject>` branches (index first). StudyPage "Open the notes" → the subject folder.
 - `study.organise(shelf, state, vault, say)`: pages/*.md → subject folders (state paths follow), <Topic>.md →
-  index, empty pages/ removed, vault Study/pages copies deleted only if byte-identical. TEMPORARY: top-level
-  "Move study notes.bat" → app/tools/organise_study.py (organise + `ingest --source study`); remove both once
-  the owner has run it. Checked on a scratch library: 5 sources re-indexed under the new paths, no duplicates.
+  index, empty pages/ removed, vault Study/pages copies deleted only if byte-identical. The one-time
+  "Move study notes.bat" + tools/organise_study.py were removed after the owner ran it (2026-12-10); organise()
+  now runs by itself at each Study.run start. Checked on a scratch library: re-indexed under the new paths.
 - Purge (owner: "if the model learned incorrect information"): `study.forget(topic|None, shelf, state, vault)` →
   {deleted, kept}: notes only that subject lists are deleted (+ `_vault_twin`), shared ones keep the subjects still
   listing them and move (organise), index + record + empty folders go, `_drop_links` strips [[dead]] from indexes/
   Related. `forget_missing()` (Study.run start; window `_trash_changed` when books were deleted) drops records of
   notes deleted elsewhere. StudyPage: bin per row + "Forget everything studied" (≥2 subjects), confirm_danger,
   refused while a run/test/index is busy → `forgotten(n)` → window `_trash_changed(True)` (ingest --tidy).
+
+## The AI using the app's tools itself + high-risk check (owner, 2026-12-10: "finish item 1, 2 … for high risk")
+- `core/ai/tool_calls.py`: READ/WRITE/PYTHON specs (Ollama function tools), `GUIDE` (in the system prompt when
+  tools are offered: never state times/distances/surroundings without a tool, each part of a question its tool,
+  save only when asked, don't name the tool), `run(name, args, ctx, allow_write, allow_python)` → `Outcome(text,
+  write: ToolResult|None, label, name, args)` reusing app_tools (`_set_on_card`, log_entry, save_spot, map_lookup…);
+  distance/water results carry `_daylight` (a small model said "before dark" unchecked). `tools_note(record)` in
+  `ContextManager.messages_for` like code_note.
+- `LLMEngine.stream(…, tools, run_tools, max_rounds 3)`: rounds loop; tool_calls collected from chunks →
+  assistant+tool messages → ask again; last round has no tools; 400 "…tool…" → `_no_tools` model, retry without.
+  With tools offered, a reply starting `_ANNOUNCE` ("I'll / Let me…") is held until its first sentence ends and more
+  follows; dropped if a call comes. Stats summed over rounds.
+- `ui/workers.ToolRunner(context, allow_write, allow_python)`: `run_from_thread` → each call on the UI thread via a
+  BlockingQueuedConnection signal (run_python on the worker), `used(outcome)`, `outcomes`. Window `_tools_for`
+  (config.ai_tools, not emergency/crisis/low power/thrashing/sandbox answer) → LLMWorker(tools, runner);
+  `_tool_used` → show_researching(label) + trace.tools; `_tools_finished` → history "tools", "Used: …" note,
+  ActionRow per write. Settings › Model checkbox. Real model (qwen3:4b-instruct, CPU): +~1,450 prompt tokens,
+  prefix-cached after the first. tests/test_tool_calls.py (8); window: scratchpad/toolwin/run.py.
+- `core/answers/verify.py`: `high_risk(tab, intent, question)` (RISK_TABS/INTENTS/WORDS), `claims` (number, safety
+  word, or a number word + unit), `numbers` (Fraction; ½ 1/2 0.5 "half"; 2,000 one number), `supported` (numbers ⊆
+  one passage + coverage ≥0.5), `confirm` (one librarian call, "n YES/NO"), `check` → Check(unsupported,
+  no_sources, confirmed_by_model).note(). `PreparedAnswer.passages` (knowledge path on_subject texts). Window:
+  `_answer_check` set in _answer_prepared → `_check_answer` after done (thread; librarian or speaker, none on low
+  power) → `_CheckBridge` → `_answer_checked` → history "unchecked" + `ui/chat/check_note.CheckNote` (#checkNote
+  warning bar), re-shown by ChatView `_place_sources`; trace.unchecked. tests/test_verify.py (7).
+
+## Voices, identity, study subjects, Coding section (owner, 2026-12-10)
+- `core/voice/personas.py` PERSONAS (cave johnson, chamber, clove, data, glados, jarvis, pda, prime → "Optimus Prime",
+  scorch → Titanfall 2 Titan, tejo; owner's voice notes) + STEP_BACK; `built_in(voice)`. Config.use_voice falls back
+  to it when no stored profile; load() once (`personas_applied` absent) moves stored profiles of those voices to
+  `voice_profiles_before`. Settings: built-in shown on swap, "Use this voice's own personality". Persona now in
+  every section (`_tab_system` "How you come across … facts exact") and leads the companion (`{style}` slot:
+  "Talk in character: …" else the plain style).
+- Characters separate from voices (owner): Settings `_character` combo (own / each PERSONAS key / custom) →
+  `_pick_character` fills name+persona (stored per voice as before), `_show_character` via `personas.character(text)`;
+  a voice with no profile and no character starts as itself (plain). STEP_BACK forbids invented readings/odds/places;
+  PDA rewritten (owner: "rewrite the pda personality"): no sensors, levels in words, explicit never-list
+  (reading, percentage, distance, time limit, amount), "Insufficient data.", never recites these rules. A/B with
+  qwen3:4b-instruct (scratchpad/pda/ab.py, 6 questions × 2 seeds): made-up figures 8/12 → 1/12; a shorter
+  version without the explicit list did worse (5/12).
+- THEO described the owner's town/work as its own: about_line now "About the person you're talking to — them, not
+  you…"; COMPANION identity = AI companion, remembers chats, reads library/notes, only says about itself what's
+  written. Real model: OLD 3/3 claimed them, NEW 0/3. Stock endings: prompt rule + `llm_bounds.drop_stock_ending`
+  in `_on_response_done` (shown + saved). Prompt-size test caps raised (1850 / 2250).
+- polish `year_words`/`years` (context: in/since/born…, decades, ranges, months, AD/BC; amounts left).
+  tts `refresh_devices()` (sd._terminate/_initialize) + retry in play_with_sounddevice; Settings › Voice refresh +
+  Test (SettingsPage.tts = window tts).
+- study: `field_of` (FIELDS regex, brackets decide: "Python (genus)" Biology), `topic_dir` = shelf/<field>/<slug>;
+  organise generalised (index found anywhere, vault twins of moved files removed if identical, `_remove_empty`),
+  run at Study.run start with `consolidate` (`same_subject` = equal word sets minus `_FILLER`, plural s; `merge`).
+  `meanings(topic, wiki)` (one try, no wait; disambiguation page → entries minus `_SKIP_MEANINGS` sections/
+  `_NOT_STUDY` abouts; real article → only with a clashing `_ASK_SECTIONS` computing meaning of another field) →
+  StudyPage `MeaningWorker` + `ChooseMeaning`; `existing_subject` carries on. Known pages: `_page_names` (title/url/
+  key, `_norm_title`) checked before fetching and after (redirects) → listed, `Progress.known`. `write_index`
+  module-level. Mind map: field → subject → notes. tests/test_study.py TestMeanings/TestSubjects.
+- "study" was in TAB_DOMAINS but in no DOMAIN_PARTITIONS tier → never searched on knowledge tabs. Now tier2
+  everywhere, tier1 (last) in electronics/chemistry, tier1 first in coding; SOURCE_TIERS study 74 ("Study notes").
+  Coding section: Tab id "coding" (code-xml), TAB_DOMAINS/partition (study, coding, programming, software), prompt
+  + `code_styles.get(config.code_style).line()`. Study forget → `ingest --source study` (moved shared notes).
+
+## About you from a file, scanned books (owner, 2026-12-10)
+- `core/you/about_file.py`: `proposals(text, complete)` (frontmatter props via _KEYS → fields; "Key: value" lines;
+  rest → ABOUT_SYSTEM through `notice.parse` (grounded), list values split) → [Proposal(field, value, how)],
+  `apply(memory, chosen)` (lists add once), `find_in_vault` (_ABOUT_NAMES, not Prometheus/ or dot dirs). Settings ›
+  You: "Fill in from a file…" + vault buttons → `FileReader` QThread (librarian, or speaker if one model) →
+  `ChooseFacts` ticks → apply → `_refresh_user_fields`. SettingsPage.llm set by the window. tests/test_about_file.py.
+- `core/library/ocr.py` (rapidocr_onnxruntime, in requirements + WHAT_FOR): `read_pdf(path, progress, dpi 200)` (a
+  page's own text if ≥20 words, else its picture read; `_in_reading_order`), `available()`. ingest: `_NoText` on a
+  PDF → `_read_scanned` → chunk_pages (+ page images if eligible), processed "ocr": True, paged; else recorded
+  (message says to install). `--ocr` → `retry_scanned()` drops "no text" entries first. Inventory "Scanned books" →
+  Job "Read them" (`ingest --ocr`) when available. Measured 1.4 s/page here. tests/test_ocr.py (skips without it).
 
 ## Conventions (owner's standing preferences)
 - Colour never on text — use left bars, borders, small bar widgets. No pills/badges.

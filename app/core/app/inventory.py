@@ -350,10 +350,17 @@ def library_items(root: Path) -> List[Item]:
                       Job("Import them", ["tools/ingest.py"], long="a minute per few books")
                       if fresh else None))
     if unreadable:
+        # Text recognition (core/library/ocr) reads them — installed with the Python packages
+        from core.library import ocr
+        can = ocr.available()
         items.append(Item("Library", "Scanned books (no text to search)", OPTIONAL,
                           f"{len(unreadable)}: " + ", ".join(unreadable[:3]) + ("…" if len(unreadable) > 3 else "")
-                          + " — pictures of pages with no text in them. They open in the reader; the AI "
-                            "can't search or quote them without OCR."))
+                          + " — pictures of pages with no text in them. "
+                          + ("Text recognition can read them (about a second or two a page)." if can else
+                             "Install text recognition (rapidocr, in Python packages above) to read them; "
+                             "until then they open in the reader but can't be searched or quoted."),
+                          Job("Read them", ["tools/ingest.py", "--ocr"], long="a second or two a page")
+                          if can else None))
     # The same book twice (core/library/copies): extra copies can go
     try:
         from core.app.paths import setup_dir

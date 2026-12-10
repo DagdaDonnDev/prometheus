@@ -277,6 +277,7 @@ class Ingester:
         self.rebuild = rebuild
         self.processed = self._load_processed()
         self.all_chunks: List[Dict] = []
+        self._ocr_read: set = set()               # scanned PDFs read by text recognition this run
 
         # Try to load vector DB
         self.collection = None
@@ -334,6 +335,7 @@ class Ingester:
         skipped = 0
         duplicates = 0
         unreadable = 0
+        scanned = 0             # scanned books read by text recognition (core/library/ocr)
 
         # Step 0: tidy the index before adding anything new
         #   - forget files that were deleted from knowledge_base/
@@ -435,10 +437,23 @@ class Ingester:
                     if not chunks:
                         raise _NoText()
                 except _NoText:
-                    self._record_unreadable(file_hash, file_path, source, domain, content_sha,
-                                            "no text in it (a scanned book?)")
-                    unreadable += 1
-                    continue
+                    # A scanned book: read the pictures of its pages (core/library/ocr),
+                    # if text recognition is installed — else recorded as before
+                    pages = self._read_scanned(file_path) if is_pdf else []
+                    if not pages:
+                        self._record_unreadable(file_hash, file_path, source, domain, content_sha,
+                                                "no text in it (a scanned book?)" if not is_pdf or
+                                                self._ocr_ready() else
+                                                "no text in it (a scanned book — install text recognition "
+                                                "to read it: Settings › This copy)")
+                        unreadable += 1
+                        continue
+                    chunks = self.chunker.chunk_pages(pages, source, domain)
+                    if image_eligible:
+                        image_dir = domain_dir / "_images"
+                        img_count = len(self.extractor.extract_page_images(file_path, image_dir, source))
+                        total_images += img_count
+                    scanned += 1
                 except Exception as e:
                     self._record_unreadable(file_hash, file_path, source, domain, content_sha,
                                             f"couldn't be read ({type(e).__name__}: {e})")
@@ -457,7 +472,8 @@ class Ingester:
                     "chunks": len(chunks),
                     "images": img_count,
                     "content_sha": content_sha,
-                    "paged": bool(is_pdf and image_eligible),
+                    "paged": bool(is_pdf and (image_eligible or file_path in self._ocr_read)),
+                    **({"ocr": True} if is_pdf and file_path in self._ocr_read else {}),
                 }
 
                 total_files += 1
@@ -468,6 +484,8 @@ class Ingester:
         print(f"\n📊 Summary:")
         print(f"  Files processed: {total_files}")
         print(f"  Files skipped (already indexed): {skipped}")
+        if scanned:
+            print(f"  Scanned books read by text recognition: {scanned}")
         if duplicates:
             print(f"  Duplicate files skipped: {duplicates} "
                   f"(delete the extra copies to stop this message)")
@@ -646,6 +664,39 @@ class Ingester:
                     ]})
                 except Exception:
                     pass
+
+    def _ocr_ready(self) -> bool:
+        from core.library import ocr
+        return ocr.available()
+
+    def _read_scanned(self, file_path: Path):
+        """A PDF with no text: each page's picture read (core/library/ocr). [] if it can't be."""
+        if not self._ocr_ready():
+            return []
+        from core.library import ocr
+        print(f"  … {file_path.name}: no text in it — reading the pages (text recognition)")
+
+        def said(page, pages):
+            if page == pages or page % 10 == 0:
+                print(f"     page {page} of {pages} ({100 * page // pages}%)", flush=True)
+        try:
+            pages = ocr.read_pdf(file_path, said)
+        except Exception as e:
+            print(f"  ⚠ {file_path.name}: text recognition failed ({e})")
+            return []
+        if sum(len(t.split()) for _, t in pages) < 30:
+            return []
+        self._ocr_read.add(file_path)
+        return pages
+
+    def retry_scanned(self) -> int:
+        """`--ocr`: books recorded before as having no text are read again (now with recognition)."""
+        again = [k for k, e in self.processed.items() if str(e.get("unreadable", "")).startswith("no text")]
+        for k in again:
+            del self.processed[k]
+        if again:
+            self._save_processed()
+        return len(again)
 
     def _record_unreadable(self, file_hash, file_path, source, domain, content_sha, why: str):
         """Noted as done, with no passages and why — so it isn't tried on every
@@ -1120,6 +1171,11 @@ def main():
         help="Fill in readable book titles (knowledge_base/titles.json) — seconds"
     )
     parser.add_argument(
+        "--ocr",
+        action="store_true",
+        help="Read scanned books set aside before as having no text (text recognition), then import"
+    )
+    parser.add_argument(
         "--tidy",
         action="store_true",
         help="Only drop the passages of deleted books (after emptying the Library's Trash) — quick"
@@ -1181,6 +1237,13 @@ def main():
         create_sample_knowledge_base()
 
     ingester = Ingester(rebuild=args.rebuild)
+    if args.ocr:
+        from core.library import ocr
+        if not ocr.available():
+            print("Text recognition isn't installed: pip install rapidocr_onnxruntime "
+                  "(or Settings › This copy › Python packages).")
+            sys.exit(1)
+        print(f"Reading {ingester.retry_scanned()} scanned book(s) set aside before…")
     ingester.ingest_all(source_filter=args.source)
     # Readable names for any new books (shown under answers)
     from core.library import titles

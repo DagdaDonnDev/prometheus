@@ -386,6 +386,7 @@ WHAT_FOR = {
     "beautifulsoup4": "importing web pages",
     "lxml": "importing web pages",
     "dulwich": "updating itself (unless git is installed)",
+    "rapidocr_onnxruntime": "reading scanned books (text recognition)",
 }
 
 

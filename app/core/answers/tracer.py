@@ -94,6 +94,8 @@ class QueryTrace:
     brief_text:     str = ""        # speaker → librarian: "SEARCH … | QUESTION …"
     librarian_text: str = ""        # librarian's facts, or NOT FOUND
     recall:         str = ""        # earlier lines of the chat sent with the question
+    tools:          list = field(default_factory=list)   # app tools the speaker used ("name: result")
+    unchecked:      list = field(default_factory=list)   # high-risk lines its books don't back up
     librarian_stats: str = ""       # its load / read / write times
     search_ms:      int = 0         # the library search (meaning + words)
     response_text:  str = ""        # the reply the person got
@@ -335,6 +337,10 @@ def print_recent(n: int = 10):
             print(f"            passages disagree: {t.contradiction}")
         if t.steps_from:
             print(f"            steps from: {t.steps_from}")
+        for used in getattr(t, "tools", None) or []:
+            print(f"            tool: {used}")
+        for line in getattr(t, "unchecked", None) or []:
+            print(f"            not in the books: {line}")
         if t.librarian_stats:
             print(f"            librarian time: {t.librarian_stats}")
         if t.response_text:

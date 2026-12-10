@@ -69,6 +69,7 @@ class Config:
     # "calculate", "simulate", a .csv file). Auto-run skips the Run button but
     # still shows the code first.
     sandbox_enabled: bool = False
+    ai_tools: bool = True                   # the AI may use the app's tools itself (core/ai/tool_calls)
     # Battery saver (Settings → Model): on battery, low-power mode at or under
     # battery_low_at %, and the AI off (guides, map, tools still work) at or
     # under battery_ai_off_at %. Plugged in → back to normal.
@@ -119,6 +120,10 @@ class Config:
     assistant_name: str = "Prometheus"
     assistant_persona: str = ""   # e.g. "a calm old sailor who's seen a lot" — empty = plain friend
     voice_profiles: Dict[str, Dict[str, str]] = field(default_factory=dict)
+    # Character voices got their own personalities (core/voice/personas, 2026-12-10). Profiles saved
+    # for them before that (often just whatever was showing in Settings) were set aside here, once.
+    personas_applied: bool = False
+    voice_profiles_before: Dict[str, Dict[str, str]] = field(default_factory=dict)
 
     # Obsidian (Settings → Obsidian): the vault folder, and whether your own
     # notes there are used as a source
@@ -148,6 +153,10 @@ class Config:
         """
         self.tts_voice = voice or ""
         prof = self.voice_profiles.get(self.tts_voice)
+        if not prof:
+            # A character voice comes with its own personality (core/voice/personas)
+            from core.voice.personas import built_in
+            prof = built_in(self.tts_voice)
         if prof:
             self.assistant_name = prof.get("name") or "Prometheus"
             self.assistant_persona = prof.get("persona", "")
@@ -185,6 +194,14 @@ class Config:
                     (cfg.assistant_persona or cfg.assistant_name != "Prometheus"):
                 cfg.voice_profiles[cfg.tts_voice] = {"name": cfg.assistant_name,
                                                      "persona": cfg.assistant_persona}
+            # Once: character voices start with their own personality (owner: "automatically
+            # speak in each of these personalities when that voice is chosen"); what was saved
+            # for them before is kept in voice_profiles_before
+            if "personas_applied" not in data:          # (a config from before this — once)
+                from core.voice.personas import built_in
+                for voice in [v for v in cfg.voice_profiles if built_in(v)]:
+                    cfg.voice_profiles_before[voice] = cfg.voice_profiles.pop(voice)
+                cfg.personas_applied = True
             cfg.use_voice(cfg.tts_voice)
             # Older Settings only changed llm_model, which chats never used.
             # If that was changed and the per-tab models weren't, carry it over.

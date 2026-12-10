@@ -394,13 +394,22 @@ class ChatView(QWidget):
     def _place_sources(self, msg: dict, index: int) -> int:
         """A saved answer's sources, still clickable after a restart. Returns how
         many widgets went in (0 or 1)."""
-        links = msg.get("source_links") if msg.get("role") == "assistant" else None
-        if not links:
+        if msg.get("role") != "assistant":
             return 0
-        panel = ImagePanel(None, None, links=links)
-        panel.source_clicked.connect(self.source_clicked)
-        self._messages_layout.insertWidget(index, panel)
-        return 1
+        placed = 0
+        links = msg.get("source_links")
+        if links:
+            panel = ImagePanel(None, None, links=links)
+            panel.source_clicked.connect(self.source_clicked)
+            self._messages_layout.insertWidget(index, panel)
+            placed += 1
+        # A high-risk answer's check (core/answers/verify), as it was shown
+        check = msg.get("unchecked")
+        if check and check.get("note"):
+            from ui.chat.check_note import CheckNote
+            self._messages_layout.insertWidget(index + placed, CheckNote(check["note"], check.get("lines", [])))
+            placed += 1
+        return placed
 
     def _hide_welcome(self):
         """The first message replaces the welcome panel."""

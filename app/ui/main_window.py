@@ -287,7 +287,8 @@ class MainWindow(QMainWindow):
                                          vault=obsidian.vault_path)
             self._study_page.studied.connect(self._studied)
             # Forgotten notes leave the library index (ingest --tidy, like the Trash)
-            self._study_page.forgotten.connect(lambda n: n and self._trash_changed(True))
+            # (the whole study shelf again: forgetting can move a shared note to another subject)
+            self._study_page.forgotten.connect(lambda n: self._trash_changed(True, ["--source", "study"]))
             self._library_stack.addWidget(self._study_page)
             widget = self._library_stack
         elif page == "Map":
@@ -319,6 +320,8 @@ class MainWindow(QMainWindow):
         elif page == "Settings":
             from ui.dialogs.settings_dialog import SettingsPage
             self._settings_page = SettingsPage(self.config, self.memory, obsidian_sync=self._obsidian_sync)
+            self._settings_page.tts = self.tts                # Settings › Voice › Test
+            self._settings_page.llm = self.llm                # Settings › You › Fill in from a file
             self._settings_page.changed.connect(self._after_settings)
             self._add_settings_extras()
             widget = self._settings_page
@@ -1412,7 +1415,7 @@ class MainWindow(QMainWindow):
         return library_map.build(self.tab_manager.tabs, counts, titles.title_for, notes,
                                  docs, wiki_lookup.article_count(), CROSS_TAB_DOMAINS, subjects)
 
-    def _trash_changed(self, books_deleted: bool):
+    def _trash_changed(self, books_deleted: bool, ingest_args=None):
         """
         Something went in or out of the Library's Trash.
         Step 1: notes moved: the next search lists the vault again
@@ -1433,7 +1436,7 @@ class MainWindow(QMainWindow):
             return
         self._tidy_runner = IngestRunner(self)
         self._tidy_runner.done.connect(self._trash_tidied)
-        self._tidy_runner.start(["--tidy"])
+        self._tidy_runner.start(ingest_args or ["--tidy"])
 
     def _trash_tidied(self, ok: bool, code: int):
         if ok:
@@ -2042,6 +2045,12 @@ class MainWindow(QMainWindow):
         self.chat_view.hide_researching()
         # Images and source names belong to THIS answer (never leftovers)
         self._answer_media = (prepared.images, prepared.sources, getattr(prepared, "source_links", []))
+        # A high-risk answer is checked against its passages once it's done (core/answers/verify)
+        from core.answers import verify
+        self._answer_check = None
+        if verify.high_risk(tab.id, prepared.intent, getattr(self, "_last_user_text", "")) \
+                and not getattr(self, "_code_record", None):
+            self._answer_check = list(getattr(prepared, "passages", []) or [])
 
         # Step 9: tell the user about mode and sources
         if prepared.status_text:
@@ -2083,10 +2092,17 @@ class MainWindow(QMainWindow):
         self.chat_view.start_assistant_message()
 
         keep_alive(getattr(self, "_llm_worker", None))
+        # The app's tools, when the speaker may use them (core/ai/tool_calls)
+        tools, runner = self._tools_for(prepared)
+        system = prepared.system_prompt
+        if tools:
+            from core.ai.tool_calls import GUIDE
+            system = (system + "\n\n" + GUIDE).strip()
         self._llm_worker = LLMWorker(
-            self.llm, messages, prepared.system_prompt,   # fixed instructions only
+            self.llm, messages, system,   # fixed instructions only
             tab_id=tab.id,
             intent=prepared.intent,
+            tools=tools, tool_runner=runner,
         )
         self._llm_worker.token_received.connect(self._on_token)
         self._llm_worker.thinking.connect(lambda: self.chat_view.show_researching("Thinking it through"))
@@ -2095,6 +2111,106 @@ class MainWindow(QMainWindow):
         )
         self._llm_worker.error_occurred.connect(self._on_error)
         self._llm_worker.start()
+
+    def _check_answer(self, tab, answer: str):
+        """
+        A high-risk answer, after it's shown: its numbers, doses and safety
+        claims looked for in the passages it was given — on a thread (the
+        librarian double-checks what the word check can't find). What's not
+        there is listed under the answer (and kept with the message).
+        """
+        passages = getattr(self, "_answer_check", None)
+        self._answer_check = None
+        if passages is None or not answer.strip():
+            return
+        import threading
+        from core.answers import verify
+        complete = None
+        if not getattr(self.config, "low_power_active", False):
+            model = (self.config.librarian_model if getattr(self.config, "two_models", True)
+                     and not getattr(self.llm, "thrashing", False) else self.config.speaker_model)
+            complete = lambda system, prompt: self.llm.complete(system, prompt, model=model,
+                                                                temperature=0.0, max_tokens=80, timeout=60)
+        if not hasattr(self, "_check_bridge"):
+            self._check_bridge = _CheckBridge()
+            self._check_bridge.done.connect(self._answer_checked)
+        message = tab.history[-1]
+        gen = self._generation_id
+
+        def work():
+            try:
+                result = verify.check(answer, passages, complete)
+            except Exception:
+                return
+            self._check_bridge.done.emit((gen, tab, message, result))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _answer_checked(self, payload):
+        gen, tab, message, result = payload
+        note = result.note()
+        trace = tracer.get_current()
+        if trace is not None:
+            trace.unchecked = list(result.unsupported) or (["(no passages)"] if result.no_sources else [])
+        if not note:
+            return
+        message["unchecked"] = {"note": note, "lines": list(result.unsupported)}
+        self.tab_manager.save()
+        if tab is self.tab_manager.get_active_tab() and message in tab.history:
+            from ui.chat.check_note import CheckNote
+            self.chat_view.add_card(CheckNote(note, result.unsupported))
+
+    def _tools_for(self, prepared):
+        """
+        Tools for this answer, or (None, None): switched on in Settings, not an
+        emergency or a crisis, not low power, not while the models are swapping,
+        and not an answer already worked out in the sandbox.
+        """
+        self._tool_runner = None
+        if not getattr(self.config, "ai_tools", True) or getattr(self, "_code_record", None):
+            return None, None
+        if (prepared.intent or "") in ("emergency", "crisis") or getattr(self.config, "low_power_active", False):
+            return None, None
+        if getattr(self.llm, "thrashing", False):
+            return None, None
+        from core.ai import tool_calls
+        from ui.workers import ToolRunner
+        python = bool(getattr(self.config, "sandbox_enabled", False))
+        runner = ToolRunner(self._app_context, allow_write=True, allow_python=python, parent=self)
+        gen = self._generation_id
+        runner.used.connect(lambda o: gen == self._generation_id and self._tool_used(o))
+        self._tool_runner = runner
+        return tool_calls.specs(allow_write=True, allow_python=python), runner
+
+    def _tool_used(self, outcome):
+        """A tool ran mid-answer: the chat says what it's doing ("Looked at the map…")."""
+        self.chat_view.show_researching(outcome.label)
+        trace = tracer.get_current()
+        if trace is not None:
+            used = getattr(trace, "tools", None) or []
+            used.append(f"{getattr(outcome, 'name', '')}: {outcome.text[:120]}")
+            trace.tools = used
+
+    def _tools_finished(self, tab):
+        """
+        After the answer: which tools it used goes with the message (the model
+        sees them in later turns; a note says so), and each thing it saved gets
+        Undo, like the fixed commands.
+        """
+        runner = getattr(self, "_tool_runner", None)
+        self._tool_runner = None
+        if runner is None or not runner.outcomes:
+            return
+        tab.history[-1]["tools"] = [{"name": getattr(o, "name", ""), "args": getattr(o, "args", {}),
+                                     "result": o.text[:600], "label": o.label} for o in runner.outcomes]
+        labels = list(dict.fromkeys(o.label for o in runner.outcomes))
+        self.chat_view.add_note("Used: " + " · ".join(labels))
+        from ui.chat.action_row import ActionRow
+        for o in runner.outcomes:
+            if o.write is not None:
+                row = ActionRow(o.write)
+                row.offered.connect(lambda new: self._app_tool_changed(new.kind))
+                self.chat_view.add_card(row)
+                self._app_tool_changed(o.write.kind)
 
     def _on_token(self, token: str):
         """Handle incoming token from LLM stream."""
@@ -2118,6 +2234,9 @@ class MainWindow(QMainWindow):
         self.input_bar.set_generating(False)
 
     def _on_response_done(self, tab: Tab, full_response: str):
+        # No stock closing line ("What do you think?", "Go on.") — shown or saved
+        from core.ai.llm_bounds import drop_stock_ending
+        full_response = drop_stock_ending(full_response)
         self.tts.flush()
         trace = tracer.get_current()
         if trace and self.llm.last_stats:
@@ -2142,6 +2261,8 @@ class MainWindow(QMainWindow):
             tab.history[-1]["code"] = record
             self._code_record = None
         self.chat_view.attach_last(tab.history[-1])
+        self._tools_finished(tab)
+        self._check_answer(tab, full_response)
         if self.context_mgr.should_summarize(tab):
             QTimer.singleShot(1000, lambda: self._background_summarize(tab))
         self.tab_manager.save()
@@ -2769,6 +2890,11 @@ class _NoticedBridge(QObject):
 class _NoticeBridge(QObject):
     """Carries what the startup model check found to the window."""
     said = Signal(str)
+
+
+class _CheckBridge(QObject):
+    """A high-risk answer's check, back from its thread: (generation, tab, message, verify.Check)."""
+    done = Signal(object)
 
 
 class _GpuBridge(QObject):

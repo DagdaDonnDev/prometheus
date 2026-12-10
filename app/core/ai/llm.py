@@ -3,6 +3,7 @@ LLM Engine — any Ollama model (default LFM2.5 1.2B Instruct), token streaming.
 Fully offline. Unlimited. No API keys.
 """
 
+import re
 import requests
 import json
 from typing import Generator, List, Dict, Optional, Callable
@@ -94,6 +95,11 @@ def _repeat_point(text: str, seen: list, checked: list, final: bool = False) -> 
             seen.append(key)
         pos += len(line) + 1
     return None
+
+
+# A model about to use a tool often says so first ("I'll check your journal…")
+_ANNOUNCE = re.compile(r"^(?:i'?ll|i will|let me|let's|i'm going to|i am going to|checking|looking|"
+                       r"one moment|first,? i|i need to|to answer)", re.I)
 
 
 def fast_local_url(url: str) -> str:
@@ -235,117 +241,182 @@ class LLMEngine:
         intent: str = "",
         model: str = "",
         on_thinking: Optional[Callable[[], None]] = None,
+        tools: Optional[List[Dict]] = None,
+        run_tools: Optional[Callable[[List[Dict]], List[Dict]]] = None,
+        max_rounds: int = 3,
     ):
         """
         Stream tokens from the speaker (the model that talks to you).
         Temperature varies by intent — lower for safety-critical,
         higher for conversation and reflection.
+
+        tools + run_tools (core/ai/tool_calls): the model may ask for one of
+        the app's tools instead of answering. Then run_tools(calls) → the
+        "tool" messages, and the model is asked again with them — at most
+        max_rounds asks; the last one has no tools, so it must answer.
+        A model Ollama says can't use tools is asked again without them
+        (and remembered: `_no_tools`).
         """
         model = model or self.config.model_for_tab(tab_id)
         temperature = INTENT_TEMPERATURE.get(intent, DEFAULT_TEMPERATURE)
-        in_think = False      # inside a <think> block a model wrote anyway
         # A thinking-only model (the 2507 "qwen3:4b") writes its reasoning
         # into the reply when told not to think — asked to think, Ollama keeps
         # the reasoning apart and only the answer is shown
         think = self.thinks(model, intent) or self.thinks_anyway(model)
         told_thinking = False
-        seen_lines: list = []        # finished lines so far (loop guard)
-        checked = [0]                # how far full_response has been checked
+        no_tools = self.__dict__.setdefault("_no_tools", set())
+        if model in no_tools:
+            tools = None
+        convo = [{"role": "system", "content": system_prompt}] + list(messages)
+        full_response = ""
+        rounds = 0
 
         try:
-            payload = {
-                "model": model,
-                "messages": [
-                    {"role": "system", "content": system_prompt}
-                ] + messages,
-                "stream": True,
-                "keep_alive": self.keep_alive(),
-                **({"think": True} if think else _thinking_off(model)),
-                "options": {
-                    "num_ctx":     self.context_for(model),
-                    # thinking uses up reply tokens too — give it room
-                    "num_predict": self.reply_tokens(intent) + (THINK_TOKENS if think else 0),
-                    **sampling_for(model, intent, temperature),
+            while True:
+                rounds += 1
+                offer = tools if (tools and run_tools and rounds <= max_rounds) else None
+                in_think = False      # inside a <think> block a model wrote anyway
+                seen_lines: list = []        # finished lines so far (loop guard)
+                checked = [len(full_response)]   # how far full_response has been checked
+                calls: List[Dict] = []
+                done_reason = None
+                held, released = "", False
+                payload = {
+                    "model": model,
+                    "messages": convo,
+                    "stream": True,
+                    "keep_alive": self.keep_alive(),
+                    **({"think": True} if think else _thinking_off(model)),
+                    **({"tools": offer} if offer else {}),
+                    "options": {
+                        "num_ctx":     self.context_for(model),
+                        # thinking uses up reply tokens too — give it room
+                        "num_predict": self.reply_tokens(intent) + (THINK_TOKENS if think else 0),
+                        **sampling_for(model, intent, temperature),
+                    }
                 }
-            }
+                this_round = ""
 
-            full_response = ""
+                with requests.post(
+                    f"{self.base_url}/api/chat",
+                    json=payload,
+                    stream=True,
+                    timeout=120
+                ) as response:
 
-            with requests.post(
-                f"{self.base_url}/api/chat",
-                json=payload,
-                stream=True,
-                timeout=120
-            ) as response:
+                    if response.status_code != 200:
+                        body = response.text[:300] if hasattr(response, "text") else ""
+                        if offer and response.status_code == 400 and "tool" in body.lower():
+                            no_tools.add(model)          # this model can't use tools: answer without
+                            tools = None
+                            rounds -= 1
+                            continue
+                        on_error(f"Ollama error: {response.status_code}")
+                        return
 
-                if response.status_code != 200:
-                    on_error(f"Ollama error: {response.status_code}")
-                    return
-
-                for line in response.iter_lines():
-                    if line:
+                    for line in response.iter_lines():
+                        if not line:
+                            continue
                         try:
                             data = json.loads(line)
-                            if not told_thinking and data.get("message", {}).get("thinking"):
-                                told_thinking = True       # say it's thinking, once
-                                if on_thinking:
-                                    on_thinking()
-                            token = data.get("message", {}).get("content", "")
-                            # Hide a <think>…</think> block if one comes through anyway
-                            if token and (in_think or ("<think>" in token and not full_response.strip())):
-                                in_think = "</think>" not in token
-                                token = token.split("</think>", 1)[1].lstrip() if "</think>" in token else ""
-                            elif token and "</think>" in token:
-                                # Reasoning written as the reply, closed by a lone
-                                # </think>: keep only what follows; the final reply
-                                # replaces what was shown, and next time it's asked
-                                # to think (kept apart)
-                                full_response, token = "", token.split("</think>", 1)[1].lstrip()
-                                seen_lines.clear()
-                                checked[0] = 0
-                                self.__dict__.setdefault("_thinks_anyway", set()).add(model)
-                            if token and not full_response:
-                                token = token.lstrip()        # a reply starts with its first word
-                            if token:
-                                full_response += token
-                                on_token(token)
-                                # Stuck in a loop? The bench caught the same step
-                                # three times over ("Use the position of the sun…").
-                                # A finished line said before → stop there.
-                                if "\n" in token:
-                                    cut = _repeat_point(full_response, seen_lines, checked)
-                                    checked[0] = full_response.rfind("\n") + 1
-                                    if cut is not None:
-                                        full_response = full_response[:cut].rstrip()
-                                        on_done(full_response)
-                                        return
-
-                            if data.get("done"):
-                                # The last line has no newline after it: check it too
-                                cut = _repeat_point(full_response, seen_lines, checked, final=True)
-                                if cut is not None:
-                                    full_response = full_response[:cut].rstrip()
-                                # Hit the length limit mid-reply: say so, so it
-                                # doesn't just stop mid-step ("go on" continues)
-                                elif data.get("done_reason") == "length" and full_response.strip():
-                                    note = CUT_SHORT_NOTE
-                                    full_response += note
-                                    on_token(note)
-                                # Ollama reports where the time went (nanoseconds)
-                                ns = lambda k: int(data.get(k, 0) or 0) // 1_000_000
-                                self.last_stats = {
-                                    "load_ms":        ns("load_duration"),
-                                    "prompt_tokens":  int(data.get("prompt_eval_count", 0) or 0),
-                                    "prompt_eval_ms": ns("prompt_eval_duration"),
-                                    "gen_tokens":     int(data.get("eval_count", 0) or 0),
-                                    "gen_ms":         ns("eval_duration"),
-                                }
-                                self._note_load(model, self.last_stats["load_ms"])
-                                on_done(full_response)
-                                return
-
                         except json.JSONDecodeError:
                             continue
+                        msg = data.get("message", {}) or {}
+                        if msg.get("tool_calls"):
+                            calls += msg["tool_calls"]     # asked for a tool (run after this round)
+                        if not told_thinking and msg.get("thinking"):
+                            told_thinking = True       # say it's thinking, once
+                            if on_thinking:
+                                on_thinking()
+                        token = msg.get("content", "")
+                        # Hide a <think>…</think> block if one comes through anyway
+                        if token and (in_think or ("<think>" in token and not this_round.strip())):
+                            in_think = "</think>" not in token
+                            token = token.split("</think>", 1)[1].lstrip() if "</think>" in token else ""
+                        elif token and "</think>" in token:
+                            # Reasoning written as the reply, closed by a lone
+                            # </think>: keep only what follows; the final reply
+                            # replaces what was shown, and next time it's asked
+                            # to think (kept apart)
+                            full_response = full_response[:len(full_response) - len(this_round)]
+                            this_round, token = "", token.split("</think>", 1)[1].lstrip()
+                            seen_lines.clear()
+                            checked[0] = len(full_response)
+                            self.__dict__.setdefault("_thinks_anyway", set()).add(model)
+                        # With tools on offer, "I'll check the map…" before a tool
+                        # call is held back: dropped if the call comes, said if not
+                        if token and offer and not released:
+                            held += token
+                            h = held.lstrip()
+                            if len(h) < 14 or (_ANNOUNCE.match(h) and len(h) < 300
+                                               and not re.search(r"[.!?…:]\s+\S", h)):
+                                token = ""
+                            else:
+                                token, held, released = held, "", True
+                        if token and not this_round:
+                            token = token.lstrip()        # a reply starts with its first word
+                            if token and full_response and not full_response.endswith("\n"):
+                                token = "\n\n" + token     # (after words said before a tool)
+                        if token:
+                            full_response += token
+                            this_round += token
+                            on_token(token)
+                            # Stuck in a loop? The bench caught the same step
+                            # three times over ("Use the position of the sun…").
+                            # A finished line said before → stop there.
+                            if "\n" in token:
+                                cut = _repeat_point(full_response, seen_lines, checked)
+                                checked[0] = full_response.rfind("\n") + 1
+                                if cut is not None:
+                                    full_response = full_response[:cut].rstrip()
+                                    on_done(full_response)
+                                    return
+
+                        if data.get("done"):
+                            # Ollama reports where the time went (nanoseconds); a
+                            # tool round's time adds to the answer's
+                            ns = lambda k: int(data.get(k, 0) or 0) // 1_000_000
+                            stats = {
+                                "load_ms":        ns("load_duration"),
+                                "prompt_tokens":  int(data.get("prompt_eval_count", 0) or 0),
+                                "prompt_eval_ms": ns("prompt_eval_duration"),
+                                "gen_tokens":     int(data.get("eval_count", 0) or 0),
+                                "gen_ms":         ns("eval_duration"),
+                            }
+                            if rounds > 1 and self.last_stats:
+                                stats = {k: v + self.last_stats.get(k, 0) for k, v in stats.items()}
+                            self.last_stats = stats
+                            self._note_load(model, ns("load_duration"))
+                            done_reason = data.get("done_reason")
+                            break
+
+                # Words held back and no tool asked for after all: say them now
+                if held and not calls:
+                    token = held.lstrip() if not this_round else held
+                    if token and full_response and not this_round and not full_response.endswith("\n"):
+                        token = "\n\n" + token
+                    full_response += token
+                    this_round += token
+                    on_token(token)
+                    held = ""
+                # A tool was asked for: run it, hand back what it said, ask again
+                if calls and offer:
+                    convo.append({"role": "assistant", "content": this_round, "tool_calls": calls})
+                    convo += run_tools(calls)
+                    continue
+
+                # The last line has no newline after it: check it too
+                cut = _repeat_point(full_response, seen_lines, checked, final=True)
+                if cut is not None:
+                    full_response = full_response[:cut].rstrip()
+                # Hit the length limit mid-reply: say so, so it
+                # doesn't just stop mid-step ("go on" continues)
+                elif done_reason == "length" and full_response.strip():
+                    note = CUT_SHORT_NOTE
+                    full_response += note
+                    on_token(note)
+                on_done(full_response)
+                return
 
         except requests.exceptions.ConnectionError:
             on_error(

@@ -52,6 +52,7 @@ DOMAIN_PARTITIONS = {
             "plants_arctic", "weather_patterns",
         ],
         "tier2": [
+            "study",              # notes from Study a topic (core/library/study.py)
             "army_fm_3_05_70", "survivor_library", "foxfire",
             "the_knowledge", "rebuild_ladder",
         ],
@@ -63,6 +64,7 @@ DOMAIN_PARTITIONS = {
             "where_no_doctor", "where_no_dentist",
         ],
         "tier2": [
+            "study",              # notes from Study a topic (core/library/study.py)
             "army_fm_3_05_70",    # FM covers field medicine
             "plants_temperate",   # medicinal herbs
             "plants_tropical", "plants_desert", "plants_arctic",
@@ -71,7 +73,7 @@ DOMAIN_PARTITIONS = {
         "tier3": [],   # No Wikipedia for medical — not authoritative
     },
     "electronics": {
-        "tier1": ["electronics", "scientific_reference"],
+        "tier1": ["electronics", "scientific_reference", "study"],
         "tier2": [
             "build", "chemistry",
             "army_fm_3_05_70", "survivor_library", "the_knowledge",
@@ -81,6 +83,7 @@ DOMAIN_PARTITIONS = {
     "navigation": {
         "tier1": ["navigation", "weather_patterns", "scientific_reference"],
         "tier2": [
+            "study",              # notes from Study a topic (core/library/study.py)
             "army_fm_3_05_70", "survival",
             "survivor_library",
         ],
@@ -93,6 +96,7 @@ DOMAIN_PARTITIONS = {
             "plants_desert", "plants_arctic", "soil_maps",
         ],
         "tier2": [
+            "study",              # notes from Study a topic (core/library/study.py)
             "survivor_library", "foxfire", "the_knowledge",
             "army_fm_3_05_70",
         ],
@@ -101,6 +105,7 @@ DOMAIN_PARTITIONS = {
     "build": {
         "tier1": ["build", "blacksmithing", "scientific_reference"],
         "tier2": [
+            "study",              # notes from Study a topic (core/library/study.py)
             "electronics", "chemistry",
             "survivor_library", "the_knowledge",
             "army_fm_3_05_70",
@@ -108,11 +113,18 @@ DOMAIN_PARTITIONS = {
         "tier3": ["wikipedia"],
     },
     "chemistry": {
-        "tier1": ["chemistry", "blacksmithing", "soap_making", "scientific_reference"],
+        "tier1": ["chemistry", "blacksmithing", "soap_making", "scientific_reference", "study"],
         "tier2": [
             "food_preservation", "electronics",
             "survivor_library", "the_knowledge",
         ],
+        "tier3": ["wikipedia"],
+    },
+    "coding": {
+        # Coding: what it studied first (textbooks, the language's own tutorial),
+        # then any programming books
+        "tier1": ["study", "coding", "programming", "software"],
+        "tier2": ["reasoning", "the_knowledge"],
         "tier3": ["wikipedia"],
     },
     "prometheus": {
@@ -121,6 +133,7 @@ DOMAIN_PARTITIONS = {
             "companion", "medical",  # psychological and physical wellbeing
         ],
         "tier2": [
+            "study",              # notes from Study a topic (core/library/study.py)
             "survival", "army_fm_3_05_70", "the_knowledge",
             "foxfire", "survivor_library",
         ],

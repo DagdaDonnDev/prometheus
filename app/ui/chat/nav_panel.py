@@ -55,6 +55,7 @@ SECTION_BLURBS = {
     "farming": "Growing, preserving, animals",
     "build": "Construction, tools, fabrication",
     "chemistry": "Materials, metals, soap, synthesis",
+    "coding": "Programming help, from what it studied",
 }
 
 

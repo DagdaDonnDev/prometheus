@@ -85,9 +85,67 @@ _SHORT = [
 _EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿️‍]+")
 
 
+_ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+         "sixteen seventeen eighteen nineteen").split()
+_TENS = {2: "twenty", 3: "thirty", 4: "forty", 5: "fifty", 6: "sixty", 7: "seventy", 8: "eighty", 9: "ninety"}
+
+
+def _two(n: int) -> str:
+    """0–99 in words: 63 → "sixty-three"."""
+    if n < 20:
+        return _ONES[n]
+    return _TENS[n // 10] + ("-" + _ONES[n % 10] if n % 10 else "")
+
+
+def year_words(y: int, decade: bool = False) -> str:
+    """
+    A year as people say it (owner, 2026-12-10: "years turn into 19 hundred and
+    63"): 1963 → "nineteen sixty-three", 1905 → "nineteen oh five", 1900 →
+    "nineteen hundred", 2005 → "two thousand and five", 2026 → "twenty twenty-six";
+    decade=True → "the 1960s" → "nineteen sixties".
+    """
+    hi, lo = divmod(y, 100)
+    if decade:
+        if lo == 0:
+            return (_two(hi) + " hundreds") if y < 2000 else "two thousands"
+        word = _two(lo)
+        word = word[:-1] + "ies" if word.endswith("y") else word + "s"
+        return f"{_two(hi)} {word}"
+    if 2000 <= y <= 2009:
+        return "two thousand" + (f" and {_ONES[lo]}" if lo else "")
+    if lo == 0:
+        return f"{_two(hi)} hundred"
+    if lo < 10:
+        return f"{_two(hi)} oh {_ONES[lo]}"
+    return f"{_two(hi)} {_two(lo)}"
+
+
+# A four-digit number is a year when the words around it say so ("in 1963",
+# "the 1960s", "1939–1945", "December 2026", "born 1912") — not "1963 people"
+_MONTHS = r"January|February|March|April|May|June|July|August|September|October|November|December"
+
+
+def years(text: str) -> str:
+    """Years written out the way they're said (see year_words)."""
+    def decade(m):
+        return year_words(int(m.group(1)), decade=True)
+    t = re.sub(r"\b(1[0-9]\d0|20\d0)s\b", decade, text)                        # the 1960s
+    t = re.sub(r"\b(1[0-9]\d\d|20\d\d)\s*[–-]\s*(1[0-9]\d\d|20\d\d)\b",            # 1939–1945
+               lambda m: f"{year_words(int(m.group(1)))} to {year_words(int(m.group(2)))}", t)
+    t = re.sub(r"\b(" + _MONTHS + r")(\s+\d{1,2},?)?\s+(1[0-9]\d\d|20\d\d)\b",            # December 2026
+               lambda m: f"{m.group(1)}{m.group(2) or ''} {year_words(int(m.group(3)))}", t)
+    t = re.sub(r"\b((?:in|since|from|until|till|by|year|around|circa|before|after|during|early|late|mid|born|"
+               r"died|built|founded|released|published|written|opened|closed)\s+)(1[0-9]\d\d|20\d\d)\b"
+               r"(?![.,]\d|\s*(?:%|°|m\b|km|kg|g\b|ml|l\b|mm|cm|metres|meters|people|years))",
+               lambda m: m.group(1) + year_words(int(m.group(2))), t, flags=re.I)
+    t = re.sub(r"\b(?:AD|CE)\s+(\d{3,4})\b", lambda m: year_words(int(m.group(1))) + " AD", t)
+    t = re.sub(r"\b(\d{3,4})\s+(BC|BCE|AD|CE)\b", lambda m: f"{year_words(int(m.group(1)))} {m.group(2)}", t)
+    return t
+
+
 def speech_text(text: str) -> str:
-    """Written-out units and short forms, brackets as pauses, no emoji."""
-    t = _EMOJI.sub("", text)
+    """Written-out units and short forms, years as they're said, brackets as pauses, no emoji."""
+    t = years(_EMOJI.sub("", text))
     for pattern, words in _UNITS + _SHORT:
         t = re.sub(pattern, words, t)
     t = re.sub(r"\s*\(([^()]{1,120})\)\s*", r", \1, ", t)    # (an aside) → a pause either side

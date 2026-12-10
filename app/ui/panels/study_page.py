@@ -16,7 +16,7 @@ Step 4: "Studied so far": each topic with its notes, Study more, Open the notes
 
 from PySide6.QtCore import QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar,
+from PySide6.QtWidgets import (QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from core.library import study
@@ -95,6 +95,66 @@ class TestWorker(QThread):
             self.said.emit(f"Stopped: {e}")
             result = study.TestResult()
         self.finished_with.emit(result)
+
+
+class MeaningWorker(QThread):
+    """Which subjects could mean several things (core/library/study.meanings) — on a thread, it's online."""
+    found = Signal(object)                     # {subject: [{"topic", "about"}]}
+
+    def __init__(self, subjects):
+        super().__init__()
+        self.subjects = subjects
+
+    def run(self):
+        out = {}
+        for subject in self.subjects:
+            try:
+                out[subject] = study.meanings(subject)
+            except Exception:
+                out[subject] = []
+        self.found.emit(out)
+
+
+class ChooseMeaning(QDialog):
+    """
+    "python" could be the snakes, Monty Python or the programming language:
+    one button per meaning (what it is under the name), "Just <word>", Cancel.
+    chosen = the subject to study, or None (cancelled).
+    """
+
+    def __init__(self, word: str, options, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Which {word}?")
+        self.chosen = None
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(8)
+        ask = QLabel(f"“{word}” can mean different things. Which one should it study?")
+        ask.setWordWrap(True)
+        lay.addWidget(ask)
+        for o in options:
+            b = QPushButton(f"{o['topic']}\n{o['about'][:90]}")
+            b.setObjectName("meaningBtn")
+            b.setToolTip(o["about"])
+            theme.fix_height(b, "foot")
+            b.clicked.connect(lambda _=False, t=o["topic"]: self._pick(t))
+            lay.addWidget(b)
+        row = QHBoxLayout()
+        plain = QPushButton(f"Just “{word}”")
+        plain.clicked.connect(lambda: self._pick(word))
+        cancel = QPushButton("Cancel")
+        cancel.setDefault(True)
+        cancel.clicked.connect(self.reject)
+        for b in (plain, cancel):
+            theme.fix_height(b, "action")
+        row.addWidget(plain)
+        row.addStretch()
+        row.addWidget(cancel)
+        lay.addLayout(row)
+
+    def _pick(self, topic: str):
+        self.chosen = topic
+        self.accept()
 
 
 class StudyPage(QWidget):
@@ -208,6 +268,15 @@ class StudyPage(QWidget):
     # ── Step 1–2 ───────────────────────────────────────────────────────────
 
     def _start(self, topic: str = ""):
+        """
+        Step 1: a subject studied before under another name carries on as that one
+                ("python programming" → "Python (programming language)")
+        Step 2: a word with several meanings ("python") — Wikipedia is asked, on a
+                thread, and you pick one (ChooseMeaning)
+        Step 3: then the study run (_begin)
+        "Study more" on a subject's row skips Steps 1–2 (it's already named).
+        """
+        again = bool(topic)
         topic = (topic or self._topic.text()).strip()
         subjects = study.split_topics(topic)
         if not subjects or self._worker is not None or self._indexer.running():
@@ -215,6 +284,50 @@ class StudyPage(QWidget):
         if not self._ai_ready():
             self._show_line("The AI isn't running yet — study needs it to write the notes.")
             return
+        if again:
+            self._begin(subjects)
+            return
+        # Step 1
+        merged, new = [], []
+        for s_ in subjects:
+            same = study.existing_subject(s_)
+            (merged if same else new).append((s_, same))
+        subjects = [same or s_ for s_, same in merged + new]
+        notes = [f"“{s_}” is the same subject as “{same}” — carrying on with it" for s_, same in merged]
+        # Step 2
+        unsure = [s_ for s_, _ in new]
+        if not unsure:
+            self._begin(list(dict.fromkeys(subjects)), notes)
+            return
+        from ui.threads import keep_alive
+        self._go.setEnabled(False)
+        self._show_line("Checking what " + ", ".join(f"“{s_}”" for s_ in unsure) + " can mean…")
+        self._meanings = MeaningWorker(unsure)
+        self._meanings.found.connect(lambda found: self._chosen(subjects, found, notes))
+        keep_alive(self._meanings)
+        self._meanings.start()
+
+    def _chosen(self, subjects, found, notes):
+        self._go.setEnabled(True)
+        out = []
+        for s_ in subjects:
+            options = found.get(s_) or []
+            if options:
+                box = ChooseMeaning(s_, options, self)
+                if box.exec() != QDialog.Accepted or not box.chosen:
+                    self._show_line("Not started.")
+                    return
+                chosen = box.chosen
+                same = study.existing_subject(chosen)       # chosen a meaning studied before
+                if same:
+                    notes.append(f"“{chosen}” is the same subject as “{same}” — carrying on with it")
+                out.append(same or chosen)
+            else:
+                out.append(s_)
+        self._begin(list(dict.fromkeys(out)), notes)
+
+    def _begin(self, subjects, notes=()):
+        topic = ", ".join(subjects)
         self._topic.setText(topic)
         self._minutes = int(self._time.currentData() or 30)
         self._elapsed, self._notes = 0, 0
@@ -235,7 +348,7 @@ class StudyPage(QWidget):
         self._subjects = len(subjects)
         self._bar.show()
         self._bar.setValue(0)
-        self._show_line(f"Looking for pages on {subjects[0]}…")
+        self._show_line(" ".join(list(notes) + [f"Looking for pages on {subjects[0]}…"]))
         self._counts.show()
         self._counts.setText("")
         self._tick.start()
@@ -357,8 +470,17 @@ class StudyPage(QWidget):
             none.setObjectName("hint")
             none.setWordWrap(True)
             self._list.addWidget(none)
+        # Grouped by field (Software, Physics…), as the folders are; subjects with no field last
+        fields = {}
         for t in studied:
-            self._list.addWidget(self._topic_row(t))
+            fields.setdefault(study.field_of(t["topic"]), []).append(t)
+        for field in sorted(fields, key=lambda f: (f == "", f)):
+            if len(fields) > 1 or field:
+                head = QLabel(field or "Other subjects")
+                head.setObjectName("groupHeading")
+                self._list.addWidget(head)
+            for t in fields[field]:
+                self._list.addWidget(self._topic_row(t))
         if len(studied) > 1:
             # Everything at once: for a model that got a lot wrong
             row = QHBoxLayout()

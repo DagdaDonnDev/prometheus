@@ -128,6 +128,9 @@ QMenu::separator {
 #skillCard, #skillCardDone, #skillCardLocked { border-radius: @r_small; }
 #alertMessage { border-left: 3px solid @danger; }
 /* The Library mind map: what just happened in the Trash (a bar, not coloured words) */
+/* Under a high-risk answer: lines its books don't back up (a warning bar, normal words) */
+#checkNote { background-color: @card; border: 1px solid @line; border-left: 3px solid @warning;
+             border-radius: @r_small; }
 #trashNote { border-left: 3px solid @accent; padding: 4px 0 4px 10px; }
 /* The Trash in the mind map's corner; lit while a card is dragged over it */
 #trashZone {
@@ -681,6 +684,10 @@ QPushButton#iconChoice:checked { background-color: @raised; }
     text-align: left;
 }
 #navItem:hover { background-color: @card; }
+/* Study › "Which python?": one meaning per button, its name over what it is */
+#meaningBtn { background-color: @card; color: @text; border: 1px solid @line; border-radius: @r_field;
+              padding: 4px 12px; text-align: left; }
+#meaningBtn:hover { background-color: @raised; border-color: @line_strong; }
 #navItem:checked { background-color: @raised; }
 #navQuick {
     background-color: @card;

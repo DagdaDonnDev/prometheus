@@ -169,7 +169,10 @@ def about_line(memory, max_words: int = 55) -> str:
         return ""
     words = "; ".join(bits).split()
     text = " ".join(words[:max_words]) + ("…" if len(words) > max_words else "")
-    return ("What you know about them (use it naturally, don't list it back): " + text + ".")
+    # "them", in so many words: asked to introduce itself, a small model described
+    # the person's town and work as its own (owner, 2026-12-10)
+    return ("About the person you're talking to — them, not you (use it naturally, don't list it "
+            "back, never present it as yours): " + text + ".")
 
 
 def earlier_topics(tab, limit: int = 3) -> str:

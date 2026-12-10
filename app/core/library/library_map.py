@@ -26,11 +26,11 @@ from typing import Dict, Iterable, List, Optional
 
 # Which section a folder is shown under: the first one (in this order)
 # whose reading list has it
-SECTION_ORDER = ["survival", "medical", "farming", "build", "chemistry", "electronics",
+SECTION_ORDER = ["survival", "medical", "farming", "build", "chemistry", "electronics", "coding",
                  "navigation", "prometheus"]
 SECTION_ICONS = {"survival": "flame", "medical": "heart-pulse", "farming": "sprout", "build": "hammer",
                  "chemistry": "flask-conical", "electronics": "zap", "navigation": "compass",
-                 "prometheus": "message-circle"}
+                 "coding": "code-xml", "prometheus": "message-circle"}
 
 
 @dataclass
@@ -151,7 +151,23 @@ def build(tabs, counts: Dict[tuple, int], title_for=None, notes: List[str] = (),
             node.count = sum(b.count for b in node.children)
             node.children.sort(key=lambda b: (not b.data.get("source", "").endswith("(index)"),
                                               b.label.lower()))           # the index first
-        shelf.children = sorted(by_subject.values(), key=lambda n: n.label.lower()) + loose
+        # …and the subjects under their field (Software, Physics…), as the folders are
+        from core.library.study import field_of
+        fields: Dict[str, Node] = {}
+        top = []
+        for subject, node in sorted(by_subject.items(), key=lambda kv: kv[0].lower()):
+            field = field_of(subject)
+            if not field:
+                top.append(node)
+                continue
+            if field not in fields:
+                fields[field] = Node(f"f:study/{field}", field, "folder", "folder",
+                                     data={"folder": "study", "field": field})
+            node.id = f"f:study/{field}/{subject}"
+            fields[field].children.append(node)
+        for f in fields.values():
+            f.count = sum(n.count for n in f.children)
+        shelf.children = sorted(fields.values(), key=lambda n: n.label.lower()) + top + loose
 
     # Step 2: a folder holding a single book is just that book (one less level to open)
     for sec in sections.values():
