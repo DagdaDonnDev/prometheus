@@ -21,7 +21,7 @@ class CodeCard(QFrame):
     cancel_clicked = Signal()
 
     def __init__(self, who: str, reasoning: str, code: str, auto_run: bool = False,
-                 attempt: int = 1, parent=None):
+                 attempt: int = 1, style: str = "", parent=None):
         super().__init__(parent)
         self.setObjectName("codeCard")
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
@@ -32,6 +32,11 @@ class CodeCard(QFrame):
         # Step 1: the heading and what the code works out
         title = f"{who} wants to run code" if attempt == 1 else f"{who} fixed the code and runs it again"
         lay.addWidget(icons.heading(title, "code-xml", "body"))
+        if style:                                     # which coding style (core/code_styles)
+            how = QLabel(style)
+            how.setObjectName("hint")
+            how.setWordWrap(True)
+            lay.addWidget(how)
         if reasoning:
             why = QLabel(reasoning)
             why.setWordWrap(True)

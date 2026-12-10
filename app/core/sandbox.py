@@ -141,9 +141,10 @@ CODE_SYSTEM = (
 )
 
 def code_system(style: str = "procedural") -> str:
-    """CODE_SYSTEM plus how the code should look (Settings → Model → Code it writes)."""
-    from core.library.study import STYLE
-    return CODE_SYSTEM + " Write it " + STYLE.get(style, STYLE["procedural"]) + "."
+    """CODE_SYSTEM plus how the code should look: the style's rules and a small example
+    (core/code_styles.py — Settings › Model › Code it writes, or asked for in the message)."""
+    from core import code_styles
+    return CODE_SYSTEM + "\n" + code_styles.instructions(style)
 
 
 FIX_NOTE = ("Your code failed with this error:\n{error}\n"

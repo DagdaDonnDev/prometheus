@@ -192,6 +192,12 @@ class CodeWriter(QThread):
         super().__init__()
         self.llm, self.question, self.earlier, self.tab_id = llm, question, earlier, tab_id
         self.error, self.last_code = error, last_code
+        # The style (core/code_styles): asked for in the message, else Settings
+        from core import code_styles
+        asked = code_styles.from_message(question)
+        self.style_asked = asked is not None
+        self.style_used = asked or getattr(llm.config, "code_style", "procedural") or "procedural"
+        self.style_problems = []
 
     def run(self):
         from core import sandbox
@@ -211,15 +217,31 @@ class CodeWriter(QThread):
         if self.error:
             prompt += (f"\n\nYour last program:\n```python\n{self.last_code}\n```\n\n"
                        + sandbox.FIX_NOTE.format(error=self.error))
+        from core import code_styles
+        from core.ai.llm import strip_thinking
+        system = sandbox.code_system(self.style_used)
         try:
-            style = getattr(self.llm.config, "code_style", "procedural")
-            reply = self.llm.complete(sandbox.code_system(style), prompt, tab_id=self.tab_id,
-                                      temperature=0.1, max_tokens=900)
+            reply = self.llm.complete(system, prompt, tab_id=self.tab_id, temperature=0.1, max_tokens=900)
         except Exception as e:
             self.failed.emit(str(e))
             return
-        from core.ai.llm import strip_thinking
         reasoning, code = sandbox.parse_reply(strip_thinking(reply or ""))
+        # Not in the style (read from the code itself)? One go at rewriting it;
+        # the version with fewer slips is kept
+        problems = code_styles.check(code, self.style_used) if code else []
+        if problems:
+            note = code_styles.FIX_NOTE.format(name=code_styles.get(self.style_used).name,
+                                               problems="; ".join(problems))
+            try:
+                again = self.llm.complete(system, f"{prompt}\n\nYour program:\n```python\n{code}\n```\n\n{note}",
+                                          tab_id=self.tab_id, temperature=0.1, max_tokens=900)
+                why2, code2 = sandbox.parse_reply(strip_thinking(again or ""))
+                left = code_styles.check(code2, self.style_used) if code2 else problems
+                if code2 and len(left) < len(problems):
+                    reasoning, code, problems = why2 or reasoning, code2, left
+            except Exception:
+                pass
+        self.style_problems = problems
         self.written.emit(reasoning, code)
 
 

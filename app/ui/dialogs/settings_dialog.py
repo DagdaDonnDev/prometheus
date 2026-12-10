@@ -315,9 +315,12 @@ class SettingsForms:
         self._sandbox_auto.setEnabled(self._sandbox.isChecked())
         self._sandbox.toggled.connect(self._sandbox_auto.setEnabled)
         form.addRow(self._sandbox_auto)
+        from core import code_styles
         self._code_style = QComboBox()
-        self._code_style.addItem("C-style procedural (plain functions and loops)", "procedural")
-        self._code_style.addItem("Whatever suits the problem", "any")
+        for key, style in code_styles.STYLES.items():
+            self._code_style.addItem(style.label, key)
+        self._code_style.setToolTip("Or ask in the message for one answer: \"do it functional style\",\n"
+                                    "\"use OOP\", \"make it pythonic\", \"safety-critical\", \"explain every step\"")
         i = self._code_style.findData(getattr(self.config, "code_style", "procedural"))
         self._code_style.setCurrentIndex(max(0, i))
         form.addRow("Code it writes:", self._code_style)
@@ -486,6 +489,21 @@ class SettingsForms:
             self._tts_output.addItem(f"{chosen} (not connected)", chosen)
         self._tts_output.setCurrentIndex(max(0, self._tts_output.findData(chosen)))
         form.addRow("Play through:", self._tts_output)
+        # Less robotic (core/voice/polish.py) — the voices themselves stay as they are
+        from core.voice import polish as _polish
+        self._tts_sound = QComboBox()
+        for key, words in _polish.SOUNDS.items():
+            self._tts_sound.addItem(words, key)
+        self._tts_sound.setToolTip("Studio: rumble and hiss cut, a gentle EQ, even loudness within each\n"
+                                   "sentence and softer \"s\" sounds — the voice itself is unchanged.")
+        self._tts_sound.setCurrentIndex(max(0, self._tts_sound.findData(getattr(self.config, "tts_sound", "studio"))))
+        form.addRow("Voice sound:", self._tts_sound)
+        self._tts_expression = QComboBox()
+        self._tts_expression.addItem("The voice's own (clearest)", "steady")
+        self._tts_expression.addItem("Livelier (can blur some words)", "livelier")
+        self._tts_expression.setCurrentIndex(max(0, self._tts_expression.findData(
+            getattr(self.config, "tts_expression", "steady"))))
+        form.addRow("Expression:", self._tts_expression)
 
         self._stt_enabled = QCheckBox("Enable voice input (microphone)")
         self._stt_enabled.setChecked(self.config.stt_enabled)
@@ -627,6 +645,8 @@ class SettingsForms:
         # Save voice settings
         self.config.voice_enabled = self._voice_enabled.isChecked()
         self.config.tts_output    = self._tts_output.currentData() or ""
+        self.config.tts_sound     = self._tts_sound.currentData() or "studio"
+        self.config.tts_expression = self._tts_expression.currentData() or "steady"
         self.config.stt_enabled   = self._stt_enabled.isChecked()
         self.config.stt_model     = self._stt_model.currentText()
 

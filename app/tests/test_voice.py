@@ -34,14 +34,16 @@ class TestPieces(unittest.TestCase):
     def test_whole_sentences_not_clauses(self):
         pieces = _pieces("Boil the water for a minute and then let it cool down slowly. "
                          "Store it in a clean container but keep it covered. Done.")
-        self.assertEqual(pieces[-2:], ["Store it in a clean container but keep it covered.", "Done."])
+        # after the first, two sentences a piece while the voice is busy (owner, 2026-12-09:
+        # one at a time sounded like a list being read out)
+        self.assertEqual(pieces[-1], "Store it in a clean container but keep it covered. Done.")
         self.assertFalse(any(p.endswith(" and") or p.endswith(" but") for p in pieces))
 
     def test_first_piece_can_end_at_a_comma(self):
         pieces = _pieces("Right, if the water looks cloudy at all, filter it through cloth first. "
                          "Then boil it, and let it cool, before drinking.")
         self.assertEqual(pieces[0], "Right, if the water looks cloudy at all,")
-        self.assertEqual(pieces[-1], "Then boil it, and let it cool, before drinking.")
+        self.assertEqual(pieces[-1], "filter it through cloth first. Then boil it, and let it cool, before drinking.")
 
     def test_numbers_are_not_sentence_ends(self):
         self.assertEqual(_pieces("It needs about 3.5 litres a day."), ["It needs about 3.5 litres a day."])

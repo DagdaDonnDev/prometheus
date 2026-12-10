@@ -20,6 +20,7 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
+from core.voice import polish
 from core.voice.voice_manager import VoiceManager, PiperVoice
 
 
@@ -145,14 +146,22 @@ class _PiperProcess:
         self.key = None
         self.lock = threading.Lock()
 
-    def _start(self, voice: PiperVoice, rate: float):
+    def _start(self, voice: PiperVoice, rate: float, expression: str = "steady"):
         self.close()
         piper = self.vm.find_piper()
         if not piper:
             return
+        # How much the voice's pitch and timing vary (core/voice/polish.expression):
+        # the voice's own settings, or "livelier" (Settings › Voice)
+        try:
+            inference = json.loads(Path(voice.config).read_text(encoding="utf-8")).get("inference", {})
+        except Exception:
+            inference = {}
+        noise_scale, noise_w = polish.expression(expression, inference)
         cmd = [piper, "--model", str(Path(voice.model).resolve()), "--json-input", "--quiet",
                "--length_scale", f"{1.0 / (rate or 1.0):.2f}",
-               "--sentence_silence", "0.12"]
+               "--noise_scale", f"{noise_scale}", "--noise_w", f"{noise_w}",
+               "--sentence_silence", f"{polish.PAUSE_AFTER['sentence']:.2f}"]
         if voice.config.exists():
             cmd += ["--config", str(Path(voice.config).resolve())]
         self.proc = subprocess.Popen(
@@ -161,14 +170,15 @@ class _PiperProcess:
             cwd=str(Path(piper).parent),          # Piper finds espeak-ng-data next to itself
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        self.key = (voice.model, rate)
+        self.key = (voice.model, rate, expression)
 
-    def synth(self, text: str, voice: PiperVoice, rate: float, out_path: str) -> bool:
-        """Text → wav file. Restarts Piper if the voice or speed changed, or it died."""
+    def synth(self, text: str, voice: PiperVoice, rate: float, out_path: str, expression: str = "steady") -> bool:
+        """Text → wav file. Restarts Piper if the voice, speed or expression changed, or it died."""
         with self.lock:
             for attempt in (1, 2):
-                if self.proc is None or self.proc.poll() is not None or self.key != (voice.model, rate):
-                    self._start(voice, rate)
+                if self.proc is None or self.proc.poll() is not None or \
+                        self.key != (voice.model, rate, expression):
+                    self._start(voice, rate, expression)
                 if self.proc is None:
                     return False
                 try:
@@ -340,16 +350,26 @@ class TTSEngine:
             _remove(path)
 
     def _synth(self, text: str) -> Optional[str]:
-        text = clean_for_speech(text)
+        """
+        One piece → a wav ready to play:
+        Step 1: the words as they should be said (markdown out, units written out)
+        Step 2: Piper, with the chosen expression (Settings › Voice)
+        Step 3: polished — trimmed, even loudness, soft edges, a natural pause
+                after it, and the harsh top end softened if that's on
+        """
+        text = polish.speech_text(clean_for_speech(text))
         if not text or not self._active_voice:
             return None
         fd, path = tempfile.mkstemp(suffix=".wav", prefix="prometheus_tts_")
         os.close(fd)
+        expression = getattr(self.config, "tts_expression", "steady") or "steady"
         try:
-            ok = self._piper.synth(text, self._active_voice, self.config.tts_rate, path)
+            ok = self._piper.synth(text, self._active_voice, self.config.tts_rate, path, expression)
         except Exception:
             ok = False
         if ok and os.path.getsize(path) > 44:
+            polish.polish_file(path, smooth=getattr(self.config, "tts_smooth", True), ends=polish.end_kind(text),
+                               sound=getattr(self.config, "tts_sound", "") or None)
             return path
         _remove(path)
         return None
@@ -440,9 +460,12 @@ class TTSEngine:
 
         Whole sentences sound natural — Piper says each piece as a complete
         utterance, so cutting at "and"/commas made odd pauses mid-thought.
-          - a sentence end (. ! ? followed by a space) → speak
           - the FIRST piece of a reply may end at a comma after ~25 characters,
-            so the voice starts quickly
+            or at its first full stop, so the voice starts quickly
+          - after that, pieces are two sentences or ~140 characters: each piece
+            starts its tune afresh, so one sentence at a time sounded like a list
+            being read out (owner, 2026-12-09: "less robotic"). But if the voice
+            has nothing left to say, a single sentence goes at once — no gaps
           - a very long sentence (220+ characters) is cut at a comma or space
         """
         stripped = buffer.strip()
@@ -450,7 +473,10 @@ class TTSEngine:
             return False
         # "3." in "3.5" or "e.g." mid-sentence: wait for the space after it
         if re.search(r'[.!?]["\')\]]?\s+$', buffer) and len(stripped) > 3:
-            return True
+            if self._pieces_this_reply == 0:
+                return True
+            sentences = len(re.findall(r'[.!?]["\')\]]?\s+', buffer))
+            return sentences >= 2 or len(stripped) >= 140 or not self.is_speaking()
         if re.search(r'\n\s*$', buffer) and len(stripped) > 3:   # end of a line/bullet
             return True
         if self._pieces_this_reply == 0 and re.search(r'[,;:]\s+$', buffer) and len(stripped) > 25:

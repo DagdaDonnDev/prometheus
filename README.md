@@ -273,6 +273,51 @@ comma so the voice starts quickly. Markdown (`**`, `#`, bullets) isn't read
 out. Playback uses Windows' built-in sound on Windows, and `aplay`/`paplay`
 (Linux) or `afplay` (macOS) elsewhere.
 
+**Less robotic, same voices.** Your Piper voices (the character voices too)
+are left exactly as they are; what changed is how they're fed and joined
+(`core/voice/polish.py`):
+- **Longer pieces:** after the first quick piece, Piper gets two sentences at
+  a time while the voice is busy. Each piece starts its tune afresh, so one
+  sentence at a time sounded like a list being read out. If the voice has
+  nothing left to say, a single sentence goes at once, so there are no gaps.
+- **Even pauses and loudness:** measured on two real Piper voices, the gaps
+  between sentences were 0.55–0.72 s of uneven dead air; now a steady 0.32 s
+  (shorter after a comma). Loudness jumped up to 4.2 dB from one sentence to
+  the next; now 0.2–1.6 dB. Each piece also fades in and out.
+- **Words it would stumble on are written out:** "20-25 cm" is read as "20 to
+  25 centimetres", "60°C" as "60 degrees Celsius", "e.g." as "for example",
+  "~2 L" as "about 2 litres". Brackets become pauses, and emoji are dropped.
+  Whisper listening to the same reply misheard fewer words this way (one
+  voice went from 7.8 % to about 5 %).
+- **Voice sound** (Settings › Voice), a studio vocal chain on every piece.
+  The voice itself is unchanged.
+  - **Studio** (default), in a studio's order:
+    1. an 80 Hz high-pass (no rumble)
+    2. a gentle noise gate for the hiss between words (before compression, so
+       it isn't lifted)
+    3. EQ: −2.5 dB around 300 Hz (less boxy), +2 dB around 3.5 kHz (presence)
+    4. compression: 2.5:1, 15 ms attack so word starts keep their bite,
+       120 ms release
+    5. a de-esser that softens "s"/"sh" only where they happen
+    6. a touch of warmth
+    7. loudness normalised to −16 LUFS (the podcast standard, measured the
+       BS.1770 way)
+    8. a −1 dB peak limiter
+
+    Measured: about 4–5 dB more presence, 3 dB less sibilance and steady
+    loudness. Clarity to a speech recogniser stayed about the same (within a
+    word or two out of 86), so the difference is tone, for your ears.
+  - **Clean:** only the softer top end.
+  - **Plain:** as Piper makes it, still trimmed, levelled and evenly spaced.
+  - There's no "air" boost above 10 kHz: Piper's voices stop at 11 kHz, so
+    there's nothing up there to lift. A small-room reverb was tried and taken
+    out (not wanted).
+- **Expression** (Settings › Voice): *the voice's own* (default) or *Livelier*.
+  Livelier turns up Piper's own variation settings. Measured over 24
+  recordings, it added only 3–7 % to the pitch range and made one voice a
+  little harder to catch, so it's off unless you prefer it (a character voice
+  may take it better).
+
 **Talking to it**
 
 | Do | What happens |
@@ -1045,9 +1090,40 @@ it. Notes link to each other (`[[…]]`), and each subject gets an index note.
 **How it uses them:** answers in every section draw on the study shelf like on
 any book. When it writes code (the sandbox), it's given the study notes that
 fit the question (rules of thumb, mistakes to avoid, the example) and writes
-in your chosen style: **C-style procedural** by default (plain functions and
-loops, no classes unless needed, early returns, a short step comment before
-each part), or *whatever suits the problem* (Settings › Model › Code it writes).
+in your chosen coding style (below).
+
+### Coding styles
+The code it writes (the sandbox) follows a style. Pick the default in
+Settings › Model › *Code it writes*, or ask for one in the message for that
+answer only: "do it functional style", "use OOP", "make it pythonic",
+"safety-critical", "explain every step".
+
+| Style | What it means |
+|---|---|
+| **C-style procedural** (default) | plain functions and explicit loops, no classes, variables at the top, early returns, a step comment before each part |
+| **Functional** | pure functions, nothing changed once made (comprehensions, map, sum), no while loops or `.append` |
+| **Object-oriented** | the things in the problem as classes that own their data and methods |
+| **Data-oriented** | data in numpy/pandas arrays, worked on whole instead of item by item |
+| **Idiomatic Python** | Python's own tools: comprehensions, built-ins, f-strings, no `range(len(...))` |
+| **Defensive (safety-critical)** | NASA "Power of 10"-style: every input checked, every loop bounded, no recursion, small functions |
+| **Teaching** | a comment before every step saying what and why, long plain names |
+| **Whatever suits** | no rules |
+
+Each style comes with its rules and a small example of the same job done that
+way. Small models copy an example far better than they follow a description.
+The program that comes back is then **checked against the style**, read from
+the code itself: a class in procedural code, `.append` in functional code, a
+flat script with no functions, inputs never checked in defensive code, too few
+comments in teaching style. If it slipped, it gets **one go at rewriting it**.
+The code card says which style it used, and "(as you asked)" when it came from
+your message.
+
+Tested with the real `qwen3:4b-instruct` on two practical questions in every
+style: all 14 programs ended in their style. 6 of them needed the rewrite: their
+first tries were flat five-line scripts, the same program for "functional" and
+"defensive". 11 of 14 ran first time. The other 3 were ordinary slips (typos
+like `_10` for `0.10`, a numpy mask on a plain list), which the existing
+"here's the error, fix it" step is there for.
 
 What it can't do: the models themselves aren't retrained, and it doesn't
 change Prometheus's own program. What it learns is written down and looked up.

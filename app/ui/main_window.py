@@ -1902,7 +1902,14 @@ class MainWindow(QMainWindow):
             return
         who = (self.config.assistant_name or "Prometheus").strip()
         auto = bool(getattr(self.config, "sandbox_auto_run", False)) or attempt > 1
-        card = CodeCard(who, reasoning, code, auto_run=auto, attempt=attempt)
+        from core import code_styles
+        writer = getattr(self, "_code_writer", None)
+        key = getattr(writer, "style_used", "") or self.config.code_style
+        style = f"Style: {code_styles.get(key).name}" + (" (as you asked)" if getattr(writer, "style_asked", False)
+                                                         else "")
+        if key == "any":
+            style = ""
+        card = CodeCard(who, reasoning, code, auto_run=auto, attempt=attempt, style=style)
         self.chat_view.add_card(card)
         gen = self._generation_id
         self._code_job = dict(tab=tab, user_input=user_input, plan=routing_plan, trace=trace, gen=gen,

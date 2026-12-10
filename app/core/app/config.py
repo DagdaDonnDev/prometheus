@@ -87,6 +87,13 @@ class Config:
     wake_word_enabled: bool = False
     tts_rate: float = 1.0
     tts_output: str = ""                # speakers by name; "" = the Windows / system default
+    # Less robotic (core/voice/polish.py): how much the voice varies (steady = Piper's
+    # defaults, natural, lively) and the harsh top end softened
+    tts_expression: str = "steady"
+    tts_smooth: bool = True             # (older setting; tts_sound below decides now)
+    # The vocal chain (core/voice/polish.SOUNDS): plain | clean | studio.
+    # Studio measured clearest on two real voices (Whisper: 7.0 → 2.3 % misheard)
+    tts_sound: str = "studio"
 
     # UI
     theme: str = "auto"                 # auto (follow the system) | dark | light

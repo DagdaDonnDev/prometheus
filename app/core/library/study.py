@@ -65,14 +65,10 @@ CODING_WORDS = {"programming", "program", "code", "coding", "software", "algorit
                 "python", "c", "c++", "rust", "java", "javascript", "go", "assembly", "compiler",
                 "data", "structures", "sql", "bash", "shell", "lua", "fortran", "pascal"}
 
-# How the code it writes should look, unless Settings say otherwise (owner:
-# "default to c style procedural type coding")
-STYLE = {
-    "procedural": ("C-style procedural: plain functions and explicit loops, no classes unless "
-                   "they're truly needed, early returns, variables declared at the top, a short "
-                   "step comment before each part"),
-    "any": "whatever suits the problem best, kept short and readable",
-}
+# How the code it writes should look (core/code_styles.py — C-style procedural
+# unless Settings say otherwise; owner: "default to c style procedural type coding")
+from core.code_styles import STYLES as _STYLES  # noqa: E402
+STYLE = {key: s.line() for key, s in _STYLES.items()}
 
 # How deep the notes go (the Study page's "Level"): university = concepts and
 # the theory behind them, formulas, worked examples; practical = how to do it

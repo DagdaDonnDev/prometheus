@@ -1069,6 +1069,45 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   incl. a stand-in wiki + site; whole window: scratchpad/codeflow/study_run.py. Env "prometheus" now allows the three
   wikis + the suggested sites.
 
+## Less robotic voice, same Piper voices (owner, 2026-12-09: "less robotic … i like the piper voices,
+## especially the character voices"; Kokoro tried in the sandbox, dropped)
+- `core/voice/polish.py` (numpy): `speech_text` (_UNITS/_SHORT after digits, brackets → commas, emoji out),
+  `end_kind`, `polish(x, rate, smooth, ends)` = trim_silence (−45 dB) → soften (rfft shelf −4 dB 5→8.5 kHz,
+  rumble <70 Hz, padded) → level (voiced frames to −19 dB, peak 0.89) → fade 8 ms → pause PAUSE_AFTER
+  sentence .26 / comma .12 / none .04; `polish_file` in place (False = untouched). `expression(level, inference)`
+  = voice json inference × EXPRESSION steady (1,1) | livelier (1.12,1.25), capped 1.0/1.3.
+- tts: `_PiperProcess._start(voice, rate, expression)` adds --noise_scale/--noise_w/--sentence_silence .26, key
+  includes expression; `_synth` → speech_text(clean_for_speech) → Piper → polish_file(smooth=config.tts_smooth).
+  `_should_speak`: after the first piece a sentence end needs ≥2 sentences or ≥140 chars or `not is_speaking()`.
+  config `tts_expression` "steady", `tts_smooth` True; Settings › Voice rows. tests/test_voice_polish.py (8);
+  test_voice pieces updated.
+- Measured (scratchpad/voiceab: grid.py, ab.py; real Piper + en_GB alan / northern_english_male medium from HF
+  tag v1.0.0 — main's .json has multi-codepoint phonemes Piper 2023.11 rejects; faster-whisper base.en with
+  HF_HUB_DISABLE_XET=1, fed numpy): gaps 0.55–0.72 → 0.32 s, loudness spread 4.2 → 0.2 dB, >7 kHz energy
+  halved; noise settings: pitch spread +3–7 %, misheard alan 3.8 → 4.9 (natural) → 6.4 % (lively) → steady default.
+
+## Coding styles + studio vocal chain (owner, 2026-12-09/10)
+- `core/code_styles.py` (no Qt): STYLES (procedural default, functional, object_oriented, data_oriented, pythonic,
+  defensive, literate, any): rules + an example of the SAME job (average of readings); `instructions(key)` →
+  `sandbox.code_system(style)` (CODE_SYSTEM + rules + example); `from_message(text)` (_ASKS; bare "functional"
+  doesn't count); `check(code, key)` via ast — must SHOW the style (functions for procedural/functional/defensive,
+  asserts for defensive, numpy/pandas for data-oriented, class for OOP, comment ratio for literate) and not break it
+  (class in procedural, while/global/.append/+= in functional, range(len) in pythonic, while True/recursion in
+  defensive); FIX_NOTE. study.STYLE derived from it. CodeWriter: style_used (message ask > config.code_style),
+  style_asked, one rewrite when check() finds slips (keeps the version with fewer), style_problems. CodeCard
+  `style=` caption "Style: X (as you asked)". Settings combo lists all. tests/test_code_styles.py (6).
+- Real model check (scratchpad/style_run.py, ollama 0.40.21 CPU from conda-forge in scratchpad/ollama_pkg on
+  :11500, qwen3:4b-instruct): 14/14 ended in style, 6 rewrites, 11/14 ran first time; before the "must show"
+  rules, functional/defensive were the same flat script. Run failures were model slips (NameError typos,
+  list[mask]) — the error-fix retry covers those.
+- polish.py vocal chain (owner's checklist): `high_pass` 80 Hz (24 dB/oct) → `gate` (−50 dB, ≤15 dB down) →
+  soften (−2 dB in studio) → `eq` STUDIO_EQ (300 −2.5, 3500 +2, 10800 −1) → `compress` (−26 dB, 2.5:1, 15/120 ms)
+  → `de_ess` (STFT 512/128, 4.5–10 kHz vs whole slice, −8 dB, ≤8 dB cut) → `warmth` (tanh 15 %) → `normalise`
+  (−16 LUFS, `loudness` = BS.1770 K-weight + gating; 1 kHz −20 dBFS reads −23) → `limit` (−1 dB, 1.5 ms look,
+  50 ms release) → fade → pause. SOUNDS plain|clean|studio (room reverb built, then removed — owner: "not a fan";
+  unknown → studio). config `tts_sound` "studio". Whisper ×4 runs: studio ≈ plain clarity (±2 words of 86);
+  presence +4–5 dB, ess −3 dB. Piper voices are 22.05 kHz — no "air" band to boost.
+
 ## Conventions (owner's standing preferences)
 - Colour never on text — use left bars, borders, small bar widgets. No pills/badges.
 - Selected / checked / chosen = `@raised` fill + amber icon (owner's option 4 of 4, 2026-12-03), never
