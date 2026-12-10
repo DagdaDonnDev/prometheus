@@ -84,6 +84,9 @@ class Config:
     # Voice
     voice_enabled: bool = True
     stt_enabled: bool = True
+    # Hands-free (core/voice/wake.py): listen in the background for the assistant's
+    # name ("Data, how do I…") — off until ticked in Settings › Voice
+    wake_listen: bool = False
     wake_word_enabled: bool = False
     tts_rate: float = 1.0
     tts_output: str = ""                # speakers by name; "" = the Windows / system default

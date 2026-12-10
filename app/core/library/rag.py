@@ -81,11 +81,12 @@ class KnowledgeBase:
 
     def chunks_in_domain(self, domain: str) -> List[Dict]:
         """Every passage of one folder (the Training Path's anchors)."""
+        from core.library.trash import drop_hidden
         if self.index.ready():
             found = self.index.in_domain(domain)
             if found:
-                return found
-        return [c for c in self._fallback_chunks if c.get("domain") == domain]
+                return drop_hidden(found)
+        return drop_hidden([c for c in self._fallback_chunks if c.get("domain") == domain])
 
     def _hand_written(self, chunk: Dict) -> bool:
         """A passage from one of the .md guides (not a downloaded book)."""
@@ -97,10 +98,11 @@ class KnowledgeBase:
 
     def on_page(self, source: str, page: int) -> List[Dict]:
         """The passages on one page of a book — what's written next to a picture."""
+        from core.library.trash import drop_hidden
         if self.index.ready():
-            return self.index.on_page(source, page)
-        return [c for c in self._fallback_chunks
-                if c.get("source") == source and int(c.get("page_num", 0) or 0) == int(page)]
+            return drop_hidden(self.index.on_page(source, page))
+        return drop_hidden([c for c in self._fallback_chunks
+                            if c.get("source") == source and int(c.get("page_num", 0) or 0) == int(page)])
 
     def _init_personal_searcher(self):
         """
@@ -553,7 +555,8 @@ class KnowledgeBase:
                 if img:
                     chunk["image_path"] = str(img)
                 chunks.append(chunk)
-            return chunks
+            from core.library.trash import drop_hidden   # books in the Library's Trash
+            return drop_hidden(chunks)
 
         except Exception:
             return self._keyword_search(query, domains, n)
@@ -608,7 +611,8 @@ class KnowledgeBase:
                               for doc, meta in zip(res["documents"][0], res["metadatas"][0])]
             except Exception:
                 pass
-        return fuse(by_meaning, self._keyword_search(query, None, n))[:n]
+        from core.library.trash import drop_hidden
+        return fuse(drop_hidden(by_meaning), self._keyword_search(query, None, n))[:n]
 
     def _keyword_search(
         self,
@@ -616,7 +620,9 @@ class KnowledgeBase:
         domains: Optional[List[str]],
         n: int
     ) -> List[Dict]:
-        """Keyword search: the word index when it's built, else a scan of the loaded chunks."""
+        """Keyword search: the word index when it's built, else a scan of the loaded chunks.
+        Books in the Library's Trash are left out (core/library/trash)."""
+        from core.library.trash import drop_hidden
         if self.index.ready():
             results = []
             for r in self.index.search(query, domains, n):
@@ -625,11 +631,11 @@ class KnowledgeBase:
                 if img:
                     r["image_path"] = str(img)
                 results.append(r)
-            return results
+            return drop_hidden(results)
         query_words = set(query.lower().split())
         scored: List[Tuple[float, Dict]] = []
 
-        search_chunks = self._fallback_chunks
+        search_chunks = drop_hidden(self._fallback_chunks)
         if domains:
             search_chunks = [
                 c for c in self._fallback_chunks

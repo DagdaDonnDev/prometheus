@@ -60,12 +60,41 @@ class StudyWorker(QThread):
                 read, skipped = read + p.read, skipped + p.skipped
             except Exception as e:
                 self.said.emit(f"{lead}stopped: {e}", read, skipped)
+                continue
+            # Then it tests itself on what it has read (alone, then with its notes)
+            if not self._stopped:
+                r = study.self_test(topic, self._complete, n=5,
+                                    progress=lambda text, lead=lead, r_=read, k=skipped:
+                                    self.said.emit(lead + "Testing itself — " + text, r_, k))
+                if r.asked:
+                    self.said.emit(lead + r.words(), read, skipped)
         self.finished_with.emit(read, skipped)
 
     def stop(self):
         self._stopped = True
         if self.run_ is not None:
             self.run_.stop()
+
+
+class TestWorker(QThread):
+    """Test itself on one subject (Studied so far › Test itself)."""
+    said = Signal(str)
+    finished_with = Signal(object)
+
+    def __init__(self, topic: str, llm, config):
+        super().__init__()
+        self.topic, self.llm, self.config = topic, llm, config
+
+    def run(self):
+        complete = lambda system, prompt: self.llm.complete(        # noqa: E731
+            system, prompt, temperature=0.2, max_tokens=300, timeout=240,
+            model=getattr(self.config, "speaker_model", ""))
+        try:
+            result = study.self_test(self.topic, complete, n=8, progress=self.said.emit)
+        except Exception as e:
+            self.said.emit(f"Stopped: {e}")
+            result = study.TestResult()
+        self.finished_with.emit(result)
 
 
 class StudyPage(QWidget):
@@ -277,6 +306,30 @@ class StudyPage(QWidget):
                             "Add books › any file, or the next study run, adds them.")
         self._finish_up(keep_line=True)
 
+    def _test(self, topic: str):
+        """Test itself on one subject, off the window's thread."""
+        if self._worker is not None or self._indexer.running() or getattr(self, "_tester", None) is not None:
+            return
+        if not self._ai_ready():
+            self._show_line("The AI isn't running yet — it needs it to answer its own questions.")
+            return
+        from ui.threads import keep_alive
+        self._tester = TestWorker(topic, self.llm, self.config)
+        self._tester.said.connect(self._show_line)
+        self._tester.finished_with.connect(self._tested)
+        keep_alive(self._tester)
+        self._bar.show()
+        self._bar.setRange(0, 0)
+        self._show_line(f"Testing itself on {topic}…")
+        self._tester.start()
+
+    def _tested(self, result):
+        self._tester = None
+        self._bar.setRange(0, 1000)
+        self._bar.setValue(1000)
+        self._show_line(result.words())
+        self.refresh()
+
     def _finish_up(self, keep_line: bool = True):
         self._go.show()
         self._stop.hide()
@@ -328,7 +381,22 @@ class StudyPage(QWidget):
         info = QLabel(" · ".join(facts))
         info.setObjectName("infoLabel")
         words.addWidget(info)
+        test = t.get("test")
+        if test and test.get("asked"):
+            result = study.TestResult(asked=test["asked"], alone=test["alone"], with_notes=test["with"],
+                                      revisit=test.get("revisit", 0))
+            scores = QLabel(f"Self-test {test['when']}: " + result.words())
+            scores.setObjectName("infoLabel")
+            scores.setWordWrap(True)
+            words.addWidget(scores)
         h.addLayout(words, 1)
+        check = QPushButton("Test itself")
+        icons.put(check, "check")
+        check.setToolTip("Asks itself questions from its notes — first without them, then with them.\n"
+                         "Pages it gets wrong are read again first next time.")
+        check.setEnabled(t["pages"] > 0)
+        check.clicked.connect(lambda _=False, topic=t["topic"]: self._test(topic))
+        h.addWidget(check)
         more = QPushButton("Study more")
         icons.put(more, "graduation-cap")
         more.clicked.connect(lambda _=False, topic=t["topic"]: self._start(topic))

@@ -299,6 +299,7 @@ class FlatMap(QWidget):
         self.me = None                                            # (lat, lon) where you are (This is where I am)
         self.waypoints = []                                       # [(lat, lon, name)] saved places
         self.trail = []                                           # [(lat, lon)] where you've been, in order
+        self.journal = []                                         # [(lat, lon, "3 Dec")] journal entries with a place
         self.show_grid = False                                    # latitude / longitude lines
         self.style_name = "solid"                                 # or "wireframe" (shared with the globe)
         self.layers_shown = {}                                            # layer key → shown (missing = shown)
@@ -516,6 +517,7 @@ class FlatMap(QWidget):
         self._draw_trail(p)
         self._draw_route(p)
         self._draw_waypoints(p)
+        self._draw_journal(p)
         self._draw_me(p)
         self._draw_marker(p)
         self._draw_scale(p)
@@ -737,6 +739,25 @@ class FlatMap(QWidget):
                 p.drawPath(flag)
                 if self.zoom >= 7 and name:
                     self._small_text(p, name, sx + 13, sy - 8)
+
+    def _draw_journal(self, p: QPainter):
+        """Journal entries written somewhere: a small page (lines on it), the date from zoom 9."""
+        for la, lo, label in self.journal:
+            for sx, sy in self._near(*self._world(la, lo)):
+                if not (-30 < sx < self.width() + 30 and -30 < sy < self.height() + 30):
+                    continue
+                page = QRectF(sx - 5, sy - 13, 10, 12)
+                p.setPen(QPen(QColor(theme.color("bg")), 3))
+                p.setBrush(Qt.NoBrush)
+                p.drawRoundedRect(page, 2, 2)
+                p.setPen(QPen(QColor(theme.color("text")), 1.2))
+                p.setBrush(QColor(theme.color("card")))
+                p.drawRoundedRect(page, 2, 2)
+                for k in range(3):
+                    y = sy - 10 + k * 3
+                    p.drawLine(QPointF(sx - 3, y), QPointF(sx + 3, y))
+                if self.zoom >= 9 and label:
+                    self._small_text(p, label, sx + 8, sy - 4)
 
     def _draw_me(self, p: QPainter):
         """Where you are: a solid dot in a ring."""

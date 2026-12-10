@@ -1108,6 +1108,46 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   unknown → studio). config `tts_sound` "studio". Whisper ×4 runs: studio ≈ plain clarity (±2 words of 86);
   presence +4–5 dB, ess −3 dB. Piper voices are 22.05 kHz — no "air" band to boost.
 
+## Self-test, hands-free, small things (owner, 2026-12-10: "2 would be great, hands free voice … whatever its
+## name is currently set to, do the small things aswell"; "set it to learn anatomy and its learning greys anatomy")
+- study self-test: each note write stores `entry["quiz"] = make_quiz(...)` (QUIZ_SYSTEM, Q/A lines from the note).
+  `self_test(topic, complete, n)` asks each question ALONE (ALONE_SYSTEM, `_DONT_KNOW`) and WITH `notes_context`
+  (search of the study shelf), `graded` = coverage ≥0.6 of the answer's words + every number in it; missed with
+  notes → page `weak`, `with_self_test` adds "## Self-test" (kept on rereads), next run re-queues weak pages first
+  (`reread`). `TestResult.words()`; topics() has test/weak. StudyPage: after each subject n=5, "Test itself"
+  (TestWorker, n=8). Ollama tool calling (owner's "1") NOT built — app_tools is still fixed patterns.
+- Media filter: `is_media(title, text, topic)` (title "(TV series)"/"(film)"/… or lead "is an … television
+  series/film/album…"), unless the topic names a media word; applied to search snippets, queued titles and the
+  read page. `Study._forget_media` removes notes already made from such pages at run start.
+- `core/voice/wake.py`: `addressed(text, name)` → command | "" (name only) | None — name in the first 4 words after
+  hey/ok…, or last in a question; difflib CLOSE 0.75, two heard words may join ("Prome theus"). `is_stop`,
+  `echo_of` (≥70 % of heard words in what it's saying). `config.wake_listen` (Settings › Voice, label uses the
+  current assistant name). MainWindow `_wake_tick` (from `_voice_tick` outside voice mode; strict while speaking)
+  → `_HeardBridge.wake` → `_on_wake_heard`: within `_wake_until` (10 s after "Yes?") send; echo of `_reply_text`
+  ignored; addressed while busy → stop voice (stop command ends there) then send. tests/test_wake.py.
+- `core/library/copies.py`: same size → SHA-256; keep the first (A–Z) inside app/knowledge_base, else outside;
+  inventory "Duplicate copies — can be deleted" (OPTIONAL, `Job.confirm` → ThisCopyPanel confirm_danger).
+- Journal pins: FlatMap `journal` [(lat, lon, label)] `_draw_journal` (z≥9); MapWidget.refresh_overlays fills it;
+  LocationInfoPanel "From your journal" (≤3 entries within 1 km).
+- Obsidian: `journal_notes()` → Prometheus/Journal/YYYY-MM-DD.md; a day note changed in the vault since we wrote it
+  is skipped and its old text kept in state["written"] (`kept`) so it stays skipped and isn't removed.
+
+## Mind map: drag cards + Trash (owner, 2026-12-10: "easy to drag things and a dedicated trash section")
+- `ui/panels/library_map`: `_Card` press → move > DRAG_START 6 px → `MindMap.drag_started/drag_to/drag_ended` (the
+  card + its shown descendants move; `_lines` (item, parent, child) re-pathed by `_curve`, note links redrawn).
+  Layout = `card.base` (layout place, from the parent's base) + cumulative `offsets[node id]` (ancestors + own) →
+  memory/library_map_layout.json; toolbar "move" = `reset_layout`. Drop handling deferred (QTimer 0) — the map is
+  rebuilt, which deletes the dragged card. screenPos is a QPoint in PySide6.
+- Trash: `trashZone` QPushButton child of the view, bottom-right (`_place_trash` on resize), `hot` property while
+  over it (raised + danger border/icon); click → `_Details.show_trash` (Restore undo-2, Empty → confirm_danger).
+  `core/library/trash.py`: `Trash.put(node, vault)` — books/f: folders listed (hidden), n:/nf: notes moved to
+  <vault>/.trash; `can_trash` reasons; `restore` (`_free` → "(2)"); `empty` deletes book files + _images pages +
+  only what it moved; emptied books stay in `gone` (hidden) until `ingest --tidy` (`_tidy_index` +
+  build_library_index), then `tidied(counts)`. `hidden_books()` (mtime-cached) / `drop_hidden` used by rag
+  (_vector_search, _keyword_search, search_library, on_page, chunks_in_domain), figures.find_pictures, and
+  `MainWindow._library_tree` counts. Window `_trash_changed` → `obsidian.relist_notes()`; books deleted →
+  IngestRunner(["--tidy"]) → `_reopen_index`. tests/test_library_trash.py (10, incl. a real mouse drag).
+
 ## Conventions (owner's standing preferences)
 - Colour never on text — use left bars, borders, small bar widgets. No pills/badges.
 - Selected / checked / chosen = `@raised` fill + amber icon (owner's option 4 of 4, 2026-12-03), never
@@ -1136,7 +1176,10 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
 └── prometheus_setup/      NEXT TO the repo, not inside: wiki dumps, a duplicate knowledge_base/ copy,
                            piper-master (Piper SOURCE, not a program), piper-voice-models-main
 ```
-- Use `core/paths.setup_dir()` for prometheus_setup (inside first, then beside). Never assume one.
+- Use `core/app/paths.setup_dir()` for prometheus_setup: the first NON-EMPTY of app/, beside app/, beside
+  the prometheus folder (owner, 2026-12-10: the Wikipedia dump now sits in prometheus_setup beside the
+  prometheus folder); `find_setup_file(name)` (finished file first, then a .part) — ingest's
+  download_wikipedia uses it, so a moved dump is never downloaded again. Never assume one.
 - TTS: `VoiceManager.find_piper()` searches PROMETHEUS_PIPER → PATH → project/piper → setup_dir().
   Playback: `winsound` on Windows (polled so stop works), aplay/paplay/afplay elsewhere;
   `stop()` bumps a generation counter and terminates only our own player process.

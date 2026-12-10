@@ -182,9 +182,13 @@ def find_pictures(question: str, kb: Path = Path("knowledge_base"), limit: int =
     # "water hemlock" (~0.3 s a question).
     need = len(want) if len(want) <= 2 else (len(want) + 1) // 2
     heads = [w[:4] for w in want]
+    from core.library.trash import hidden_books
+    hidden = hidden_books()                      # books in the Library's Trash
     for folder in sorted(p for p in kb.iterdir() if p.is_dir() and (not domains or p.name in domains)):
         for source, page, shows, low in _lowered(_text_path(kb, folder.name)):
             if sum(1 for h in heads if h in low) < need:
+                continue
+            if hidden and (folder.name, source) in hidden:
                 continue
             if not relevant(question, shows):
                 continue

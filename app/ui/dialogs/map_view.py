@@ -21,6 +21,18 @@ from ui import icons, theme
 # continents from latitude bands was replaced on 2026-12-03.)
 
 
+def _short_date(created) -> str:
+    """A journal entry's time (datetime or "2026-12-03T10:15:00") → "3 Dec"."""
+    from datetime import datetime
+    d = created
+    if not isinstance(d, datetime):
+        try:
+            d = datetime.fromisoformat(str(created)[:19])
+        except ValueError:
+            return str(created)[:10]
+    return f"{d.day} {d.strftime('%b')}"
+
+
 class LocationInfoPanel(QFrame):
     """
     What's at the spot you tap, top to bottom:
@@ -148,6 +160,18 @@ class LocationInfoPanel(QFrame):
             layout.addWidget(row)
             self._near_rows.append(row)
 
+        # Journal entries written within a kilometre of here
+        self._journal_head = QLabel("From your journal")
+        self._journal_head.setObjectName("groupHeading")
+        self._journal_head.hide()
+        layout.addWidget(self._journal_head)
+        self._journal_rows = []
+        for _ in range(3):
+            row = icon_line("notebook-pen", "", "infoValue", "text_muted")
+            row.hide()
+            layout.addWidget(row)
+            self._journal_rows.append(row)
+
         self._resources_lbl = QLabel("")
         self._resources_lbl.setObjectName("infoLabel")
         self._resources_lbl.setWordWrap(True)
@@ -224,6 +248,8 @@ class LocationInfoPanel(QFrame):
                 symbol = icon_for.get(mark["kind"], "map-pin")
                 _icons.label(row.icon, symbol, "text_muted", "button")
 
+        self._show_journal(lat, lon)
+
         if resources:
             res_lines = []
             for cat, names in list(resources.items())[:3]:
@@ -234,6 +260,21 @@ class LocationInfoPanel(QFrame):
         for b in self._buttons:
             b.setEnabled(True)
         self._show_waypoint()
+
+    def _show_journal(self, lat: float, lon: float, km: float = 1.0):
+        """Up to three journal entries written within `km` of here, newest first."""
+        try:
+            from core.app.waypoints import km_between
+            from core.you.journal import Journal
+            near = [e for e in Journal().with_places() if km_between(lat, lon, e.lat, e.lon) <= km]
+        except Exception:
+            near = []
+        self._journal_head.setVisible(bool(near))
+        for row, e in zip(self._journal_rows, near + [None] * len(self._journal_rows)):
+            row.setVisible(e is not None)
+            if e is not None:
+                words = " ".join(e.text.split())
+                row.words.setText(f"{_short_date(e.created)} — " + (words[:90] + "…" if len(words) > 90 else words))
 
     def _show_from_you(self):
         """How far, which way and how long from where you are (if that's set)."""
@@ -661,6 +702,11 @@ class MapWidget(QWidget):
         self.canvas.me = self.info_panel.where()
         self.canvas.waypoints = [(w.lat, w.lon, w.name) for w in store.all()]
         self.canvas.trail = [(la, lo) for la, lo, _ in store.trail()]
+        try:                                     # journal entries written somewhere: pins
+            from core.you.journal import Journal
+            self.canvas.journal = [(e.lat, e.lon, _short_date(e.created)) for e in Journal().with_places()]
+        except Exception:
+            self.canvas.journal = []
         self.canvas.update()
 
     def waypoint_menu(self, at):

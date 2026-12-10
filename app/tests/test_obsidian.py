@@ -38,9 +38,12 @@ class Base(unittest.TestCase):
         self.state.start()
         self.nowiki = mock.patch("core.library.wiki_lookup.find_articles", return_value=[])
         self.nowiki.start()
+        self.journal = mock.patch("core.you.journal.PATH", root / "journal.sqlite")
+        self.journal.start()
         obsidian.set_vault(str(self.vault))
 
     def tearDown(self):
+        self.journal.stop()
         self.nowiki.stop()
         self.state.stop()
         obsidian.set_vault("")
@@ -115,6 +118,48 @@ class TestExport(Base):
         obsidian.sync(_Mem(), tabs)
         left = list((self.vault / "Prometheus" / "Chats").glob("*.md"))
         self.assertEqual(left, [edited])
+
+
+class TestJournalNotes(Base):
+    def _entries(self):
+        from datetime import datetime
+        from core.you.journal import Journal
+        j = Journal()
+        j.add("Found a spring below the crag.", day=4, place="Glendalough", weather="rain",
+              when=datetime(2026, 12, 3, 9, 15))
+        j.add("Fixed the shelter roof.", day=4, when=datetime(2026, 12, 3, 17, 40))
+        j.add("Snow overnight.", day=5, when=datetime(2026, 12, 4, 8, 5))
+        return j
+
+    def test_one_note_per_day(self):
+        self._entries()
+        notes = obsidian.journal_notes()
+        self.assertEqual(sorted(notes), ["Journal/2026-12-03.md", "Journal/2026-12-04.md"])
+        day = notes["Journal/2026-12-03.md"]
+        self.assertIn("# Thu 3 Dec 2026 · Day 4", day)
+        self.assertIn("## 09:15 · Glendalough · rain\nFound a spring below the crag.", day)
+        self.assertIn("## 17:40\nFixed the shelter roof.", day)
+        self.assertLess(day.index("09:15"), day.index("17:40"))
+
+    def test_sync_writes_and_keeps_their_edits(self):
+        j = self._entries()
+        tabs = _Tabs([_tab("prometheus", "Prometheus")])
+        obsidian.sync(_Mem(), tabs)
+        note = self.vault / "Prometheus" / "Journal" / "2026-12-03.md"
+        self.assertTrue(note.exists())
+        # They add a line in Obsidian; a new entry the same day arrives in the app
+        edited = note.read_text(encoding="utf-8") + "\nmy own line\n"
+        note.write_text(edited, encoding="utf-8")
+        from datetime import datetime
+        j.add("Late entry.", day=4, when=datetime(2026, 12, 3, 22, 0))
+        for _ in range(2):                              # stays theirs on every later sync
+            obsidian.sync(_Mem(), tabs)
+            self.assertEqual(note.read_text(encoding="utf-8"), edited)
+        # An untouched day still updates
+        j.add("Thaw.", day=5, when=datetime(2026, 12, 4, 15, 0))
+        obsidian.sync(_Mem(), tabs)
+        self.assertIn("Thaw.", (self.vault / "Prometheus" / "Journal" / "2026-12-04.md")
+                      .read_text(encoding="utf-8"))
 
 
 class TestReadBack(Base):

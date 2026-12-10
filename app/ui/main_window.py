@@ -262,8 +262,12 @@ class MainWindow(QMainWindow):
         if page == "Library":
             from PySide6.QtWidgets import QStackedWidget
             from ui.panels.library_panel import LibraryPanel
+            from core.library import obsidian
             self._library_widget = LibraryPanel(self.knowledge, self._library_tree,
-                                                self._library_chapters, self._library_used)
+                                                self._library_chapters, self._library_used,
+                                                obsidian.vault_path)
+            self._library_widget.mind_map.said.connect(lambda t: self._say(t, 8000))
+            self._library_widget.mind_map.trash_changed.connect(self._trash_changed)
             self._library_widget.use_outside_switch()
             self._library_widget.importer.imported.connect(self._books_added)
             self._library_widget.tts = self.tts
@@ -813,6 +817,9 @@ class MainWindow(QMainWindow):
         self._voice_mode = False          # back-and-forth voice conversation
         self._heard = _HeardBridge()
         self._heard.heard.connect(self._on_heard)
+        self._heard.wake.connect(self._on_wake_heard)
+        self._wake_until = 0.0            # after "Yes?": the next thing said is the question
+        self._reply_text = ""             # what the voice is saying now (its own echo isn't a question)
         self._summary_bridge = _SummaryBridge()
         self._summary_bridge.done.connect(self._summary_ready)
         self._power_bridge = _PowerBridge()
@@ -1384,6 +1391,9 @@ class MainWindow(QMainWindow):
         counts = library_map.book_counts(
             index.path if index is not None and index.ready() else None,
             getattr(self.knowledge, "_fallback_chunks", None))
+        from core.library.trash import hidden_books
+        hidden = hidden_books()                  # books in the Trash aren't on the map
+        counts = {k: n for k, n in counts.items() if k not in hidden}
         try:
             from ui.dialogs.doc_context import PersonalDocIndex
             docs = [d.get("original_name", "") for d in PersonalDocIndex().all_docs()]
@@ -1393,6 +1403,36 @@ class MainWindow(QMainWindow):
         notes = library_map.notes_tree(obsidian.own_notes(), obsidian.vault_path())
         return library_map.build(self.tab_manager.tabs, counts, titles.title_for, notes,
                                  docs, wiki_lookup.article_count(), CROSS_TAB_DOMAINS)
+
+    def _trash_changed(self, books_deleted: bool):
+        """
+        Something went in or out of the Library's Trash.
+        Step 1: notes moved: the next search lists the vault again
+        Step 2: books deleted for good: ingest --tidy takes their passages out
+                of the index (until then they're hidden), then the index reopens
+        """
+        from core.library import obsidian
+        obsidian.relist_notes()
+        if not books_deleted:
+            return
+        from ui.panels.import_bar import IngestRunner
+        if getattr(self, "_tidy_runner", None) is not None and self._tidy_runner.running():
+            return
+        self._tidy_runner = IngestRunner(self)
+        self._tidy_runner.done.connect(self._trash_tidied)
+        self._tidy_runner.start(["--tidy"])
+
+    def _trash_tidied(self, ok: bool, code: int):
+        if ok:
+            self._reopen_index()
+            from core.library.trash import Trash
+            from core.library import library_map
+            index = getattr(self.knowledge, "index", None)
+            if index is not None and index.ready():
+                Trash().tidied(set(library_map.book_counts(index.path)))
+        else:
+            self._say(f"⚠ Taking the deleted books out of the index didn't finish (code {code}) — "
+                      "they stay hidden; it's tried again next time", 10000)
 
     def _library_chapters(self, node):
         """A book's headings, read from its passages in the library index."""
@@ -1636,6 +1676,7 @@ class MainWindow(QMainWindow):
           Knowledge Path — everything else (look it up, 11 steps)
         """
         self.tts.begin_reply()
+        self._reply_text = ""
         self._generating = True
         self._generation_id += 1
         self.input_bar.set_generating(True)
@@ -2048,6 +2089,7 @@ class MainWindow(QMainWindow):
         self.chat_view.hide_researching()   # "Thinking it through…" ends with the first word
         self.chat_view.append_token(token)
         self.tts.on_token(token)
+        self._reply_text = (self._reply_text + token)[-2000:]
 
     def _finish_trace(self, response: str, tab: Tab) -> dict:
         """Close the trace and return its timing for the chat stamp."""
@@ -2313,7 +2355,7 @@ class MainWindow(QMainWindow):
 
     def _start_push_to_talk(self):
         """Send button held: listen until it's let go."""
-        if self._voice_mode and self.stt.listening:
+        if (self._voice_mode or getattr(self, "_wake_on", False)) and self.stt.listening:
             self.stt.cancel_listening()
         self.tts.stop()
         if self.stt.listen(lambda text: self._heard.heard.emit(text, False), auto_stop=False):
@@ -2336,6 +2378,7 @@ class MainWindow(QMainWindow):
         self.input_bar.set_mic_mode("speaking" if speaking else
                                     "listening" if self._voice_mode else "idle")
         if not self._voice_mode:
+            self._wake_tick(speaking)
             return
         busy = speaking or self._generating
         # Step 2
@@ -2354,6 +2397,70 @@ class MainWindow(QMainWindow):
                 self._force_stop(keep_voice_mode=True)
             self.tts.stop()
             self._say("Listening…", 0)
+
+    def _wake_tick(self, speaking: bool):
+        """
+        Hands-free (Settings › Voice › Listen for its name): the mic stays open in
+        the background, each thing said is worked out, and only what's said to
+        the assistant by name counts (_on_wake_heard).
+        """
+        if not getattr(self.config, "wake_listen", False) or not self.input_bar.voice_ok():
+            if getattr(self, "_wake_on", False) and self.stt.listening:
+                self.stt.cancel_listening()
+            self._wake_on = False
+            return
+        if not self.stt.listening and not self.stt.transcribing:
+            if self.stt.listen(lambda text: self._heard.wake.emit(text), auto_stop=True):
+                self._wake_on = True
+            else:
+                self.config.wake_listen = False
+                self._say(self.stt.error or "Couldn't open the microphone — hands-free is off", 6000)
+                return
+        self.stt.set_strict(speaking)            # its own voice is louder in the room
+
+    def _on_wake_heard(self, text: str):
+        """
+        Something was said while listening for the name.
+        Step 1: right after "Yes?" → that's the question
+        Step 2: otherwise only words said TO it count (core/voice/wake.addressed)
+        Step 3: while it's talking: its own echo is ignored; "<name>, stop" cuts the
+                voice; anything else said to it stops this reply and asks that
+        Step 4: just the name → "Yes?", and listen for the question
+        """
+        import time as _time
+        from core.voice import wake
+        if not text or not getattr(self.config, "wake_listen", False) or self._voice_mode:
+            return
+        name = (self.config.assistant_name or "Prometheus").strip()
+        speaking = self.tts.is_speaking()
+        # Step 1
+        if _time.time() < self._wake_until and not speaking:
+            self._wake_until = 0.0
+            self._on_send(text)
+            return
+        command = wake.addressed(text, name)
+        if command is None:
+            return
+        # Step 3
+        if speaking or self._generating:
+            if speaking and wake.echo_of(text, self._reply_text):
+                return
+            self._stop_speaking()
+            if self._generating:
+                self._force_stop()
+            if not command or wake.is_stop(command):
+                return
+        elif command and wake.is_stop(command):
+            return
+        # Step 4
+        if not command:
+            self._wake_until = _time.time() + 10.0
+            self.tts.begin_reply()
+            self.tts.on_token("Yes?")
+            self.tts.flush()
+            self._say(f"{name} is listening — ask away", 8000)
+            return
+        self._on_send(command)
 
     def _on_heard(self, text: str, voice_mode: bool):
         """Words came back from Whisper → send them."""
@@ -2675,6 +2782,7 @@ class _SummaryBridge(QObject):
 class _HeardBridge(QObject):
     """Carries Whisper's result from its background thread to the window."""
     heard = Signal(str, bool)      # text, came from voice conversation
+    wake = Signal(str)             # what the hands-free listener heard
 
 
 class NewTabDialog(QDialog):

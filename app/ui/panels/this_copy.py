@@ -271,6 +271,10 @@ class ThisCopyPanel(QWidget):
         if self._proc is not None:
             return
         job = item.job
+        if getattr(job, "confirm", ""):
+            from ui.layout_helpers import confirm_danger
+            if not confirm_danger(self, item.name, job.confirm, job.label):
+                return
         self._job, self._report_file = job, ""
         self._run_box.show()
         self._run_title.setText(f"{job.label}: {item.name}")

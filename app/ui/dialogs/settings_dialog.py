@@ -508,6 +508,13 @@ class SettingsForms:
         self._stt_enabled = QCheckBox("Enable voice input (microphone)")
         self._stt_enabled.setChecked(self.config.stt_enabled)
         form.addRow(self._stt_enabled)
+        name = (getattr(self.config, "assistant_name", "") or "Prometheus").strip()
+        self._wake = QCheckBox(f"Listen for its name, \u201c{name}\u201d (hands-free)")
+        self._wake.setToolTip(f"Say \"{name}, how do I…\" — or just \"{name}\", then your question.\n"
+                              f"\"{name}, stop\" cuts the voice. Uses the microphone and some of the\n"
+                              "processor all the time it's on. The name follows Settings › Assistant.")
+        self._wake.setChecked(getattr(self.config, "wake_listen", False))
+        form.addRow(self._wake)
 
         self._stt_model = QComboBox()
         self._stt_model.addItems(["tiny", "base", "small", "medium"])
@@ -648,6 +655,7 @@ class SettingsForms:
         self.config.tts_sound     = self._tts_sound.currentData() or "studio"
         self.config.tts_expression = self._tts_expression.currentData() or "steady"
         self.config.stt_enabled   = self._stt_enabled.isChecked()
+        self.config.wake_listen   = self._wake.isChecked()
         self.config.stt_model     = self._stt_model.currentText()
 
         self._saved()

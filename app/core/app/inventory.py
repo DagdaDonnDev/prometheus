@@ -43,6 +43,7 @@ class Job:
     size: str = ""             # "about 150 MB"
     restart: bool = True       # the running app only sees it after a restart
     long: str = ""             # "a few hours" — said before it starts
+    confirm: str = ""          # asked first (deleting something), with a named red button
 
 
 @dataclass
@@ -353,6 +354,24 @@ def library_items(root: Path) -> List[Item]:
                           f"{len(unreadable)}: " + ", ".join(unreadable[:3]) + ("…" if len(unreadable) > 3 else "")
                           + " — pictures of pages with no text in them. They open in the reader; the AI "
                             "can't search or quote them without OCR."))
+    # The same book twice (core/library/copies): extra copies can go
+    try:
+        from core.app.paths import setup_dir
+        from core.library import copies
+        setup_kb = setup_dir(root) / "knowledge_base"
+        twins = copies.find(kb, setup_kb if setup_kb.is_dir() else None)
+    except Exception:
+        twins = []
+    if twins:
+        extra = sum(c.size for c in twins)
+        names = ", ".join(c.extra.name for c in twins[:3]) + ("…" if len(twins) > 3 else "")
+        items.append(Item("Library", "Duplicate copies — can be deleted", OPTIONAL,
+                          f"{len(twins)} extra cop{'y' if len(twins) == 1 else 'ies'}, {gb(extra)}: {names}. "
+                          "The same book is kept once; only the extras go.",
+                          Job("Delete the extra copies", ["-m", "core.library.copies", "--delete"], restart=False,
+                              confirm=f"Delete {len(twins)} extra cop{'y' if len(twins) == 1 else 'ies'} "
+                                      f"({gb(extra)})? One copy of each book is kept."),
+                          size_bytes=extra))
     from core.library.library_index import LibraryIndex
     index = LibraryIndex(root / "memory" / "library_search.sqlite")
     chunks = root / "memory" / "chunks_fallback.json"

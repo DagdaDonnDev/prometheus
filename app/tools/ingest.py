@@ -761,7 +761,12 @@ def download_wikipedia(dest_dir: Path = WIKI_DOWNLOAD_DIR,
     Returns the dump path, or None if the download failed.
     """
     import requests
+    from core.app.paths import find_setup_file
 
+    # The dump (or a half-downloaded .part) may be in any prometheus_setup —
+    # inside app/, beside it, or beside the prometheus folder: use that one
+    if dest_dir == WIKI_DOWNLOAD_DIR:
+        dest_dir = find_setup_file(dump_name) or dest_dir
     dest_dir.mkdir(parents=True, exist_ok=True)
     final = dest_dir / dump_name
     part = dest_dir / (dump_name + ".part")
@@ -1115,6 +1120,11 @@ def main():
         help="Fill in readable book titles (knowledge_base/titles.json) — seconds"
     )
     parser.add_argument(
+        "--tidy",
+        action="store_true",
+        help="Only drop the passages of deleted books (after emptying the Library's Trash) — quick"
+    )
+    parser.add_argument(
         "--stats",
         action="store_true",
         help="Show knowledge base statistics"
@@ -1156,6 +1166,14 @@ def main():
     if args.stats:
         _print_stats()
         return
+
+    if args.tidy:
+        # Step 1: books deleted from knowledge_base/ (the Library's Trash) leave the index
+        ingester = Ingester()
+        removed, _ = ingester._tidy_index()
+        print(f"✓ {removed} deleted book{'s' if removed != 1 else ''} taken out of the library")
+        # Step 2: the word search follows
+        sys.exit(0 if build_library_index() else 1)
 
     # Auto-create structure if missing
     if not KNOWLEDGE_PATH.exists():

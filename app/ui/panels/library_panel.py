@@ -21,7 +21,7 @@ class LibraryPanel(QWidget):
     ask_in = Signal(str, str)
     open_chat = Signal(str, str)
 
-    def __init__(self, knowledge, map_loader=None, chapter_loader=None, used_loader=None):
+    def __init__(self, knowledge, map_loader=None, chapter_loader=None, used_loader=None, vault=None):
         super().__init__()
         self.setObjectName("wikiPanel")
         lay = QVBoxLayout(self)
@@ -41,7 +41,7 @@ class LibraryPanel(QWidget):
         self.setAcceptDrops(True)
         # Step 2: the views
         self.search = WikiSearchWidget(knowledge)
-        self.mind_map = LibraryMapPanel(map_loader, chapter_loader, used_loader)
+        self.mind_map = LibraryMapPanel(map_loader, chapter_loader, used_loader, vault)
         self.stack = QStackedWidget()
         self.stack.addWidget(self.search)
         self.stack.addWidget(self.mind_map)

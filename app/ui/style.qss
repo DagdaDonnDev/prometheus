@@ -127,6 +127,18 @@ QMenu::separator {
 #stageCard[complete="true"] { border-left: 3px solid @confirm; }
 #skillCard, #skillCardDone, #skillCardLocked { border-radius: @r_small; }
 #alertMessage { border-left: 3px solid @danger; }
+/* The Library mind map: what just happened in the Trash (a bar, not coloured words) */
+#trashNote { border-left: 3px solid @accent; padding: 4px 0 4px 10px; }
+/* The Trash in the mind map's corner; lit while a card is dragged over it */
+#trashZone {
+    background-color: @card;
+    color: @text;
+    border: 1px solid @line_strong;
+    border-radius: @r_card;
+    padding: 0 14px;
+}
+#trashZone:hover { background-color: @raised; }
+#trashZone[hot="true"] { background-color: @raised; border: 2px solid @danger; }
 #priorityCard:hover, #priorityCard:focus { background-color: @raised; }
 #priorityCard[urgent="true"] { border-left: 3px solid @danger; }
 #optionBtn[chosen="true"] { background-color: @raised; }

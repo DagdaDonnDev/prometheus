@@ -131,6 +131,36 @@ def on_topic(topic: str, text: str) -> float:
     return hits / wanted
 
 
+# Pages ABOUT a film, TV series, band, novel, game… (owner, 2026-12-10: "i set it to
+# learn anatomy and its learning greys anatomy") — skipped unless the subject is
+# that kind of thing. Told by the title's brackets ("Anatomy (film)") or the
+# page's opening line ("Grey's Anatomy is an American medical drama television
+# series…"); a search snippet is checked the same way.
+MEDIA_WORDS = {"film", "films", "movie", "movies", "tv", "television", "series", "show", "shows", "album",
+               "song", "songs", "band", "novel", "novels", "game", "games", "episode", "episodes", "anime",
+               "manga", "comic", "comics", "podcast", "music", "musical", "sitcom", "drama", "character"}
+_MEDIA_TITLE = re.compile(r"\((?:[^)]*\s)?(film|tv series|television series|miniseries|series|album|song|single|"
+                          r"novel|book|band|musician|singer|rapper|video game|game|episode|play|musical|comics?|"
+                          r"manga|anime|magazine|podcast|soundtrack|ep|franchise|character|tv program(?:me)?)\)\s*$",
+                          re.I)
+_MEDIA_LEAD = re.compile(
+    r"\b(?:is|was|are|were)\s+(?:an?|the)\s+(?:[\w'’-]+\s+){0,7}?"
+    r"(?:(?:television|tv|web|streaming)\s+(?:series|show|programme|program|drama|sitcom|miniseries|film)|"
+    r"film|movie|album|song|single|novel|rock band|band|video game|episode|soap opera|sitcom|musical|"
+    r"comic(?: book)?|manga|anime|podcast|soundtrack|record label|fictional character)\b", re.I)
+
+
+def is_media(title: str, text: str, topic: str) -> bool:
+    """A page about a film, show, band, book, game… while the subject isn't one of those."""
+    if set(re.findall(r"[a-z]+", topic.lower())) & MEDIA_WORDS:
+        return False
+    if _MEDIA_TITLE.search(title or ""):
+        return True
+    lead = re.sub(r"\([^)]*\)", "", " ".join((text or "").split()[:60]))
+    first = re.split(r"(?<=[.!?])\s+", lead)[:2]
+    return bool(_MEDIA_LEAD.search(" ".join(first)))
+
+
 def default_fetch(url: str, timeout: float = 20) -> Dict:
     """GET → JSON. The system proxy is used (a study run needs the internet anyway)."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
@@ -747,7 +777,8 @@ def topics(state_path: Path = None) -> List[Dict]:
     out = []
     for name, t in state.get("topics", {}).items():
         out.append({"topic": name, "pages": len(t.get("pages", [])), "minutes": round(t.get("seconds", 0) / 60),
-                    "updated": t.get("updated", ""), "waiting": len(t.get("queue", []))})
+                    "updated": t.get("updated", ""), "waiting": len(t.get("queue", [])),
+                    "test": t.get("test"), "weak": len(t.get("weak", []))})
     return sorted(out, key=lambda t: t["updated"], reverse=True)
 
 
@@ -809,6 +840,8 @@ class Study:
                 match = on_topic(self.topic, r["title"] + " " + r["snippet"])
                 if match <= 0:
                     continue                      # shares no words with the topic
+                if is_media(r["title"], r["snippet"], self.topic):
+                    continue                      # Grey's Anatomy isn't anatomy
                 score = match + SEARCH_BONUS.get(name, 0) - i * 0.02
                 found.append({"wiki": name, "title": r["title"], "score": round(score, 3)})
         for name, site in self.sites.items():
@@ -858,7 +891,7 @@ class Study:
             return
         book = parent.split("/")[0] + "/" if wiki in ("wikibooks", "wikiversity") and "/" in parent else ""
         for title in titles:
-            if not title or (wiki, title) in done or ":" in title:
+            if not title or (wiki, title) in done or ":" in title or is_media(title, "", self.topic):
                 continue
             score = on_topic(self.topic, title.replace("/", " "))
             in_book = bool(book and title.startswith(book))
@@ -885,6 +918,16 @@ class Study:
             t["queue"].sort(key=lambda q: -q["score"])
         pages_dir = self.shelf / "pages"
         pages_dir.mkdir(parents=True, exist_ok=True)
+        self._forget_media(state, t, done)
+        # Pages it got wrong in its self-test are read again first (self_test below)
+        for key in reversed(list(t.get("weak", []))):          # (inserted at the front: keep their order)
+            v = state["pages"].get(key)
+            if not v or v["wiki"] not in self.sources:
+                continue
+            target = v["url"] if v["wiki"].startswith("site:") else v["title"]
+            done.discard((v["wiki"], target))
+            t["queue"].insert(0, {"wiki": v["wiki"], "title": target, "score": 9.0, "in_book": True,
+                                  "reread": True})
         # A site added this time that the list doesn't have yet
         for name, site in self.sites.items():
             if (name, site.start) not in done and not any(q["wiki"] == name for q in t["queue"]):
@@ -904,7 +947,7 @@ class Study:
             self.p.last = q["title"]
             self.say(f"Reading {q['title']}", self.p)
             # Read by another topic already: shared, just listed here too
-            if key in state["pages"] and Path(state["pages"][key]["file"]).exists():
+            if not q.get("reread") and key in state["pages"] and Path(state["pages"][key]["file"]).exists():
                 t["pages"].append(key)
                 self.p.read += 1
                 continue
@@ -924,7 +967,8 @@ class Study:
                 # nothing to note, but its links lead to the chapters
                 self._queue_add(t, q["wiki"], page["links"], q["title"], done)
             if not page or len(page["text"].split()) < MIN_WORDS or \
-                    (not q.get("in_book") and on_topic(self.topic, page["text"]) < 0.5):
+                    (not q.get("in_book") and on_topic(self.topic, page["text"]) < 0.5) or \
+                    is_media(page["title"], page["text"], self.topic):
                 self.p.skipped += 1
                 t.setdefault("skipped", []).append(q)
                 continue
@@ -948,10 +992,29 @@ class Study:
                     name = slug(f"{note.title} ({source_label(q['wiki'])} {n})")
                     n += 1
             path = pages_dir / f"{name}.md"
-            path.write_text(note_text(note, self.topic), encoding="utf-8")
-            state["pages"][key] = {"wiki": q["wiki"], "title": note.title, "url": note.url, "file": str(path),
-                                   "links": page["links"][:500], "topics": [self.topic]}
-            t["pages"].append(key)
+            old = state["pages"].get(key, {})
+            if q.get("reread") and old.get("file") and Path(old["file"]).exists():
+                # Re-read after a failed self-test: keep the questions it got wrong in the new note
+                path = Path(old["file"])
+                kept = _part(path.read_text(encoding="utf-8"), "Self-test")
+                text = note_text(note, self.topic)
+                if kept:
+                    text = with_self_test(text, kept.splitlines())
+                path.write_text(text, encoding="utf-8")
+            else:
+                path.write_text(note_text(note, self.topic), encoding="utf-8")
+            entry = {"wiki": q["wiki"], "title": note.title, "url": note.url, "file": str(path),
+                     "links": page["links"][:500], "topics": sorted(set(old.get("topics", [])) | {self.topic})}
+            # Step 3b: two questions it can test itself on later (from the note, answers checked)
+            try:
+                entry["quiz"] = make_quiz(path.read_text(encoding="utf-8"), self.complete) or old.get("quiz", [])
+            except Exception:
+                entry["quiz"] = old.get("quiz", [])
+            state["pages"][key] = entry
+            if key in t.get("weak", []):
+                t["weak"].remove(key)
+            if key not in t["pages"]:
+                t["pages"].append(key)
             self.p.read += 1
             read_from[q["wiki"]] = read_from.get(q["wiki"], 0) + 1
             self.p.dropped += note.dropped
@@ -969,6 +1032,36 @@ class Study:
         self._copy_to_vault(state, t)
         self.say("Done", self.p)
         return self.p
+
+    def _forget_media(self, state: Dict, t: Dict, done: set):
+        """
+        Notes an earlier run made from a page about a show, film, band… (before
+        is_media existed): out of the subject, their file deleted if no other
+        subject uses it, and never read again.
+        """
+        gone = []
+        for key in list(t["pages"]):
+            v = state["pages"].get(key)
+            if not v:
+                continue
+            p = Path(v["file"])
+            text = p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
+            if not is_media(v["title"], _part(text, "In short") or text[:600], self.topic):
+                continue
+            t["pages"].remove(key)
+            if key in t.get("weak", []):
+                t["weak"].remove(key)
+            v["topics"] = [x for x in v.get("topics", []) if x != self.topic]
+            if not v["topics"]:
+                if p.exists():
+                    p.unlink()
+                del state["pages"][key]
+            t.setdefault("skipped", []).append({"wiki": v["wiki"], "title": v["title"]})
+            done.add((v["wiki"], v["title"]))
+            gone.append(v["title"])
+        if gone:
+            self.say(f"Took out {len(gone)} note{'s' if len(gone) != 1 else ''} about a show, film or the like "
+                     f"(not {self.topic}): " + ", ".join(gone[:3]), self.p)
 
     def _link_notes(self, state: Dict):
         """Each note's Related: the other notes it links to (any topic), by name."""
@@ -1021,6 +1114,169 @@ class Study:
                     shutil.copy2(v["file"], dest / "pages" / Path(v["file"]).name)
         except OSError:
             pass
+
+
+# ── Testing itself (owner, 2026-12-10: "study then test itself") ────────────────
+#
+# Each note comes with two questions it wrote from that note (answers checked
+# against the note). A self-test asks a handful of them twice:
+#   alone       — no notes: what the model knows by itself
+#   with notes  — its study notes found the way they're found for real
+#                 questions (by the question's words), not handed the page
+# The gap is what studying added. A question missed even with the notes marks
+# that page "to revisit": its question and answer are added to the note (so
+# the next lookup finds it), and the next study run reads the page again first.
+
+QUIZ_SYSTEM = (
+    "You are writing exam questions to test yourself on a study note. Write {n} short questions "
+    "about the most important ideas in the note, each answerable from the note in one sentence, "
+    "each followed by its answer taken from the note. Reply only with lines in this form:\n"
+    "Q: <question>\nA: <answer>"
+)
+ALONE_SYSTEM = ("Answer the question in one or two sentences, from what you know. "
+                "If you don't know, say you don't know.")
+WITH_SYSTEM = ("Answer the question in one or two sentences, using your study notes below. "
+               "If they don't say, say you don't know.")
+_DONT_KNOW = re.compile(r"\b(don'?t know|not sure|no idea|can'?t (say|tell)|doesn'?t say|don'?t say|"
+                        r"not (mentioned|stated|in the notes))\b", re.I)
+
+
+def make_quiz(note: str, complete: Callable[[str, str], str], n: int = 2) -> List[Dict]:
+    """[{"q", "a"}] from a note — only answers the note itself backs up."""
+    from core.ai.llm import strip_thinking
+    reply = complete(QUIZ_SYSTEM.format(n=n), note[:4000])
+    pairs, q = [], None
+    for line in strip_thinking(reply or "").splitlines():
+        m = re.match(r"^\s*\**\s*([QA])\s*\d*\s*[:.)]\s*\**\s*(.+)$", line.strip(), re.I)
+        if not m:
+            continue
+        kind, text = m.group(1).upper(), m.group(2).strip()
+        if kind == "Q":
+            q = text
+        elif q:
+            if len(text.split()) >= 2 and backed_up(text, note):
+                pairs.append({"q": q, "a": text})
+            q = None
+    return pairs[:n]
+
+
+def graded(answer: str, expected: str) -> bool:
+    """
+    Right if the answer has most of the expected answer's telling words (typos
+    and word endings allowed) and every number in it — and doesn't say it
+    doesn't know.
+    """
+    from core.ai.librarian import coverage
+    if not answer or _DONT_KNOW.search(answer):
+        return False
+    numbers = re.findall(r"\d+(?:\.\d+)?", expected)
+    if any(n not in answer for n in numbers):
+        return False
+    hits, wanted = coverage(expected, answer)
+    return wanted == 0 or hits / wanted >= 0.6
+
+
+def notes_context(question: str, limit: int = 2, words: int = 220, shelf: Path = None) -> str:
+    """The study notes that fit a question (by its words, like any lookup): their
+    short summary, concepts, theory, formulas and self-test lines."""
+    from core.ai.librarian import coverage
+    scored = []
+    for path, (_, title, text) in _study_notes(shelf).items():
+        hits, wanted = coverage(question, title + " " + text)
+        if wanted and hits / wanted >= 0.5:
+            scored.append((hits / wanted, hits, title, text))
+    scored.sort(key=lambda x: (-x[0], -x[1]))
+    out = []
+    for _, _, title, text in scored[:limit]:
+        body = "\n".join(p for p in (_part(text, h) for h in
+                         ("In short", "Concepts", "Key ideas", "Theory", "Formulas", "Self-test")) if p)
+        out.append(f"{title}:\n" + " ".join(body.split()[:words]))
+    return "\n\n".join(out)
+
+
+def with_self_test(text: str, lines: List[str]) -> str:
+    """A note's "## Self-test" section: the questions it missed, with their answers."""
+    lines = [l if l.startswith("- ") else f"- {l}" for l in lines if l.strip()]
+    text = re.sub(r"\n## Self-test\n(?:- [^\n]*\n)*\n?", "\n", text)
+    block = "## Self-test\n" + "\n".join(dict.fromkeys(lines)) + "\n\n"
+    i = text.rfind("\nFrom [")
+    return text[:i + 1] + block + text[i + 1:] if i >= 0 else text + "\n" + block
+
+
+@dataclass
+class TestResult:
+    asked: int = 0
+    alone: int = 0               # right without its notes
+    with_notes: int = 0          # right with them
+    revisit: int = 0             # pages marked to read again
+    missed: List[str] = field(default_factory=list)
+
+    def words(self) -> str:
+        if not self.asked:
+            return "No questions to test yet — study first."
+        return (f"Knew {self.alone} of {self.asked} by itself, {self.with_notes} of {self.asked} with its notes"
+                + (f" · {self.revisit} page{'s' if self.revisit != 1 else ''} to revisit" if self.revisit else ""))
+
+
+def self_test(topic: str, complete: Callable[[str, str], str], n: int = 6, state_path: Path = None,
+              shelf: Path = None, progress: Callable[[str], None] = None) -> TestResult:
+    """
+    Step 1: questions from the topic's notes — never asked first, then ones it
+            missed, then the longest ago
+    Step 2: each asked alone, then with its notes; both marked
+    Step 3: missed with notes → the note gets the question and answer, the page
+            is read again next run; the scores are kept with the topic
+    """
+    say = progress or (lambda text: None)
+    state = _load_state(state_path)
+    t = state["topics"].get(topic)
+    result = TestResult()
+    if not t:
+        return result
+    # Step 1
+    pool = []
+    for key in t["pages"]:
+        v = state["pages"].get(key) or {}
+        for i, item in enumerate(v.get("quiz", [])):
+            rank = (item.get("asked", 0) > 0, bool(item.get("right_with", True)), item.get("last", ""))
+            pool.append((rank, key, i))
+    pool.sort(key=lambda x: x[0])
+    for _, key, i in pool[:n]:
+        v = state["pages"][key]
+        item = v["quiz"][i]
+        result.asked += 1
+        say(f"Question {result.asked}: {item['q']}")
+        # Step 2
+        try:
+            alone = complete(ALONE_SYSTEM, item["q"])
+            found = notes_context(item["q"], shelf=shelf)
+            with_notes = complete(WITH_SYSTEM,
+                                  f"Your study notes:\n{found or '(none found)'}\n\nQuestion: {item['q']}")
+        except Exception as e:
+            say(f"Stopped: {e}")
+            result.asked -= 1
+            break
+        ok_alone, ok_with = graded(alone, item["a"]), graded(with_notes, item["a"])
+        result.alone += ok_alone
+        result.with_notes += ok_with
+        item.update(asked=item.get("asked", 0) + 1, right_alone=ok_alone, right_with=ok_with,
+                    last=time.strftime("%Y-%m-%d %H:%M:%S"))
+        # Step 3
+        if not ok_with:
+            result.missed.append(item["q"])
+            if key not in t.setdefault("weak", []):
+                t["weak"].append(key)
+                result.revisit += 1
+            p = Path(v["file"])
+            if p.exists():
+                text = p.read_text(encoding="utf-8")
+                lines = _part(text, "Self-test").splitlines() + [f"{item['q']} → {item['a']}"]
+                p.write_text(with_self_test(text, lines), encoding="utf-8")
+    t["test"] = {"when": time.strftime("%Y-%m-%d %H:%M"), "asked": result.asked, "alone": result.alone,
+                 "with": result.with_notes, "revisit": len(t.get("weak", []))}
+    _save_state(state, state_path)
+    say(result.words())
+    return result
 
 
 # ── Using what it learned ─────────────────────────────────────────────────────

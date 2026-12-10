@@ -332,6 +332,20 @@ It decides you've finished when you've been quiet for about a second. The
 first third of a second sets the room's noise level, so a fan or traffic
 doesn't count as talking.
 
+**Hands-free: call it by name.** Settings › Voice › *Listen for its name*
+(off by default). It then listens all the time and answers only when you use
+its name — whatever the assistant is called right now (Settings › Assistant,
+or the voice's own name: "Vasco, how do I purify water?", "Hey Data, what's in
+the sky tonight?", "where's north, Prometheus?").
+- Just the name ("Vasco?") → it says "Yes?" and takes what you say in the next
+  10 seconds.
+- Talk about it ("I called it Vasco because…") and it stays quiet: the name has
+  to come first (after "hey"/"ok"…) or last in a question.
+- Whisper misspells names ("Promethius", "Prome theus"); close spellings count.
+- While it's talking, its own voice coming back through the microphone is
+  ignored; say its name to cut in ("Vasco, stop" just stops it).
+- Everything stays on this computer, like the rest of the voice.
+
 **Whisper model size** (Settings → Voice → Whisper model) — the listening
 model, not the voice:
 
@@ -858,7 +872,11 @@ vault folder and press **Update now**. Prometheus adds a `Prometheus` folder:
 | `Chats/…` | Each chat, linked to its tab, its topics and any of your notes it mentioned |
 | `Topics/…` | A topic (water purification, first aid, a film…) linked from every chat that touched it |
 
+| `Journal/2026-12-03.md` | One note per day of your journal, named the way Obsidian's *Daily notes* names them: the date and day number at the top, then each entry under its time, place and weather |
+
 Open **Graph view** in Obsidian to see it: Me → tabs → chats → topics.
+A day's journal note you've edited in Obsidian is left alone from then on
+(new entries for that day stay in the app's journal).
 It updates by itself when you close Prometheus, and only rewrites notes that
 changed. A chat note you've edited is never deleted.
 
@@ -1087,6 +1105,24 @@ it. Notes link to each other (`[[…]]`), and each subject gets an index note.
 - **Study more** carries on where the last run stopped; pages already read are
   never read twice.
 
+**Only the subject, not a show named after it.** Pages about a TV series, film,
+album, song, band, game or novel are skipped ("anatomy" read *Grey's Anatomy*
+before). The book *Gray's Anatomy* still counts. If the subject itself names
+one ("Doctor Who episodes"), they're read. Notes already made from such pages
+are taken out at the start of the next run of that subject.
+
+**Self-test.** After each subject it tests itself: 5 questions written from its
+own notes (8 with **Test itself** on the subject's row). Each is asked twice,
+once with nothing to go on and once with the notes a search finds for it, and
+graded against the note's answer (the key words, and any number must match).
+The row then says, for example, *Knew 2 of 8 by itself, 7 of 8 with its notes ·
+1 page to revisit*.
+- *By itself* is what the model knew already; *with its notes* is what
+  studying added.
+- A question missed even with the notes means that note didn't teach it: the
+  page is marked to revisit, the missed question and answer are added to the
+  note under **Self-test**, and the next run reads that page again first.
+
 **How it uses them:** answers in every section draw on the study shelf like on
 any book. When it writes code (the sandbox), it's given the study notes that
 fit the question (rules of thumb, mistakes to avoid, the example) and writes
@@ -1150,9 +1186,27 @@ and find) and **Mind map** — the whole library at a glance.
   save the books they used, from 2026-12-02 on), with *Read it* (opens the
   book or note in the reader, below; documents are looked up in Search
   instead) and *Ask about it*. **Double-click** (or Enter) opens or closes a branch.
-- Drag to move around, the wheel or + / − to zoom, the fit button to see
-  everything, and **Find in the map** opens the branches that lead to what
-  matches and marks it.
+- Drag the background to move around, the wheel or + / − to zoom, the fit
+  button to see everything, and **Find in the map** opens the branches that
+  lead to what matches and marks it.
+- **Drag a card** to put it wherever you like: everything under it comes
+  along, and it stays there (after closing branches, after a restart). The
+  last toolbar button, *Tidy the layout*, puts every card back in place.
+- **Trash** (bottom corner of the map): drag a book, a book folder, a note or
+  a notes folder onto it. It lights up while a card is over it.
+  - A **book** leaves searches, answers and pictures at once, but its file
+    isn't touched until you empty the Trash.
+  - A **note** moves into your vault's `.trash` folder (the one Obsidian
+    itself uses), so it's out of Obsidian's file list too.
+  - Click the Trash to see what's in it: **Restore** (the arrow) puts any one
+    back. A note made meanwhile with the same name keeps it; the restored one
+    gets "(2)".
+  - **Empty the Trash** asks first, then deletes for good: the books' files
+    and their page pictures, and the notes it put in `.trash` (nothing else
+    in there). The books' passages then leave the word index in the
+    background (`python tools/ingest.py --tidy` does the same by hand).
+  - Chapters, headings, sections, Wikipedia and personal documents can't go
+    in; it says why and the card springs back.
 
 ### Getting around
 Prometheus opens in the **Prometheus** (companion) section with the cursor in
@@ -1260,6 +1314,13 @@ when done. One thing runs at a time.
 questions from your logs through the real models, timed. When it's done,
 *Open the report* opens `logs/bench_<date>.md` — send that to whoever is
 tuning Prometheus.
+
+**Duplicate copies — can be deleted.** Under Library it lists books that are
+in the library more than once (the same file byte for byte, under any name,
+in `knowledge_base/` or `prometheus_setup/`) and how much space the extra
+copies take. *Delete the extra copies* asks first, then keeps one of each (the
+one inside `knowledge_base/`) and deletes the rest. From a command line:
+`python -m core.library.copies` lists them, `--delete` deletes the extras.
 
 ### Updates
 **Settings › Updates** looks for a newer Prometheus on GitHub
@@ -1765,7 +1826,11 @@ Whisper writes it into the box so you can fix it before **Save entry**.
   are filled in for you and can be changed.
 - Below: Today / Yesterday / This week / Earlier, a search box, and per entry
   **Read aloud** (the voice), **Edit**, **Delete**. You › Status shows the newest.
-- Kept in `memory/journal.sqlite` — on this device and in the backups only.
+- Kept in `memory/journal.sqlite` — on this device and in the backups. With an
+  Obsidian vault set, each day is also a note there (below).
+- **On the map:** an entry saved with a place shows as a small page pin (dated,
+  from zoomed-in a little). Tap near one and the map's side panel lists
+  *From your journal* — the entries written within 1 km of that spot.
 - Prometheus reads it when a question looks back at what happened ("when did we
   last find water?", "what did I write yesterday?"): the entries on that subject,
   newest first, with when and where. Settings → You → "Let Prometheus read my

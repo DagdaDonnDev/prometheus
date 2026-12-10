@@ -90,6 +90,12 @@ def set_vault(path: str, use_notes: bool = True):
         _notes_cache["checked"] = 0.0
 
 
+def relist_notes():
+    """Notes were moved or deleted (the Library's Trash): list them again on the next search."""
+    with _lock:
+        _notes_cache["checked"] = 0.0
+
+
 def vault_path() -> Optional[Path]:
     p = str(_vault.get("path") or "")
     return Path(p) if p and Path(p).is_dir() else None
@@ -421,6 +427,33 @@ def _topic_note(topic: str, uses: List[Tuple[str, str]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def journal_notes(journal=None) -> Dict[str, str]:
+    """{"Journal/2026-12-03.md": daily note} — every journal entry, grouped by day, oldest first."""
+    try:
+        from core.you.journal import Journal
+        entries = (journal or Journal()).all()
+    except Exception:
+        return {}
+    days: Dict[str, list] = {}
+    for e in sorted(entries, key=lambda e: e.created):
+        days.setdefault(e.created.strftime("%Y-%m-%d"), []).append(e)
+    notes = {}
+    for date, group in days.items():
+        first = group[0]
+        props = {"tags": ["journal"]}
+        if first.day:
+            props["day"] = first.day
+        heading = first.created.strftime("%a %d %b %Y").replace(" 0", " ")
+        if first.day:
+            heading += f" · Day {first.day}"
+        lines = [dump_frontmatter(props), f"# {heading}", ""]
+        for e in group:
+            bits = [e.created.strftime("%H:%M")] + [b for b in (e.place, e.weather) if b]
+            lines += [f"## {' · '.join(bits)}", e.text.strip(), ""]
+        notes[f"Journal/{date}.md"] = "\n".join(lines).rstrip() + "\n"
+    return notes
+
+
 def sync(memory, tab_manager, assistant: str = "Prometheus") -> str:
     """
     Read back edits, then write the mind map. Returns a short plain status.
@@ -463,6 +496,19 @@ def sync(memory, tab_manager, assistant: str = "Prometheus") -> str:
             files[f"Topics/{topic}.md"] = _topic_note(topic, uses)
         me_text = _me_note(memory, [safe_name(t.name) for t in tabs], assistant)
         files["Me.md"] = me_text
+        # The journal: one daily note per day (Journal/2026-12-03.md, as Obsidian's
+        # Daily notes name them). A day's note edited in Obsidian is left as it is.
+        kept = {}
+        for rel, text in journal_notes().items():
+            before = (state.get("written") or {}).get(rel)
+            try:
+                now = (root / rel).read_text(encoding="utf-8")
+            except OSError:
+                now = None
+            if now is not None and before is not None and now != before:
+                kept[rel] = before                        # they changed it: theirs stays
+                continue
+            files[rel] = text
 
         # Step 3
         written = sum(_write_if_changed(root / rel, text) for rel, text in files.items())
@@ -470,7 +516,7 @@ def sync(memory, tab_manager, assistant: str = "Prometheus") -> str:
         # Step 4
         removed = 0
         for rel, text in (state.get("written") or {}).items():
-            if rel in files:
+            if rel in files or rel in kept:
                 continue
             p = root / rel
             try:
@@ -480,7 +526,7 @@ def sync(memory, tab_manager, assistant: str = "Prometheus") -> str:
             except OSError:
                 pass
 
-        state.update(me_text=me_text, me_props=_me_props(memory), written=files,
+        state.update(me_text=me_text, me_props=_me_props(memory), written={**kept, **files},
                      synced=datetime.now().isoformat(timespec="seconds"))
         _save_state(state)
 

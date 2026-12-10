@@ -193,6 +193,116 @@ class TestWebsites(unittest.TestCase):
         self.assertEqual(study.suggested_sites("tanning hides"), [])
 
 
+def quiz_model(system, prompt):
+    """A stand-in model: writes quizzes, knows nothing alone, answers from the notes it's given."""
+    if "exam questions" in system:
+        return ("Q: What does a pointer hold?\nA: A pointer holds the memory address of another variable.\n"
+                "Q: What should you do before using a pointer?\nA: Initialise every pointer before use.")
+    if "from what you know" in system:
+        return "I don't know."
+    if "study notes below" in system:
+        if "memory address" in prompt and "pointer hold" in prompt:
+            return "It holds the memory address of another variable."
+        return "The notes don't say."
+    return fake_model(system, prompt)
+
+
+class TestSelfTest(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        study.PAUSE = 0
+        study._notes_cache.clear()
+        self.calls = []
+        self.kw = dict(shelf=self.d / "study", state_path=self.d / "state.json")
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def _study(self):
+        return study.Study("C pointers", quiz_model, minutes=5, fetch=fake_fetch(self.calls), suggested=False,
+                           run_code=lambda l, c: "", **self.kw).run()
+
+    def test_quiz_then_test_then_revisit(self):
+        self._study()
+        state = json.loads((self.d / "state.json").read_text())
+        quizzes = [v.get("quiz") for v in state["pages"].values()]
+        self.assertTrue(all(len(q) == 2 for q in quizzes))                 # two checked questions per note
+        r = study.self_test("C pointers", quiz_model, n=4, **self.kw)
+        self.assertEqual(r.asked, 4)
+        self.assertEqual(r.alone, 0)                                        # knew nothing by itself
+        self.assertEqual(r.with_notes, 2)                                   # the pointer question, twice
+        self.assertGreaterEqual(r.revisit, 1)                               # the other one missed
+        self.assertIn("Knew 0 of 4 by itself, 2 of 4 with its notes", r.words())
+        note = next((self.d / "study" / "pages").glob("C Programming - Pointers.md")).read_text()
+        self.assertIn("## Self-test\n- What should you do before using a pointer? → Initialise", note)
+        listed = study.topics(self.d / "state.json")[0]
+        self.assertEqual(listed["test"]["with"], 2)
+        self.assertGreaterEqual(listed["weak"], 1)
+        # Next run: the page it missed is read again first, and keeps its Self-test section
+        self.calls.clear()
+        self._study()
+        read = [c for c in self.calls if "titles=" in c]
+        self.assertTrue(read and "Pointers" in read[0])                       # in the order they were missed
+        note = (self.d / "study" / "pages" / "C Programming - Pointers.md").read_text()
+        self.assertIn("## Self-test", note)
+        state = json.loads((self.d / "state.json").read_text())
+        self.assertEqual(state["topics"]["C pointers"]["pages"].count("wikibooks:C Programming/Pointers"), 1)
+
+    def test_grading(self):
+        self.assertTrue(study.graded("It stores the memory address of another variable",
+                                     "A pointer holds the memory address of another variable."))
+        self.assertFalse(study.graded("I don't know", "A pointer holds the memory address of another variable."))
+        self.assertFalse(study.graded("Boil it for a while", "Boil water for 1 minute."))     # the number matters
+        self.assertTrue(study.graded("boil it for 1 minute, a rolling boil", "Boil water for 1 minute."))
+
+
+class TestNotAboutAShow(unittest.TestCase):
+    """Owner, 2026-12-10: "i set it to learn anatomy and its learning greys anatomy"."""
+
+    def test_skips_and_forgets_shows(self):
+        d = Path(tempfile.mkdtemp())
+        study.PAUSE = 0
+        pages = {
+            "Anatomy": ("Anatomy is the study of the structure of organisms and their parts. " * 20, []),
+            "Grey's Anatomy": ("Grey's Anatomy is an American medical drama television series about surgeons. "
+                               "The anatomy of the show's cast changed often. " * 12, ["Anatomy"]),
+        }
+
+        def fetch(url):
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))
+            if q.get("list") == "search":
+                found = [] if "wikipedia" not in url else list(pages)
+                return {"query": {"search": [{"title": t, "snippet": pages[t][0][:120]} for t in found]}}
+            text, links = pages.get(q["titles"], ("", []))
+            return {"query": {"pages": [{"title": q["titles"], "extract": text, "fullurl": "u",
+                                         "links": [{"title": l} for l in links]}]}}
+        kw = dict(shelf=d / "study", state_path=d / "state.json", run_code=lambda l, c: "", suggested=False)
+        try:
+            # An earlier run (before the fix) had made a note from the show
+            (d / "study" / "pages").mkdir(parents=True)
+            old = d / "study" / "pages" / "Grey's Anatomy.md"
+            old.write_text("# Grey's Anatomy\n## In short\nGrey's Anatomy is an American medical drama "
+                           "television series.\n", encoding="utf-8")
+            (d / "state.json").write_text(json.dumps({"pages": {"wikipedia:Grey's Anatomy": {
+                "wiki": "wikipedia", "title": "Grey's Anatomy", "url": "u", "file": str(old), "links": [],
+                "topics": ["anatomy"]}}, "topics": {"anatomy": {"pages": ["wikipedia:Grey's Anatomy"],
+                                                                 "queue": [], "seconds": 0, "updated": ""}}}))
+            said = []
+            study.Study("anatomy", fake_model, minutes=5, fetch=fetch, progress=lambda t, p: said.append(t),
+                        **kw).run()
+            names = [f.name for f in (d / "study" / "pages").glob("*.md")]
+            self.assertEqual(names, ["Anatomy.md"])                   # the show's old note is gone too
+            self.assertTrue(any("about a show, film" in t for t in said))
+            state = json.loads((d / "state.json").read_text())
+            self.assertNotIn("wikipedia:Grey's Anatomy", state["pages"])
+            # Asked for on purpose, a show is fine
+            self.assertFalse(study.is_media("Grey's Anatomy", pages["Grey's Anatomy"][0], "TV series about surgeons"))
+            self.assertFalse(study.is_media("Gray's Anatomy",
+                                            "Gray's Anatomy is a reference book of human anatomy.", "anatomy"))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 class TestNotes(unittest.TestCase):
     def test_parse_and_slug(self):
         got = study.parse_note("**IN SHORT:** Soap is fat and lye.\nKEY IDEAS:\n1. Lye is caustic\n* Wear gloves\n"
