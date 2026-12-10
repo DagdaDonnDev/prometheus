@@ -99,6 +99,7 @@ class TestWorker(QThread):
 
 class StudyPage(QWidget):
     studied = Signal(int)                      # notes added to the library
+    forgotten = Signal(int)                    # notes deleted (their passages leave the library)
 
     def __init__(self, llm=None, config=None, ai_ready=lambda: True, vault=lambda: None, parent=None):
         super().__init__(parent)
@@ -358,7 +359,50 @@ class StudyPage(QWidget):
             self._list.addWidget(none)
         for t in studied:
             self._list.addWidget(self._topic_row(t))
+        if len(studied) > 1:
+            # Everything at once: for a model that got a lot wrong
+            row = QHBoxLayout()
+            row.addStretch()
+            wipe = QPushButton("Forget everything studied")
+            wipe.setObjectName("dangerBtn")
+            icons.put(wipe, "trash-2", "danger")
+            theme.fix_height(wipe, "action")
+            wipe.clicked.connect(lambda: self._forget(None))
+            row.addWidget(wipe)
+            holder = QWidget()
+            holder.setLayout(row)
+            self._list.addWidget(holder)
         self._list.addStretch()
+
+    def _busy(self) -> bool:
+        return (self._worker is not None or self._indexer.running()
+                or getattr(self, "_tester", None) is not None)
+
+    def _forget(self, topic):
+        """
+        Forget a subject, or everything (topic None): its notes, their Obsidian
+        copies and their place in the library. Asks first.
+        """
+        from ui.layout_helpers import confirm_danger
+        if self._busy():
+            self._show_line("Wait for the study or self-test that's running to finish (or Stop it) first.")
+            return
+        listed = study.topics()
+        notes = sum(t["pages"] for t in listed if topic is None or t["topic"] == topic)
+        what = f"“{topic}”" if topic else "everything it has studied"
+        text = (f"Delete the {notes} note{'s' if notes != 1 else ''} it wrote on {what}, their copies in "
+                "Obsidian, and its self-test results? They also leave searches and answers. "
+                + ("Notes another subject also uses are kept for that subject. " if topic else "")
+                + "Studying it again later reads everything afresh.")
+        if not confirm_danger(self, f"Forget {topic}" if topic else "Forget everything studied", text,
+                              "Forget it" if topic else "Forget everything"):
+            return
+        done = study.forget(topic, vault=self._vault())
+        kept = f"; {done['kept']} kept for other subjects" if done["kept"] else ""
+        self._show_line(f"Forgot {what}: {done['deleted']} note{'s' if done['deleted'] != 1 else ''} "
+                        f"deleted{kept}.")
+        self.refresh()
+        self.forgotten.emit(done["deleted"])
 
     def _topic_row(self, t: dict) -> QFrame:
         row = QFrame()
@@ -401,11 +445,18 @@ class StudyPage(QWidget):
         icons.put(more, "graduation-cap")
         more.clicked.connect(lambda _=False, topic=t["topic"]: self._start(topic))
         h.addWidget(more)
-        index = study.KB_SHELF / f"{study.slug(t['topic'])}.md"
+        index = study.topic_dir(study.KB_SHELF, t["topic"]) / study.index_name(t["topic"])
         open_ = QPushButton("Open the notes")
         icons.put(open_, "folder-open")
         open_.setEnabled(index.exists() and t["pages"] > 0)
         open_.clicked.connect(lambda _=False, f=index: QDesktopServices.openUrl(QUrl.fromLocalFile(str(f.parent))))
         h.addWidget(open_)
+        forget = QPushButton()
+        forget.setObjectName("smallBtn")
+        theme.fix_square(forget, "action")
+        icons.put(forget, "trash-2", "danger",
+                  tip=f"Forget {t['topic']}: delete its notes (if it learned something wrong)")
+        forget.clicked.connect(lambda _=False, topic=t["topic"]: self._forget(topic))
+        h.addWidget(forget)
         theme.fit_controls(row)
         return row

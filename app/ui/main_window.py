@@ -286,6 +286,8 @@ class MainWindow(QMainWindow):
             self._study_page = StudyPage(self.llm, self.config, ai_ready=lambda: getattr(self, "_ai_ready", False),
                                          vault=obsidian.vault_path)
             self._study_page.studied.connect(self._studied)
+            # Forgotten notes leave the library index (ingest --tidy, like the Trash)
+            self._study_page.forgotten.connect(lambda n: n and self._trash_changed(True))
             self._library_stack.addWidget(self._study_page)
             widget = self._library_stack
         elif page == "Map":
@@ -1401,8 +1403,14 @@ class MainWindow(QMainWindow):
             docs = []
         # Their Obsidian vault as it's laid out: folders, notes, headings, links
         notes = library_map.notes_tree(obsidian.own_notes(), obsidian.vault_path())
+        # The study shelf: one branch per subject studied (Library › Study a topic)
+        try:
+            from core.library import study
+            subjects = study.subject_of_notes()
+        except Exception:
+            subjects = {}
         return library_map.build(self.tab_manager.tabs, counts, titles.title_for, notes,
-                                 docs, wiki_lookup.article_count(), CROSS_TAB_DOMAINS)
+                                 docs, wiki_lookup.article_count(), CROSS_TAB_DOMAINS, subjects)
 
     def _trash_changed(self, books_deleted: bool):
         """
@@ -1415,6 +1423,11 @@ class MainWindow(QMainWindow):
         obsidian.relist_notes()
         if not books_deleted:
             return
+        try:
+            from core.library import study
+            study.forget_missing()               # study notes thrown away: out of Study's records too
+        except Exception:
+            pass
         from ui.panels.import_bar import IngestRunner
         if getattr(self, "_tidy_runner", None) is not None and self._tidy_runner.running():
             return

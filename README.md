@@ -1098,8 +1098,19 @@ the page says**. A line whose words aren't on the page is dropped, and so is
 a formula whose sides aren't. A Python example is run in the sandbox to check
 it. Notes link to each other (`[[…]]`), and each subject gets an index note.
 - Where they go: `knowledge_base/study/` (the **study** shelf, read by every
-  section), with a copy in your Obsidian vault under `Prometheus/Study/`.
+  section), **one folder per subject**: `study/Physics/` holds `Physics
+  (index).md` and every note read for physics. A page two subjects both read
+  stays in the first one's folder, and both indexes link to it. The same
+  folders are copied into your Obsidian vault under `Prometheus/Study/`, and
   Obsidian's graph view shows how the ideas connect.
+- On the Library mind map, the study shelf has a branch per subject, with
+  the index first.
+- **Notes from before subject folders** (all together in `study/pages/`):
+  close Prometheus and run **Move study notes.bat** in the top folder once.
+  It moves each note into its subject's folder (and the Obsidian copies; a
+  copy you edited in Obsidian is kept where it is), then updates the library
+  so searches find them in their new place. Running it twice does no harm.
+  Delete the .bat afterwards.
 - When a run ends, the new notes are added to the library, so searches and
   answers find them straight away.
 - **Study more** carries on where the last run stopped; pages already read are
@@ -1122,6 +1133,18 @@ The row then says, for example, *Knew 2 of 8 by itself, 7 of 8 with its notes ·
 - A question missed even with the notes means that note didn't teach it: the
   page is marked to revisit, the missed question and answer are added to the
   note under **Self-test**, and the next run reads that page again first.
+
+**If it learned something wrong:**
+- **Forget a subject**: the bin at the end of its row. It asks first, then
+  deletes every note it wrote on that subject, their Obsidian copies and its
+  self-test results, and takes them out of searches and answers. A note
+  another subject also uses is kept for that subject (moved into its
+  folder). Studying the subject again later reads everything afresh.
+- **Forget everything studied**: under the list, the same for every subject.
+- **One wrong note**: drag it onto the Trash on the Library mind map (study
+  shelf › the subject). It leaves answers at once; emptying the Trash deletes
+  it, and Study forgets it too, so a later run may read that page again and
+  write it afresh.
 
 **How it uses them:** answers in every section draw on the study shelf like on
 any book. When it writes code (the sandbox), it's given the study notes that

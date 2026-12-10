@@ -1148,6 +1148,23 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   `MainWindow._library_tree` counts. Window `_trash_changed` → `obsidian.relist_notes()`; books deleted →
   IngestRunner(["--tidy"]) → `_reopen_index`. tests/test_library_trash.py (10, incl. a real mouse drag).
 
+## Study: a folder per subject (owner, 2026-12-10: "study separated into sections by topic … a temporary bat")
+- `study.topic_dir(shelf, topic)` = study/<slug(topic)>/; `index_name` "<Topic> (index).md" (a page can share the
+  subject's name). New notes go in the running subject's folder; a page another subject read stays where it is
+  (`home_topics` = first subject listing it). `_study_notes` rglob, skips "(index)". `_vault_copy` mirrors the
+  shelf layout into <vault>/Prometheus/Study/. `subject_of_notes()` {source_key: subject} → `library_map.build(…,
+  study_subjects)` → `f:study/<subject>` branches (index first). StudyPage "Open the notes" → the subject folder.
+- `study.organise(shelf, state, vault, say)`: pages/*.md → subject folders (state paths follow), <Topic>.md →
+  index, empty pages/ removed, vault Study/pages copies deleted only if byte-identical. TEMPORARY: top-level
+  "Move study notes.bat" → app/tools/organise_study.py (organise + `ingest --source study`); remove both once
+  the owner has run it. Checked on a scratch library: 5 sources re-indexed under the new paths, no duplicates.
+- Purge (owner: "if the model learned incorrect information"): `study.forget(topic|None, shelf, state, vault)` →
+  {deleted, kept}: notes only that subject lists are deleted (+ `_vault_twin`), shared ones keep the subjects still
+  listing them and move (organise), index + record + empty folders go, `_drop_links` strips [[dead]] from indexes/
+  Related. `forget_missing()` (Study.run start; window `_trash_changed` when books were deleted) drops records of
+  notes deleted elsewhere. StudyPage: bin per row + "Forget everything studied" (≥2 subjects), confirm_danger,
+  refused while a run/test/index is busy → `forgotten(n)` → window `_trash_changed(True)` (ingest --tidy).
+
 ## Conventions (owner's standing preferences)
 - Colour never on text — use left bars, borders, small bar widgets. No pills/badges.
 - Selected / checked / chosen = `@raised` fill + amber icon (owner's option 4 of 4, 2026-12-03), never

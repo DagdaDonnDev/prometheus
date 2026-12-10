@@ -18,9 +18,13 @@ the page says — then links the notes to each other. The notes go
 on the library's "study" shelf, which every section reads, so answers and the
 code it writes draw on them from then on, offline.
 
-    knowledge_base/study/pages/<Page>.md     one note per page read (shared by topics)
-    knowledge_base/study/<Topic>.md          the topic's index: every note, grouped
-    <vault>/Prometheus/Study/…               the same, for Obsidian's graph view
+    knowledge_base/study/<Topic>/                    one folder per subject (owner, 2026-12-10:
+                                                     "separated into sections by topic")
+        <Topic> (index).md                           the subject's index: every note, grouped
+        <Page>.md                                    one note per page read; a page another
+                                                     subject reads too stays in the first one's
+                                                     folder and is linked from both indexes
+    <vault>/Prometheus/Study/<Topic>/…               the same, for Obsidian's graph view
     memory/study/state.json                  what's been read and what's next
 
 Step 1: find pages — search both wikis for the topic (Wikibooks first for
@@ -108,6 +112,272 @@ def slug(title: str) -> str:
     """A page or topic title as a file name Obsidian links to: "C Programming/Pointers" → "C Programming - Pointers"."""
     name = re.sub(r'[\\/:*?"<>|#^\[\]]+', " - ", title).strip(" .-")
     return re.sub(r"\s+", " ", name)[:120] or "Untitled"
+
+
+def topic_dir(shelf: Path, topic: str) -> Path:
+    """The subject's own folder on the study shelf."""
+    return Path(shelf) / slug(topic)
+
+
+def index_name(topic: str) -> str:
+    """"Ohm's law (index).md" — not just "Ohm's law.md": a page can have the subject's name."""
+    return f"{slug(topic)} (index).md"
+
+
+def home_topics(state: Dict) -> Dict[str, str]:
+    """{page key: the subject whose folder it lives in} — the first subject that listed it."""
+    home: Dict[str, str] = {}
+    for name, t in state.get("topics", {}).items():
+        for key in t.get("pages", []):
+            home.setdefault(key, name)
+    for key, v in state.get("pages", {}).items():
+        if key not in home:
+            home[key] = (v.get("topics") or ["Other"])[0]
+    return home
+
+
+def subject_of_notes(shelf: Path = None, state_path: Path = None) -> Dict[str, str]:
+    """{note's library name: subject} — the library mind map groups the study shelf
+    by these (the library names a file as tools/ingest.py does: titles.source_key)."""
+    from core.library.titles import source_key
+    state = _load_state(state_path)
+    out = {}
+    for name in state.get("topics", {}):
+        out[source_key(Path(index_name(name)))] = name
+    home = home_topics(state)
+    for key, v in state.get("pages", {}).items():
+        out[source_key(Path(v["file"]))] = home.get(key, "Other")
+    return out
+
+
+def organise(shelf: Path = None, state_path: Path = None, vault: Optional[Path] = None,
+             say: Callable[[str], None] = print) -> Dict[str, int]:
+    """
+    Notes from before subjects had folders (knowledge_base/study/pages/, the
+    index beside it) → each subject's own folder. Safe to run again: it only
+    moves what isn't where it belongs.
+    Step 1: each note → its subject's folder; the state follows (file paths)
+    Step 2: each old index (<Topic>.md at the top) → <Topic>/<Topic> (index).md
+    Step 3: the empty pages/ folder goes
+    Step 4: the Obsidian copy: the old Study/pages and Study/<Topic>.md copies go
+            (only if unchanged since copied), and each subject is copied afresh
+    """
+    shelf = Path(shelf or KB_SHELF)
+    state = _load_state(state_path)
+    home = home_topics(state)
+    moved = indexes = 0
+    # Step 1
+    for key, v in state.get("pages", {}).items():
+        old = Path(v["file"])
+        want = topic_dir(shelf, home.get(key, "Other")) / old.name
+        if old == want or (old.exists() and want.exists() and old.resolve() == want.resolve()):
+            continue
+        if old.exists():
+            want.parent.mkdir(parents=True, exist_ok=True)
+            if want.exists():
+                say(f"  ! {want} is there already — {old.name} left where it is")
+                continue
+            shutil.move(str(old), str(want))
+            moved += 1
+        elif not want.exists():
+            continue                                    # gone from both: nothing to point at
+        v["file"] = str(want)
+    # Step 2
+    for name in state.get("topics", {}):
+        old = shelf / f"{slug(name)}.md"
+        if old.exists():
+            want = topic_dir(shelf, name) / index_name(name)
+            want.parent.mkdir(parents=True, exist_ok=True)
+            if want.exists():
+                old.unlink()                            # a newer index is there already
+            else:
+                shutil.move(str(old), str(want))
+            indexes += 1
+    _save_state(state, state_path)
+    # Step 3
+    old_pages = shelf / "pages"
+    left = sorted(old_pages.glob("*.md")) if old_pages.is_dir() else []
+    if old_pages.is_dir() and not left:
+        try:
+            old_pages.rmdir()
+        except OSError:
+            pass
+    elif left:
+        say(f"  ! {len(left)} note(s) in {old_pages} aren't in the study list — left there: "
+            + ", ".join(p.name for p in left[:5]))
+    # Step 4
+    copied = 0
+    if vault and Path(vault).is_dir():
+        dest = Path(vault) / "Prometheus" / "Study"
+        old_vault_pages = dest / "pages"
+        for p in sorted(old_vault_pages.glob("*.md")) if old_vault_pages.is_dir() else []:
+            mine = next((Path(v["file"]) for v in state["pages"].values() if Path(v["file"]).name == p.name), None)
+            if mine is not None and mine.exists() and mine.read_bytes() == p.read_bytes():
+                p.unlink()
+            elif mine is not None and mine.exists():
+                say(f"  ! {p.name} in Obsidian was changed there — kept in Study/pages")
+        for name in state.get("topics", {}):
+            old = dest / f"{slug(name)}.md"
+            if old.exists():
+                old.unlink()                            # (made by the app; the new index replaces it)
+        if old_vault_pages.is_dir() and not any(old_vault_pages.iterdir()):
+            old_vault_pages.rmdir()
+        for name, t in state.get("topics", {}).items():
+            copied += _vault_copy(shelf, state, name, t, Path(vault))
+    return {"moved": moved, "indexes": indexes, "copied": copied}
+
+
+# ── Forgetting (owner, 2026-12-10: "purge existing study material if the model
+#    learned incorrect information") ─────────────────────────────────────────────
+
+def _vault_twin(shelf: Path, f: Path, vault: Optional[Path]) -> Optional[Path]:
+    """Where _vault_copy put this file in Obsidian (None if no vault, or not on the shelf)."""
+    if not vault:
+        return None
+    try:
+        rel = Path(f).resolve().relative_to(Path(shelf).resolve())
+    except ValueError:
+        return None
+    return Path(vault) / "Prometheus" / "Study" / rel
+
+
+def _unlink(p: Optional[Path]) -> bool:
+    try:
+        if p is not None and p.exists():
+            p.unlink()
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def _drop_links(folder: Path, gone: set):
+    """[[links]] to deleted notes taken out of what's left (indexes and Related lines)."""
+    if not gone or not folder.is_dir():
+        return
+    pattern = re.compile(r"\[\[(" + "|".join(re.escape(g) for g in sorted(gone)) + r")\]\]")
+    for p in folder.rglob("*.md"):
+        try:
+            text = p.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if not pattern.search(text):
+            continue
+        lines = []
+        for line in text.splitlines():
+            if re.fullmatch(r"- \[\[[^\]]+\]\]", line.strip()) and pattern.search(line):
+                continue                                 # an index entry: the whole line goes
+            line = pattern.sub("", line)
+            line = re.sub(r"(\s*·\s*)+", " · ", line).strip(" ·") if "·" in line else line
+            lines.append(line)
+        new = "\n".join(lines) + ("\n" if text.endswith("\n") else "")
+        new = re.sub(r"## Related\n(?=\n|$)", "", new)  # a Related heading with nothing left
+        p.write_text(new, encoding="utf-8")
+
+
+def forget(topic: Optional[str] = None, shelf: Path = None, state_path: Path = None,
+           vault: Optional[Path] = None) -> Dict[str, int]:
+    """
+    Forget a subject (or, with topic=None, everything studied).
+    Step 1: each of its notes that no other subject uses: the file, its Obsidian
+            copy and its record go (its passages leave the library at the next
+            `ingest --tidy`, which the window runs)
+    Step 2: notes another subject still uses stay, for that subject — moved
+            into that subject's folder (organise)
+    Step 3: the subject's index, its record (queue, self-test) and empty folders
+    Studying it again later reads everything afresh.
+    Returns {"deleted": notes deleted, "kept": notes kept for other subjects}.
+    """
+    shelf = Path(shelf or KB_SHELF)
+    state = _load_state(state_path)
+    names = [topic] if topic else list(state.get("topics", {}))
+    names = [n for n in names if n in state.get("topics", {})]
+    others = {k for n, t in state["topics"].items() if n not in names for k in t.get("pages", [])}
+    deleted = kept = 0
+    gone = set()
+    # Step 1 + 2
+    for name in names:
+        for key in list(state["topics"][name].get("pages", [])):
+            v = state["pages"].get(key)
+            if not v:
+                continue
+            if key in others:
+                v["topics"] = [n for n, t in state["topics"].items()
+                               if n not in names and key in t.get("pages", [])]     # the subjects still using it
+                kept += 1
+                if topic_dir(shelf, name) in Path(v["file"]).parents:
+                    _unlink(_vault_twin(shelf, Path(v["file"]), vault))   # it moves (organise re-copies it)
+                continue
+            f = Path(v["file"])
+            _unlink(_vault_twin(shelf, f, vault))
+            if _unlink(f):
+                deleted += 1
+            gone.add(f.stem)
+            del state["pages"][key]
+    # Step 3
+    for name in names:
+        index = topic_dir(shelf, name) / index_name(name)
+        _unlink(_vault_twin(shelf, index, vault))
+        _unlink(index)
+        gone.add(index.stem)
+        del state["topics"][name]
+    _save_state(state, state_path)
+    if kept:
+        organise(shelf, state_path, vault, say=lambda s: None)
+    _drop_links(shelf, gone)
+    if vault:
+        _drop_links(Path(vault) / "Prometheus" / "Study", gone)
+    for name in names:
+        for folder in (topic_dir(shelf, name), _vault_twin(shelf, topic_dir(shelf, name), vault)):
+            try:
+                if folder is not None and folder.is_dir() and not any(folder.iterdir()):
+                    folder.rmdir()
+            except OSError:
+                pass
+    _notes_cache.clear()
+    return {"deleted": deleted, "kept": kept}
+
+
+def forget_missing(state_path: Path = None) -> int:
+    """
+    Notes deleted outside Study (the Library mind map's Trash, by hand): out of
+    its records too, so the subjects' counts and self-tests match what's there.
+    They may be read again — and written afresh — on a later run.
+    """
+    state = _load_state(state_path)
+    missing = [k for k, v in state.get("pages", {}).items() if not Path(v["file"]).exists()]
+    for key in missing:
+        del state["pages"][key]
+    for t in state.get("topics", {}).values():
+        t["pages"] = [k for k in t.get("pages", []) if k not in missing]
+        if "weak" in t:
+            t["weak"] = [k for k in t["weak"] if k not in missing]
+    if missing:
+        _save_state(state, state_path)
+    return len(missing)
+
+
+def _vault_copy(shelf: Path, state: Dict, topic: str, t: Dict, vault: Path) -> int:
+    """One subject into <vault>/Prometheus/Study/, laid out as on the shelf. Returns files copied."""
+    dest = Path(vault) / "Prometheus" / "Study"
+    n = 0
+    try:
+        files = [topic_dir(shelf, topic) / index_name(topic)]
+        files += [Path(state["pages"][k]["file"]) for k in t.get("pages", []) if k in state["pages"]]
+        for f in files:
+            if not f.exists():
+                continue
+            try:
+                rel = f.resolve().relative_to(Path(shelf).resolve())
+            except ValueError:
+                rel = Path(slug(topic)) / f.name
+            target = dest / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, target)
+            n += 1
+    except OSError:
+        pass
+    return n
 
 
 def is_coding(topic: str) -> bool:
@@ -907,6 +1177,7 @@ class Study:
         t["queue"] = sorted(queue.values(), key=lambda q: -q["score"])[:600]
 
     def run(self) -> Progress:
+        forget_missing(self.state_path)                  # notes thrown away since the last run
         state = _load_state(self.state_path)
         t = state["topics"].setdefault(self.topic, {"pages": [], "queue": [], "seconds": 0, "updated": ""})
         done = {(state["pages"][k]["wiki"], state["pages"][k]["title"]) for k in t["pages"] if k in state["pages"]}
@@ -916,7 +1187,7 @@ class Study:
         if not t["queue"]:
             t["queue"] = [q for q in self._first_pages(t) if (q["wiki"], q["title"]) not in done]
             t["queue"].sort(key=lambda q: -q["score"])
-        pages_dir = self.shelf / "pages"
+        pages_dir = topic_dir(self.shelf, self.topic)           # this subject's own folder
         pages_dir.mkdir(parents=True, exist_ok=True)
         self._forget_media(state, t, done)
         # Pages it got wrong in its self-test are read again first (self_test below)
@@ -1098,22 +1369,14 @@ class Study:
             lines += ["## How its code is written", STYLE.get(self.style, STYLE["procedural"]) + ".", ""]
         for group in sorted(groups):
             lines += [f"## {group}"] + [f"- [[{name}]]" for name in sorted(groups[group], key=str.lower)] + [""]
-        (self.shelf / f"{slug(self.topic)}.md").write_text("\n".join(lines), encoding="utf-8")
+        folder = topic_dir(self.shelf, self.topic)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / index_name(self.topic)).write_text("\n".join(lines), encoding="utf-8")
 
     def _copy_to_vault(self, state: Dict, t: Dict):
-        """<vault>/Prometheus/Study/ — the same notes, for Obsidian (graph view shows how they link)."""
-        if not self.vault or not Path(self.vault).is_dir():
-            return
-        dest = Path(self.vault) / "Prometheus" / "Study"
-        (dest / "pages").mkdir(parents=True, exist_ok=True)
-        try:
-            shutil.copy2(self.shelf / f"{slug(self.topic)}.md", dest / f"{slug(self.topic)}.md")
-            for key in t["pages"]:
-                v = state["pages"].get(key)
-                if v and Path(v["file"]).exists():
-                    shutil.copy2(v["file"], dest / "pages" / Path(v["file"]).name)
-        except OSError:
-            pass
+        """<vault>/Prometheus/Study/<Topic>/ — the same notes, for Obsidian (graph view shows how they link)."""
+        if self.vault and Path(self.vault).is_dir():
+            _vault_copy(self.shelf, state, self.topic, t, Path(self.vault))
 
 
 # ── Testing itself (owner, 2026-12-10: "study then test itself") ────────────────
@@ -1286,11 +1549,13 @@ _notes_cache: Dict[str, Tuple[float, str, str]] = {}
 
 def _study_notes(shelf: Path = None) -> Dict[str, Tuple[float, str, str]]:
     """{path: (mtime, title, text)} of the study notes, re-read only when changed."""
-    folder = (shelf or KB_SHELF) / "pages"
+    folder = Path(shelf or KB_SHELF)
     if not folder.is_dir():
         return {}
     out = {}
-    for p in folder.glob("*.md"):
+    for p in folder.rglob("*.md"):
+        if p.name.endswith(" (index).md"):
+            continue                                    # a subject's index, not a note
         try:
             mtime = p.stat().st_mtime
         except OSError:

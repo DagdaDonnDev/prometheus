@@ -81,10 +81,13 @@ def book_counts(index_path=None, chunks: Optional[Iterable[Dict]] = None) -> Dic
 
 
 def build(tabs, counts: Dict[tuple, int], title_for=None, notes: List[str] = (),
-          documents: List[str] = (), wiki_articles: int = 0, cross_tab: Iterable[str] = ()) -> Node:
+          documents: List[str] = (), wiki_articles: int = 0, cross_tab: Iterable[str] = (),
+          study_subjects: Optional[Dict[str, str]] = None) -> Node:
     """
     The whole map. tabs = the app's sections (each with .id, .name, .domains);
-    counts from book_counts(); title_for(source) → a book's readable title.
+    counts from book_counts(); title_for(source) → a book's readable title;
+    study_subjects {note: subject} (core/library/study.subject_of_notes) puts
+    the study shelf's notes under one branch per subject.
     """
     title_for = title_for or (lambda s: None)
     cross = set(cross_tab)
@@ -130,6 +133,26 @@ def build(tabs, counts: Dict[tuple, int], title_for=None, notes: List[str] = (),
         folders[folder].children.append(Node(f"b:{folder}/{source}", title, "book", "book-open", n,
                                              data={"folder": folder, "source": source}))
 
+    # Step 1b: the study shelf, one branch per subject studied
+    if study_subjects and "study" in folders:
+        shelf = folders["study"]
+        by_subject: Dict[str, Node] = {}
+        loose = []
+        for b in shelf.children:
+            subject = study_subjects.get(b.data.get("source", ""))
+            if not subject:
+                loose.append(b)
+                continue
+            if subject not in by_subject:
+                by_subject[subject] = Node(f"f:study/{subject}", subject, "folder", "graduation-cap",
+                                           data={"folder": "study", "subject": subject})
+            by_subject[subject].children.append(b)
+        for node in by_subject.values():
+            node.count = sum(b.count for b in node.children)
+            node.children.sort(key=lambda b: (not b.data.get("source", "").endswith("(index)"),
+                                              b.label.lower()))           # the index first
+        shelf.children = sorted(by_subject.values(), key=lambda n: n.label.lower()) + loose
+
     # Step 2: a folder holding a single book is just that book (one less level to open)
     for sec in sections.values():
         flat = []
@@ -138,7 +161,8 @@ def build(tabs, counts: Dict[tuple, int], title_for=None, notes: List[str] = (),
                 flat.append(f.children[0])
             else:
                 f.count = sum(b.count for b in f.children)
-                f.children.sort(key=lambda b: b.label.lower())
+                if not any(c.kind == "folder" for c in f.children):     # (subjects keep their order)
+                    f.children.sort(key=lambda b: b.label.lower())
                 flat.append(f)
         sec.children = sorted(flat, key=lambda x: (x.kind != "folder", x.label.lower()))
         sec.count = sum(x.count for x in sec.children)
