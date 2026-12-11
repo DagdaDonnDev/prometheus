@@ -383,3 +383,82 @@ class TestGlobeZoom(unittest.TestCase):
         close = g._project_layer("land", r, cx, cy)[0]
         self.assertLess(len(close), len(everything) / 2)          # (Eurasia is one ring — always partly in view)
         self.assertGreater(len(close), 0)
+
+
+class TestNoFreezeFromAUsbStick(unittest.TestCase):
+    """Owner, 2026-12-11: "giant freeze when going to map on usb" — the status line
+    counted every height tile, and every redraw read the places file, on the
+    window's thread."""
+
+    def test_height_levels_are_counted_once_and_never_on_the_ui_path(self):
+        from core.app.map_heights import LAND_TILES
+        from core.app import map_layers
+        d = Path(tempfile.mkdtemp())
+        db = sqlite3.connect(d / "heights.sqlite")
+        db.execute("CREATE TABLE tiles (z INTEGER, x INTEGER, y INTEGER, data BLOB)")
+        db.executemany("INSERT INTO tiles VALUES (?, ?, 0, x'00')",
+                       [(z, i) for z in range(5) for i in range(LAND_TILES[z])])
+        db.commit()
+        db.close()
+        self.assertIn("Heights: checking", map_layers.summary(d, quick=True))     # not counted yet
+        self.assertIn("world to level 4", map_layers.summary(d))                 # counted (thread's job)
+        self.assertTrue((d / map_layers.LEVELS_CACHE).exists())
+        self.assertIn("world to level 4", map_layers.summary(d, quick=True))     # remembered
+        # the file changes (more downloaded) → counted again
+        db = sqlite3.connect(d / "heights.sqlite")
+        db.executemany("INSERT INTO tiles VALUES (5, ?, 0, x'0000')", [(i,) for i in range(LAND_TILES[5])])
+        db.commit()
+        db.close()
+        os.utime(d / "heights.sqlite", (1, 1))
+        self.assertIn("Heights: checking", map_layers.summary(d, quick=True))
+        self.assertIn("world to level 5", map_layers.summary(d))
+
+    def test_a_slow_lookup_never_holds_up_drawing(self):
+        import threading
+        import time
+        from core.app.map_layers import Lookups
+        go, arrived = threading.Event(), threading.Event()
+
+        def slow(west, south, east, north, zoom):
+            go.wait(5)                                   # a cold USB read
+            return [("Derry", -7.3, 55.0, 85000, "PPL")]
+        look = Lookups(on_ready=arrived.set)
+        start = time.perf_counter()
+        self.assertEqual(look.get("places", slow, -10, 50, 0, 58, 6), [])   # nothing yet, no wait
+        self.assertLess(time.perf_counter() - start, 0.2)
+        go.set()
+        self.assertTrue(arrived.wait(5))
+        rows = look.get("places", slow, -10, 50, 0, 58, 6)
+        self.assertEqual(rows[0][0], "Derry")
+        # a small move reuses it; somewhere new shows the last names meanwhile
+        self.assertEqual(look.get("places", slow, -9.9, 50.1, 0.1, 58.1, 6), rows)
+        arrived.clear()
+        self.assertEqual(look.get("places", slow, 20, 40, 30, 48, 6), rows)
+        self.assertTrue(arrived.wait(5))
+
+    def test_the_map_draws_while_names_are_looked_up(self):
+        import threading
+        import time
+        app = _app()
+        from ui.dialogs.flat_map import FlatMap
+        from core.app import map_layers
+        go = threading.Event()
+
+        class SlowPlaces:
+            def visible(self, *a):
+                go.wait(5)
+                return [("Slowtown", -8.0, 53.0, 2_000_000, "PPL")]
+        layers = map_layers.Layers(Path(tempfile.mkdtemp()))
+        layers.places = SlowPlaces()
+        m = FlatMap(layers)
+        m.resize(500, 400)
+        m.go_to(53.0, -8.0, 5)
+        start = time.perf_counter()
+        m.grab()
+        self.assertLess(time.perf_counter() - start, 2)
+        go.set()
+        end = time.time() + 5
+        while time.time() < end and not m._lookups._done:
+            app.processEvents()
+            time.sleep(0.02)
+        self.assertTrue(m._lookups._done)

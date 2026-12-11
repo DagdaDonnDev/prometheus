@@ -130,3 +130,21 @@ class TestTools(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSayThis(unittest.TestCase):
+    """Owner, 2026-12-11: the PDA asked to say a game line added its own and looped."""
+
+    def test_quoted_lines_are_said_exactly(self):
+        from core.ai.app_tools import handle, AppContext
+        r = handle('say ""Emergency, starvation imminent. Seek calorie intake immediately." "', AppContext())
+        self.assertEqual((r.kind, r.reply), ("say", "Emergency, starvation imminent. Seek calorie intake immediately."))
+        r = handle('say "Hello there" and "Insufficient data."', AppContext())
+        self.assertEqual(r.reply, "Hello there\nInsufficient data.")
+        self.assertEqual(handle("can you say 'Welcome back, pilot'", AppContext()).reply, "Welcome back, pilot")
+
+    def test_say_without_quotes_is_a_normal_message(self):
+        from core.ai.app_tools import handle, AppContext
+        for text in ("say hello to my mum", 'say what you think about "Halo"', "say it's fine",
+                     'what does "lye" mean'):
+            self.assertIsNone(handle(text, AppContext()), text)

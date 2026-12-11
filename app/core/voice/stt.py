@@ -112,7 +112,7 @@ class STTEngine:
             from faster_whisper import WhisperModel
         except Exception as e:
             self.available = False
-            self.error = ("faster-whisper not installed — run: python tools/setup_voice.py"
+            self.error = ("faster-whisper not installed — Settings › Voice › Set up voice input"
                           if isinstance(e, ImportError) else f"faster-whisper won't load: {e}")
             say(self.error)
             return
@@ -134,7 +134,7 @@ class STTEngine:
         except Exception as e:
             self.model = None
             self.available = False
-            self.error = f"Whisper model '{size}' couldn't load ({e}) — run: python tools/setup_voice.py"
+            self.error = f"Whisper model '{size}' couldn't load ({e}) — Settings › Voice › Set up voice input"
             say(self.error)
 
     def transcribe_file(self, audio_path: str) -> str:
@@ -170,7 +170,7 @@ class STTEngine:
         try:
             import sounddevice as sd
         except Exception as e:
-            self.error = f"Microphone library missing ({e}) — run: python tools/setup_voice.py"
+            self.error = f"Microphone library missing ({e}) — Settings › Voice › Set up voice input"
             return False
         self._blocks = []
         self._on_done = on_done

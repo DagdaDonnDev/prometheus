@@ -626,13 +626,22 @@ def _kill(proc):
         pass
 
 
+_how_words: Optional[str] = None
+
+
 def what_it_runs_in() -> str:
-    """For Settings: how runs are contained on this computer."""
+    """For Settings: how runs are contained on this computer (asked once —
+    Docker can take seconds to answer)."""
+    global _how_words
+    if _how_words is not None:
+        return _how_words
     how = choose_how()
-    return {
+    words = {
         "docker": "Docker, no network, 512 MB",
         "firejail": "firejail, no network, 512 MB",
         "process, no network": "its own Python process, no network, 512 MB",
         "process": ("its own Python process, 512 MB, one process only" if os.name == "nt"
                     else "its own Python process, 512 MB"),
     }[how]
+    _how_words = words
+    return words

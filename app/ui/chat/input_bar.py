@@ -208,7 +208,7 @@ class InputBar(QFrame):
         self._voice_ok = available
         self._voice_btn.setEnabled(True)
         if not available and self._mic_mode != "speaking":
-            self._voice_btn.setToolTip(reason or "Voice input isn't set up — run: python tools/setup_voice.py")
+            self._voice_btn.setToolTip(reason or "Voice input isn't set up — click to set it up (Settings › Voice)")
         self._voice_btn.setProperty("off", not available)
         self._voice_btn.style().unpolish(self._voice_btn)
         self._voice_btn.style().polish(self._voice_btn)

@@ -454,6 +454,7 @@ class MapWidget(QWidget):
     grid_changed = Signal(bool)                 # the grid button (remembered in config)
     style_changed = Signal(str)                 # the wireframe switch: "solid" | "wireframe"
     layers_changed = Signal(dict)               # the layer switches: {key: shown}
+    _summary_ready = Signal(str)                # the status line, counted off the UI thread
 
     def __init__(self, engine: MapEngine, parent=None, globe_style: str = "solid", grid: bool = False,
                  layers: dict = None, compact: bool = False):
@@ -529,7 +530,9 @@ class MapWidget(QWidget):
         # flat map, the coordinates under it; briefly, what just happened
         from core.app import map_layers
         from PySide6.QtCore import QTimer
-        self._summary = map_layers.summary()
+        # Step: what map data is here — without counting height tiles on this
+        # thread (thousands of scattered reads froze the window on a USB stick)
+        self._summary = map_layers.summary(quick=True)
         self._status = QLabel(self._summary)
         self._status.setObjectName("infoLabel")
         self._status.setWordWrap(True)          # unwrapped, its length set the screen's width (phone: 1083 px)
@@ -538,6 +541,23 @@ class MapWidget(QWidget):
         self._said = QTimer(self)
         self._said.setSingleShot(True)
         self._said.timeout.connect(lambda: self._status.setText(self._summary))
+        self._summary_ready.connect(self._show_summary)
+        if "checking" in self._summary:
+            import threading
+            def count():
+                text = map_layers.summary()
+                try:
+                    self._summary_ready.emit(text)
+                except RuntimeError:            # the map was closed meanwhile
+                    pass
+            threading.Thread(target=count, daemon=True, name="map-summary").start()
+
+    def _show_summary(self, text: str):
+        """The counted status line arrived; show it unless a message is up."""
+        showing_summary = self._status.text() == self._summary
+        self._summary = text
+        if showing_summary:
+            self._status.setText(text)
 
     def _build_toolbar(self) -> QFrame:
         """Heading, zoom in / out / whole world, and the place search."""

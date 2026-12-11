@@ -167,7 +167,7 @@ class _PiperProcess:
         self.key = None
         self.lock = threading.Lock()
 
-    def _start(self, voice: PiperVoice, rate: float, expression: str = "steady"):
+    def _start(self, voice: PiperVoice, rate: float, expression="steady", silence: float = None):
         self.close()
         piper = self.vm.find_piper()
         if not piper:
@@ -182,7 +182,7 @@ class _PiperProcess:
         cmd = [piper, "--model", str(Path(voice.model).resolve()), "--json-input", "--quiet",
                "--length_scale", f"{1.0 / (rate or 1.0):.2f}",
                "--noise_scale", f"{noise_scale}", "--noise_w", f"{noise_w}",
-               "--sentence_silence", f"{polish.PAUSE_AFTER['sentence']:.2f}"]
+               "--sentence_silence", f"{polish.PAUSE_AFTER['sentence'] if silence is None else silence:.2f}"]
         if voice.config.exists():
             cmd += ["--config", str(Path(voice.config).resolve())]
         self.proc = subprocess.Popen(
@@ -191,15 +191,16 @@ class _PiperProcess:
             cwd=str(Path(piper).parent),          # Piper finds espeak-ng-data next to itself
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        self.key = (voice.model, rate, expression)
+        self.key = (voice.model, rate, expression, silence)
 
-    def synth(self, text: str, voice: PiperVoice, rate: float, out_path: str, expression: str = "steady") -> bool:
-        """Text → wav file. Restarts Piper if the voice, speed or expression changed, or it died."""
+    def synth(self, text: str, voice: PiperVoice, rate: float, out_path: str, expression="steady",
+              silence: float = None) -> bool:
+        """Text → wav file. Restarts Piper if the voice, speed, expression or pause changed, or it died."""
         with self.lock:
             for attempt in (1, 2):
                 if self.proc is None or self.proc.poll() is not None or \
-                        self.key != (voice.model, rate, expression):
-                    self._start(voice, rate, expression)
+                        self.key != (voice.model, rate, expression, silence):
+                    self._start(voice, rate, expression, silence)
                 if self.proc is None:
                     return False
                 try:
@@ -384,16 +385,34 @@ class TTSEngine:
         fd, path = tempfile.mkstemp(suffix=".wav", prefix="prometheus_tts_")
         os.close(fd)
         expression = getattr(self.config, "tts_expression", "steady") or "steady"
+        rate, silence, pauses, lead = self.config.tts_rate, None, None, 0.0
+        # A character's own way of speaking (core/voice/personas.DELIVERY): pace, how even, pauses
+        d = self._delivery()
+        if d:
+            rate = (rate or 1.0) * d["rate"]
+            extra = polish.EXPRESSION.get(expression, (1.0, 1.0))
+            expression = (round(d["expression"][0] * extra[0], 3), round(d["expression"][1] * extra[1], 3))
+            silence = d["sentence"]
+            pauses = {"sentence": d["sentence"], "comma": d["comma"], "none": polish.PAUSE_AFTER["none"]}
+            if d.get("before_warning") and re.match(r"(?i)\s*(warning|caution|danger|alert)\b", text):
+                lead = d["before_warning"]
         try:
-            ok = self._piper.synth(text, self._active_voice, self.config.tts_rate, path, expression)
+            ok = self._piper.synth(text, self._active_voice, rate, path, expression, silence)
         except Exception:
             ok = False
         if ok and os.path.getsize(path) > 44:
             polish.polish_file(path, smooth=getattr(self.config, "tts_smooth", True), ends=polish.end_kind(text),
-                               sound=getattr(self.config, "tts_sound", "") or None)
+                               sound=getattr(self.config, "tts_sound", "") or None, pauses=pauses, lead=lead)
             return path
         _remove(path)
         return None
+
+    def _delivery(self):
+        """The speaking character's delivery, or None (no character, own words, or switched off)."""
+        if not getattr(self.config, "tts_character_delivery", True):
+            return None
+        from core.voice.personas import delivery
+        return delivery(getattr(self.config, "assistant_persona", "") or "")
 
     def _play(self, path: str, gen: int):
         """Play a wav file, returning early if stop() is called."""
@@ -457,8 +476,8 @@ class TTSEngine:
         self._token_buffer += token
 
         if self._should_speak(self._token_buffer):
-            text = self._token_buffer.strip()
-            self._token_buffer = ""
+            text, held = self._without_stock_ending(self._token_buffer)
+            self._token_buffer = held           # "What do you think?" waits: said only if more follows
             if text:
                 self._pieces_this_reply += 1
                 self._speak_queue.put((self._generation, text))
@@ -470,10 +489,25 @@ class TTSEngine:
             self._token_buffer = ""
             self._pieces_this_reply = 0
             return
-        if self._token_buffer.strip():
-            self._speak_queue.put((self._generation, self._token_buffer.strip()))
+        text, _ = self._without_stock_ending(self._token_buffer)    # a stock last line isn't said
+        if text:
+            self._speak_queue.put((self._generation, text))
         self._token_buffer = ""
         self._pieces_this_reply = 0
+
+    @staticmethod
+    def _without_stock_ending(buffer: str):
+        """
+        (what to say now, what to hold back): a stock closing line at the end
+        ("What do you think?", "Go on.") is held back — the chat drops it when
+        the reply ends, but the voice had already said it (owner, 2026-12-11:
+        "the voice model also adds on what do you think right after each time").
+        """
+        from core.ai.llm_bounds import stock_ending_at
+        at = stock_ending_at(buffer)
+        if at is None:
+            return buffer.strip(), ""
+        return buffer[:at].strip().rstrip("—–,;:").strip(), buffer[at:]
 
     def _should_speak(self, buffer: str) -> bool:
         """

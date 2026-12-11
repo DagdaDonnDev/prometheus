@@ -333,6 +333,8 @@ class MainWindow(QMainWindow):
             self._settings_page = SettingsPage(self.config, self.memory, obsidian_sync=self._obsidian_sync)
             self._settings_page.tts = self.tts                # Settings › Voice › Test
             self._settings_page.llm = self.llm                # Settings › You › Fill in from a file
+            self._settings_page.stt = self.stt                # Settings › Voice › Set up voice input
+            self._settings_page.voice_input_ready.connect(self._load_voice_input)
             self._settings_page.changed.connect(self._after_settings)
             QTimer.singleShot(0, self._tell_settings_hub)
             self._add_settings_extras()
@@ -2894,10 +2896,45 @@ class MainWindow(QMainWindow):
         elif self._voice_mode:
             self._end_voice_mode()
         elif not self.input_bar.voice_ok():
-            self._say(self.stt.error or "Voice input isn't set up — run: python tools/setup_voice.py", 6000)
+            # Not set up: take them to the button that does it
+            self._open_sub("Settings", "_build_voice_tab")
+            self._say("Voice input isn't set up yet — press Set up voice input.", 6000)
         else:
             self._voice_mode = True
             self._say("Voice conversation on — just talk. Click the mic to end it.", 6000)
+
+    def _load_voice_input(self):
+        """Set up voice input finished: load Whisper on a thread, then the mic button works."""
+        import threading
+        self.config.stt_enabled = True
+        self.stt.enabled = True
+        bridge = getattr(self, "_voice_load_bridge", None)
+        if bridge is None:
+            from PySide6.QtCore import QObject, Signal
+
+            class _Loaded(QObject):
+                done = Signal()
+            bridge = self._voice_load_bridge = _Loaded()
+            bridge.done.connect(self._voice_input_loaded)
+
+        def load():
+            import importlib
+            importlib.invalidate_caches()          # the packages were installed just now
+            self.stt.initialize()
+            bridge.done.emit()
+        threading.Thread(target=load, daemon=True, name="voice-input").start()
+
+    def _voice_input_loaded(self):
+        self.input_bar.set_voice_available(self.stt.available, self.stt.error)
+        page = getattr(self, "_settings_page", None)
+        if page is not None:
+            page._show_voice_input_state()
+            if self.stt.available and page._voice_in_said.text().startswith("Done"):
+                page._voice_in_said.setText("Voice input is ready — press the mic by the message box.")
+            elif not self.stt.available and page._voice_in_said.text().startswith("Done"):
+                page._voice_in_said.setText(f"It still won't load: {self.stt.error}")
+        self._say("✓ Voice input ready." if self.stt.available else
+                  f"⚠ Voice input still won't load: {self.stt.error}", 8000)
 
     def _end_voice_mode(self):
         self._voice_mode = False

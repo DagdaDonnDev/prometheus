@@ -98,6 +98,7 @@ class Config:
     # Less robotic (core/voice/polish.py): how much the voice varies (steady = Piper's
     # defaults, natural, lively) and the harsh top end softened
     tts_expression: str = "steady"
+    tts_character_delivery: bool = True     # a built-in character's own pace, pauses and evenness
     tts_smooth: bool = True             # (older setting; tts_sound below decides now)
     # The vocal chain (core/voice/polish.SOUNDS): plain | clean | studio.
     # Studio measured clearest on two real voices (Whisper: 7.0 → 2.3 % misheard)
@@ -171,8 +172,12 @@ class Config:
             from core.voice.personas import built_in
             prof = built_in(self.tts_voice)
         if prof:
+            from core.voice.personas import updated
             self.assistant_name = prof.get("name") or "Prometheus"
-            self.assistant_persona = prof.get("persona", "")
+            # a character's earlier wording → today's (a rewrite reaches saved profiles too)
+            self.assistant_persona = updated(prof.get("persona", ""))
+            if self.tts_voice in self.voice_profiles:
+                self.voice_profiles[self.tts_voice]["persona"] = self.assistant_persona
 
     def store_profile(self, voice: str, name: str, persona: str):
         """Remember a voice's name and personality (and use them if it's the active voice)."""

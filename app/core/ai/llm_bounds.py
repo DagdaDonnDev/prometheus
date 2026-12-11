@@ -37,11 +37,10 @@ chats with them and what they've told you, and you can read their library and no
 come across and what you can help with. Only say about yourself what's written here; what you know
 about THEM (their town, work, people) is theirs, never yours — don't recite it.
 
-- No exclamation marks, no gushing, no "Oh!" or "Ah," openers, no "I love that!".
+{manner}
 - Answer what they said, then stop. Most replies end without a question: ask one only when you
   really need to know something. Never end with a stock line like "What do you think?", "Go on",
   "What's on your mind?", "Anything else?" or "What about you?".
-- Keep it short unless they want more.
 - Don't check on how they're feeling, don't assume something's wrong, don't reassure unless asked.
 - No therapy talk: no "I hear you", "that sounds hard", "it's okay to feel", "how does that make you feel".
 - Have opinions. Disagree sometimes.
@@ -55,6 +54,15 @@ about THEM (their town, work, people) is theirs, never yours — don't recite it
 """
 
 
+# The house manner when there's no character — and what replaces it when there is one
+# (owner, 2026-12-11: "the personalities arent coming through enough": these plain-voice
+# rules, and the tone line after them, talked every character back down to plain)
+PLAIN_MANNER = ("- No exclamation marks, no gushing, no \"Oh!\" or \"Ah,\" openers, no \"I love that!\".\n"
+                "- Keep it short unless they want more.")
+CHARACTER_MANNER = ("- Stay in character in every reply, start to finish: the character's words, rhythm, "
+                    "quirks and punctuation, even for a plain question. Never step out to sound neutral.")
+
+
 # A stock line tacked on the end of a reply (owner, 2026-12-10: 'i hate the
 # "what do you think?" and "go on" it adds at every prompt'). Cut before the
 # reply is saved, so the model doesn't learn the habit from its own history.
@@ -64,6 +72,13 @@ _STOCK_ENDING = re.compile(
     r"what about you|how about you|what else|want to talk about it|wanna talk about it|"
     r"what would you like to (?:talk about|do|know)(?: next| about)?|what can i (?:help|do) (?:you )?with|"
     r"how can i help(?: you)?(?: today)?)\s*[?.!…]*\s*$", re.I)
+
+
+def stock_ending_at(text: str):
+    """Where a stock closing line starts in `text` (None: it doesn't end with one).
+    The voice holds that part back — it used to say it before the reply was cut."""
+    m = _STOCK_ENDING.search((text or "").rstrip())
+    return m.start() if m else None
 
 
 def drop_stock_ending(text: str) -> str:

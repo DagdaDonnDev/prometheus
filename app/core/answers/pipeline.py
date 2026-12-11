@@ -763,6 +763,10 @@ class QueryPipeline:
             llm_bounds=bounds,
         )
         turn_context = turn_context.strip()
+        # …and the character's reminder last, nearest their message (not in an emergency)
+        reminder = self.character_reminder(routing_plan.intent.value)
+        if reminder:
+            turn_context = (turn_context + "\n\n" + reminder).strip()
         if trace:
             trace.prompt_chars = len(system_prompt) + len(turn_context)
 
@@ -914,10 +918,27 @@ class QueryPipeline:
     def companion_personality(self) -> str:
         """The companion prompt with the chosen name and persona filled in."""
         # A voice's character leads (core/voice/personas); without one, a plain real person
+        from core.ai.llm_bounds import PLAIN_MANNER, CHARACTER_MANNER
         persona = (getattr(self.config, "assistant_persona", "") or "").strip()
         style = (f" Talk in character: {persona}" if persona else
                  " Talk like a real person — calm, plain, a bit dry. Not a performer.")
-        return COMPANION_PERSONALITY.strip().format(name=self.assistant_name(), style=style)
+        return COMPANION_PERSONALITY.strip().format(name=self.assistant_name(), style=style,
+                                                    manner=CHARACTER_MANNER if persona else PLAIN_MANNER)
+
+    def character_reminder(self, intent: str = "", tone: str = "") -> str:
+        """
+        The last line next to their message while a character speaks: "Stay in
+        character as Cave Johnson: LOUD, fast…". A small model follows what's
+        nearest the message; the character only at the top of the prompt faded
+        (owner, 2026-12-11). None in an emergency or when they sound low — the
+        act is dropped then (personas.STEP_BACK).
+        """
+        persona = (getattr(self.config, "assistant_persona", "") or "").strip()
+        if not persona or tone == "low" or intent in ("emergency", "crisis"):
+            return ""
+        from core.voice.personas import cue
+        how = cue(persona)
+        return f"Stay in character as {self.assistant_name()}" + (f": {how}." if how else ".")
 
     def _tab_system(self, tab) -> str:
         """Tab prompt with the assistant's chosen name."""
@@ -1136,7 +1157,14 @@ class QueryPipeline:
         # last in the prompt (a small model can't pick tone up on its own)
         from core.ai.tone import detect_tone
         tone, how = detect_tone(user_input, previous_question(tab, user_input) if tab else "")
-        parts.append(f"Right now: {how}")
+        if (getattr(self.config, "assistant_persona", "") or "").strip():
+            from core.ai.tone import IN_CHARACTER
+            how = IN_CHARACTER.get(tone, "")              # the mood, not a manner that flattens the character
+        if how:
+            parts.append(f"Right now: {how}")
+        reminder = self.character_reminder(routing_plan.intent.value, tone)
+        if reminder:
+            parts.append(reminder)
 
         system_prompt = "\n\n".join(stable)
         turn_context = "\n\n".join(parts)

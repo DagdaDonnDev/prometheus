@@ -29,6 +29,31 @@ class TestPageFrame(unittest.TestCase):
         self.assertEqual(h.intro.text(), "A card for each person.")
         self.assertFalse(h.intro.isHidden())
 
+    def test_building_a_header_opens_no_windows(self):
+        # Owner, 2026-12-11: "when pressing settings a number of windows appear and
+        # delete themselves" — the intro label was shown before it had a parent.
+        app = _app()
+        from PySide6.QtWidgets import QWidget
+        from ui import page_frame
+        from PySide6.QtCore import QObject, QEvent
+        shown = []
+
+        class Watch(QObject):
+            def eventFilter(self, obj, event):
+                if event.type() == QEvent.Show and isinstance(obj, QWidget) and obj.isWindow():
+                    shown.append(obj.objectName())
+                return False
+
+        watch = Watch()
+        app.installEventFilter(watch)
+        try:
+            h = page_frame.PageHeader("People", "contact", "A card for each person.")
+            h.set_side("3 people")
+            h.set_intro("Another line.")
+        finally:
+            app.removeEventFilter(watch)
+        self.assertEqual(shown, [])
+
     def test_every_tool_and_settings_section_has_the_header(self):
         _app()
         from ui.page_frame import PageHeader, MARGINS

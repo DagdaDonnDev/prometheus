@@ -403,33 +403,157 @@ class Landmarks:
         return [(place_name(n), lon, lat, landmark_kind(f), e or 0) for n, lon, lat, f, e in water + land]
 
 
-def summary(map_dir: Path = MAP_DIR) -> str:
-    """One line on what the map has to draw from (the Map screen's foot)."""
+class Lookups:
+    """
+    Place and landmark queries off the drawing thread (owner, 2026-12-11:
+    "giant freeze when going to map on usb" — every redraw read the 150 MB
+    places file on the window's thread; cold reads from a USB stick take
+    seconds). `get` answers from what's been looked up, else starts the
+    lookup on one background thread and answers with the last result of
+    that kind meanwhile (drawn by coordinates, so it still sits right);
+    `on_ready()` is called from that thread when a result arrives.
+    """
+
+    KEEP = 48                          # results kept
+    WAITING = 8                        # lookups waiting at most (oldest dropped)
+
+    def __init__(self, on_ready=None):
+        from collections import OrderedDict
+        self.on_ready = on_ready
+        self._done = OrderedDict()     # key → rows
+        self._last = {}                # kind → rows of the newest result
+        self._wanted = OrderedDict()   # key → (fn, args)
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._thread = None
+
+    @staticmethod
+    def key(kind, west, south, east, north, zoom):
+        """The box snapped outward to a quarter of its size, so small moves reuse it."""
+        step_x = max((east - west) / 4, 1e-4)
+        step_y = max((north - south) / 4, 1e-4)
+        snap = lambda v, step, up: round((math.ceil(v / step) if up else math.floor(v / step)) * step, 6)
+        return (kind, max(-180.0, snap(west, step_x, False)), max(-90.0, snap(south, step_y, False)),
+                min(180.0, snap(east, step_x, True)), min(90.0, snap(north, step_y, True)), round(zoom, 1))
+
+    def get(self, kind, fn, west, south, east, north, zoom):
+        k = self.key(kind, west, south, east, north, zoom)
+        with self._lock:
+            if k in self._done:
+                self._done.move_to_end(k)
+                return self._done[k]
+            self._wanted[k] = (fn, k[1:5] + (zoom,))
+            self._wanted.move_to_end(k)
+            while len(self._wanted) > self.WAITING:
+                self._wanted.popitem(last=False)
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._work, daemon=True, name="map-lookups")
+                self._thread.start()
+            self._wake.set()
+            return self._last.get(kind, [])
+
+    def forget(self):
+        with self._lock:
+            self._done.clear()
+
+    def _work(self):
+        while True:
+            self._wake.wait()
+            with self._lock:
+                if not self._wanted:
+                    self._wake.clear()
+                    continue
+                k, (fn, args) = self._wanted.popitem(last=True)      # the newest first
+            try:
+                rows = fn(*args)
+            except Exception:
+                rows = []
+            with self._lock:
+                self._done[k] = rows
+                self._last[k[0]] = rows
+                while len(self._done) > self.KEEP:
+                    self._done.popitem(last=False)
+            if self.on_ready:
+                try:
+                    self.on_ready()
+                except RuntimeError:                  # the map was closed
+                    return
+
+
+LEVELS_CACHE = "heights_levels.json"
+
+
+def heights_levels(map_dir: Path = MAP_DIR, quick: bool = False):
+    """
+    (world level, deepest level) of map/heights.sqlite; None when it isn't
+    there, "unreadable" when SQLite can't read it.
+
+    Counting the tiles per level walks the whole table — ~5,000 scattered
+    reads for a level-8 world, which on a USB stick froze the window for
+    a long time (owner, 2026-12-11). So the answer is kept next to the file
+    (heights_levels.json, keyed by its size and time) and `quick` returns
+    "checking" instead of counting when that's out of date.
+    """
+    import json as _json
     import sqlite3 as _sq
     d = Path(map_dir)
-    parts = ["Outlines: fine" if (d / "vector" / "ne_10m_land.geojson").exists() else "Outlines: built-in"]
     heights = d / "heights.sqlite"
-    if heights.exists():
+    if not heights.exists():
+        return None
+    # Step 1: the remembered answer, if the file hasn't changed since
+    st = heights.stat()
+    sig = f"{st.st_size}:{int(st.st_mtime)}"
+    try:
+        kept = _json.loads((d / LEVELS_CACHE).read_text(encoding="utf-8"))
+        if kept.get("sig") == sig:
+            return kept["world"], kept["deepest"]
+    except (OSError, ValueError, KeyError, AttributeError):
+        pass
+    if quick:
+        return "checking"
+    # Step 2: count (a level is there when nearly all its LAND tiles are —
+    # the sea isn't fetched, so counting against 4^z said "level 3" for a
+    # complete level 8 download)
+    try:
+        db = _sq.connect(f"file:{heights}?mode=ro", uri=True)
         try:
-            db = _sq.connect(f"file:{heights}?mode=ro", uri=True)
-            # A level is there when (nearly) all its LAND tiles are — the sea
-            # isn't fetched, so counting against 4^z said "level 3" for a
-            # complete level 8 download
             from core.app.map_heights import LAND_TILES
-            levels = [z for z, n in db.execute("SELECT z, COUNT(*) FROM tiles GROUP BY z")
-                      if n >= 0.9 * min(4 ** z, LAND_TILES.get(z, 4 ** z * 0.35))]
-            deepest = max((z for (z,) in db.execute("SELECT DISTINCT z FROM tiles")), default=0)
+            counts = dict(db.execute("SELECT z, COUNT(*) FROM tiles GROUP BY z"))
+        finally:
             db.close()
-            world = max(levels, default=0)
-            parts.append(f"Heights: world to level {world}" + (f", your area to {deepest}" if deepest > world else ""))
-        except _sq.Error:
-            parts.append("Heights: unreadable")
-    else:
+    except _sq.Error:
+        return "unreadable"
+    world = max((z for z, n in counts.items()
+                 if n >= 0.9 * min(4 ** z, LAND_TILES.get(z, 4 ** z * 0.35))), default=0)
+    deepest = max(counts, default=0)
+    # Step 3: remember it (a read-only card just counts again next time)
+    try:
+        (d / LEVELS_CACHE).write_text(_json.dumps({"sig": sig, "world": world, "deepest": deepest}),
+                                      encoding="utf-8")
+    except OSError:
+        pass
+    return world, deepest
+
+
+def summary(map_dir: Path = MAP_DIR, quick: bool = False) -> str:
+    """One line on what the map has to draw from (the Map screen's foot).
+    `quick`: never count height tiles here (see heights_levels)."""
+    d = Path(map_dir)
+    parts = ["Outlines: fine" if (d / "vector" / "ne_10m_land.geojson").exists() else "Outlines: built-in"]
+    levels = heights_levels(d, quick)
+    if levels is None:
         parts.append("Heights: not downloaded")
+    elif levels == "checking":
+        parts.append("Heights: checking…")
+    elif levels == "unreadable":
+        parts.append("Heights: unreadable")
+    else:
+        world, deepest = levels
+        parts.append(f"Heights: world to level {world}" + (f", your area to {deepest}" if deepest > world else ""))
     parts.append("Places: GeoNames" if (d / "locations.db").exists() else
                  "Places: towns only (GeoNames not downloaded)")
     parts.append("Close-up: OpenStreetMap" if (d / "local.sqlite").exists() else "Close-up: not downloaded")
-    missing = not (d / "locations.db").exists() or not heights.exists()
+    missing = not (d / "locations.db").exists() or levels is None
     return " · ".join(parts) + ("  —  more with tools/bootstrap_map.py" if missing else "")
 
 

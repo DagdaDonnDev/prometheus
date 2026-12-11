@@ -3,6 +3,8 @@ Voice setup — speech in (Faster-Whisper) and speech out (Piper), checked end t
 
     python tools/setup_voice.py            set up everything that's missing, then test it
     python tools/setup_voice.py --check    only report what's there (no downloads)
+    python tools/setup_voice.py --input    only speech in: the packages, the Whisper model, the
+                                           microphones (Settings › Voice › Set up voice input)
 
 Step 1: install faster-whisper and sounddevice into THIS Python
 Step 2: download the Whisper model into models/whisper/<size> (once; offline after)
@@ -365,9 +367,26 @@ def step_microphones():
     ok(f"{len(names)} microphone(s)")
 
 
+def input_only(check_only: bool) -> int:
+    """Speech in only — what Settings › Voice › Set up voice input runs."""
+    whisper, mic = step_packages(check_only)
+    model = step_whisper_model(check_only) if whisper else False
+    if mic:
+        step_microphones()
+    missing = [what for what, good in (("faster-whisper", whisper), ("sounddevice (microphone)", mic),
+                                       ("the Whisper model", model)) if not good]
+    if not missing:
+        ok("Voice input is ready.")
+        return 0
+    bad("Voice input isn't ready — not working yet: " + ", ".join(missing))
+    return 1
+
+
 def main() -> int:
     check_only = "--check" in sys.argv
     print(f"Voice setup — Python {platform.python_version()} ({sys.executable})\n")
+    if "--input" in sys.argv:
+        return input_only(check_only)
     whisper, mic = step_packages(check_only)
     model = step_whisper_model(check_only) if whisper else False
     piper = step_piper(check_only)

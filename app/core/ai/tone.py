@@ -26,6 +26,17 @@ TONES = {
                 "no gushing, no 'Oh!' openers."),
 }
 
+# The same moods when a character is speaking: what the mood means, not how to sound
+# (the plain lines above said "no exclamation marks" — every character went flat)
+IN_CHARACTER = {
+    "annoyed": "They sound annoyed or frustrated with you: be shorter, and if you got something wrong say so "
+               "and fix it — still in character.",
+    "low": "They sound low or tired: drop the act — short, quiet, plain and kind.",
+    "excited": "They sound happy or excited: get into it, in character.",
+    "curious": "They're asking something: answer it properly, in character.",
+    "neutral": "",
+}
+
 _ANNOYED = [
     r"\bno+\b[, ]*(stop|wrong|that'?s not|it is ?n'?t|not)", r"\bstop\b", r"\bwrong\b",
     r"\bthat'?s not\b", r"\bis ?n'?t (about|what|it)\b", r"\bnot (listening|hearing)\b",

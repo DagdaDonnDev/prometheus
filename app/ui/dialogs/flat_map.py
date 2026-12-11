@@ -318,6 +318,9 @@ class FlatMap(QWidget):
         self._pool.setMaxThreadCount(3)
         self._drag = None
         self.layers.on_fine_ready = lambda: self._done.ready.emit(("fine",), None)
+        # Place names and landmarks are looked up on a thread (cold reads from a
+        # USB stick froze every redraw); a result arriving redraws the map
+        self._lookups = map_layers.Lookups(lambda: self._done.ready.emit(("names",), None))
         theme.state.changed.connect(self.restyle)
 
     # ── Moving around ──────────────────────────────────────────────────────
@@ -499,6 +502,9 @@ class FlatMap(QWidget):
         return self.layers_shown.get(key, True)
 
     def _tile_ready(self, key, img):
+        if key == ("names",):                      # place names / landmarks looked up
+            self.update()
+            return
         if key == ("fine",):                       # the fine outlines arrived: redo close tiles
             for k in [k for k in self._cache if k[1] >= map_layers.FINE_FROM_ZOOM]:
                 del self._cache[k]
@@ -632,7 +638,7 @@ class FlatMap(QWidget):
             east, south = map_layers.to_lonlat(min(1.0, max(0.0, wx1 - kx)), min(1.0, max(0.0, wy1 - ky)))
             if east <= west or north <= south:
                 continue
-            for name, lon, lat, pop, kind in self.layers.places.visible(west, south, east, north, self.zoom):
+            for name, lon, lat, pop, kind in self._lookups.get("places", self.layers.places.visible, west, south, east, north, self.zoom):
                 wx, wy = [float(v) for v in map_layers.to_world(lon, lat)]
                 sx, sy = self._to_screen(wx + kx, wy + ky)
                 f = big if pop >= 1_000_000 else font
@@ -679,7 +685,7 @@ class FlatMap(QWidget):
             east, south = map_layers.to_lonlat(min(1.0, max(0.0, wx1 - kx)), min(1.0, max(0.0, wy1 - ky)))
             if east <= west or north <= south:
                 continue
-            for name, lon, lat, kind, height in self.layers.landmarks.visible(west, south, east, north, self.zoom):
+            for name, lon, lat, kind, height in self._lookups.get("landmarks", self.layers.landmarks.visible, west, south, east, north, self.zoom):
                 wx, wy = [float(v) for v in map_layers.to_world(lon, lat)]
                 sx, sy = self._to_screen(wx + kx, wy + ky)
                 p.setPen(QPen(halo, 1.5))

@@ -1772,3 +1772,41 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
 - Voice (Piper, Faster-Whisper) is desktop-only; Android shows no voice.
 - Whisper transcription untested here (model download blocked); tools/setup_voice.py's round trip checks it on the owner's PC.
 - APK build not yet run end to end (needs the owner's wheels + NDK).
+
+## Owner, 2026-12-11: Settings flashed windows, map froze on USB, PDA looped
+- Settings: `PageHeader` showed its intro QLabel (`setVisible(True)`) before it had a parent → each one opened as a
+  window for a moment (10 on Settings). Now added to the layout first. Test watches Show events of windows. Window
+  sweep (scratchpad/flash/run2.py: every page + sub page, Show events of top-level widgets) found no others.
+  Settings › Model's sandbox tooltip called `sandbox.what_it_runs_in()` (docker image inspect, ≤8 s) on the UI
+  thread → `_Probe` thread; result cached in sandbox `_how_words`.
+- Map on USB: `map_layers.summary()` counted tiles per level (GROUP BY on heights.sqlite ≈ 5,000 scattered reads)
+  on the UI thread. `heights_levels(map_dir, quick)` caches {sig size:mtime, world, deepest} in
+  map/heights_levels.json; MapWidget uses `summary(quick=True)` ("Heights: checking…") + a thread → `_summary_ready`.
+  Places/landmarks were queried on every paint → `map_layers.Lookups` (one background thread, results by box snapped
+  to ¼ of its size + zoom, newest first, last result shown meanwhile, `on_ready` → `_done.ready(("names",))` → update).
+- Loop guard: `llm._short_loop` (sentences/lines, any length ≤12 words): a repeated PAIR of sentences, or a chain of
+  6+ (same first two words, same length, each holding the previous one's last word) → cut at its start. The PDA's
+  "If no outcome, no future. / If no future, no continuation…" passed the ≥30-char/≥12-word checks.
+- `app_tools.say_this` (first in ORDER): say / repeat (after me) / read out + quoted text → reply = the quoted lines
+  exactly (kind "say"), every section and character, Hub too; unquoted "say …" goes to the model.
+- Voice said "What do you think?" though the chat dropped it (cut only at done; TTS speaks sentences as they come):
+  `llm_bounds.stock_ending_at`; `TTSEngine._without_stock_ending` holds a stock last sentence back in the buffer
+  (said if more follows), flush leaves it out. Hub `Brain._answer` drops it too.
+
+## Owner, 2026-12-11: voice setup button, personalities, slower voices, character notes
+- Settings › Voice: "Set up voice input" → `IngestRunner.start(["--input"], script="tools/setup_voice.py")`
+  (runner takes `script`; PYTHONNOUSERSITE for the portable runtime); `setup_voice.input_only` (packages, Whisper
+  model, mics). Done (ok or not) → `SettingsPage.voice_input_ready` → `MainWindow._load_voice_input` (thread:
+  stt.initialize) → `_voice_input_loaded` (mic on, no restart). No Piper → "Set up spoken replies" (whole script)
+  → `tts.refresh()`, note updated. Mic clicked while not set up → Settings › Voice. Checked for real here
+  (pip + HF download + load; PortAudio from apt).
+- polish: `_fast_len` (2·3·5 lengths) for the spectral filters + loudness, de-ess overlap-add without np.add.at
+  → studio 8 s piece 376 → 58 ms (output within 6e-5). Not the main slowdown, but it was on every piece.
+- Personalities: COMPANION_PERSONALITY `{manner}` = PLAIN_MANNER (no "!", keep it short) only without a character,
+  CHARACTER_MANNER with one; tone line → `tone.IN_CHARACTER` (the mood, no manner; neutral = none) with a character;
+  `QueryPipeline.character_reminder(intent, tone)` = "Stay in character as X: <cue>." LAST in the turn context
+  (companion + knowledge), not emergency/crisis/low tone. `personas.cue` (PERSONAS[k]["cue"], else the first
+  sentence). Owner's character notes → persona texts (new example lines; PDA keeps "no sensors"); `EARLIER` sha1s +
+  `updated()` move saved profiles off older wordings (Config.use_voice). `personas.DELIVERY` (rate, expression
+  multipliers, sentence/comma pauses, before_warning) → `TTSEngine._delivery` → Piper length/noise/sentence_silence +
+  polish pauses/lead; `config.tts_character_delivery` (Settings › Voice). Piper reads CAPITALS as words (checked).

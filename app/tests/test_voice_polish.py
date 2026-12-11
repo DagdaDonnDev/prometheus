@@ -214,3 +214,45 @@ class TestYears(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCharactersSpeakTheirOwnWay(unittest.TestCase):
+    """Owner, 2026-12-11: delivery notes per character — pace, pauses, how even."""
+
+    def _synth_args(self, persona, on=True):
+        from core.app.config import Config
+        from core.voice import tts as T
+        c = Config()
+        c.voice_enabled, c.tts_rate, c.assistant_persona = False, 1.0, persona
+        c.tts_character_delivery = on
+        e = T.TTSEngine(c)
+        e._active_voice = object()
+        seen = {}
+
+        class Piper:
+            def synth(self, text, voice, rate, path, expression, silence=None):
+                seen.update(rate=rate, expression=expression, silence=silence)
+                return False
+        e._piper = Piper()
+        e._synth("Warning: the ice is thin.")
+        return seen
+
+    def test_each_character_has_its_pace_and_evenness(self):
+        from core.voice import personas as P
+        cave = self._synth_args(P.PERSONAS["cave johnson"]["persona"] + " " + P.STEP_BACK)
+        prime = self._synth_args(P.PERSONAS["prime"]["persona"])
+        data = self._synth_args(P.PERSONAS["data"]["persona"])
+        plain = self._synth_args("")
+        self.assertGreater(cave["rate"], plain["rate"])          # fast
+        self.assertLess(prime["rate"], plain["rate"])            # slow, with weight
+        self.assertLess(data["expression"][0], 1.0)              # level, minimal inflection
+        self.assertGreater(prime["silence"], cave["silence"])    # longer pauses
+        self.assertEqual(plain["expression"], "steady")          # no character: Settings as they are
+        self.assertEqual(self._synth_args(P.PERSONAS["data"]["persona"], on=False)["expression"], "steady")
+
+    def test_the_pda_pauses_before_a_warning(self):
+        import numpy as np
+        from core.voice import polish
+        x = (0.3 * np.sin(np.arange(22050) / 10)).astype(np.float32)
+        y = polish.polish(x, 22050, lead=0.35)
+        self.assertGreater(int(np.argmax(np.abs(y) > 0.01)), int(22050 * 0.3))

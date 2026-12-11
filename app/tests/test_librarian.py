@@ -763,6 +763,31 @@ class TestLoopGuard(unittest.TestCase):
                                        done.append, lambda e: None, intent="procedure", model="qwen3:1.7b")
         self.assertEqual(done[0], f"1. Find a stick and push it into flat ground.\n2. {step}")
 
+    # The owner's PDA (2026-12-11): a screen of short lines going round in circles
+    PDA = ("Emergency, starvation imminent. Seek calorie intake immediately.\n"
+           "If no aid, risk of death.\nIf death, no recovery.\n"
+           "If no recovery, no outcome.\nIf no outcome, no future.\nIf no future, no continuation.\n"
+           "If no continuation, no action.\nIf no action, no survival.\nIf no survival, no existence.\n"
+           "If no existence, no record.\n")
+    CIRCLE = ("Use dry cover.\nIf no instance, no example.\nIf no example, no case.\n"
+              "If no case, no instance.\nIf no instance, no example.\nIf no example, no case.\n")
+
+    def test_short_lines_in_a_chain_or_a_circle_are_cut(self):
+        from core.ai.llm import _repeat_point
+        cut = _repeat_point(self.PDA, [], [0], final=True)
+        self.assertTrue(self.PDA[:cut].rstrip().endswith("If death, no recovery."))
+        cut = _repeat_point(self.CIRCLE, [], [0])
+        self.assertTrue(self.CIRCLE[:cut].rstrip().endswith("If no case, no instance."))
+
+    def test_short_parallel_lines_are_left_alone(self):
+        from core.ai.llm import _repeat_point
+        for text in ("1. Boil the water.\n2. Let it cool.\n3. Pour it into a bottle.\n4. Boil more water.\n"
+                     "5. Let it cool.\n",
+                     "If it bleeds, press hard.\nIf it swells, raise it.\nIf it burns, cool it.\n"
+                     "If it itches, leave it.\nIf it aches, rest it.\nIf it breaks, splint it.\n",
+                     "Pack a knife.\nPack a rope.\nPack a tarp.\nPack a pot.\nPack a lamp.\nPack a map.\n"):
+            self.assertIsNone(_repeat_point(text, [], [0], final=True), text)
+
     def test_short_lines_may_repeat(self):
         from core.ai.llm import _repeat_point
         text = "- Wear gloves.\n- Wear gloves.\n"

@@ -51,12 +51,13 @@ PAUSE_AFTER = {"sentence": 0.26, "comma": 0.12, "none": 0.04}   # seconds
 
 # ── Expression ───────────────────────────────────────────────────────────────
 
-def expression(level: str, voice_inference: dict = None) -> Tuple[float, float]:
-    """(noise_scale, noise_w) for Piper: the voice's own values × the chosen level."""
+def expression(level, voice_inference: dict = None) -> Tuple[float, float]:
+    """(noise_scale, noise_w) for Piper: the voice's own values × the chosen level
+    (a name in EXPRESSION, or (scale, w) multipliers — a character's own delivery)."""
     inf = voice_inference or {}
     base_scale = float(inf.get("noise_scale", PIPER_DEFAULTS[0]) or PIPER_DEFAULTS[0])
     base_w = float(inf.get("noise_w", PIPER_DEFAULTS[1]) or PIPER_DEFAULTS[1])
-    k_scale, k_w = EXPRESSION.get(level, EXPRESSION["steady"])
+    k_scale, k_w = level if isinstance(level, tuple) else EXPRESSION.get(level, EXPRESSION["steady"])
     # Upper limits: past these, words start to blur
     return round(min(base_scale * k_scale, 1.0), 3), round(min(base_w * k_w, 1.3), 3)
 
@@ -209,6 +210,23 @@ def trim_silence(x: np.ndarray, rate: int, below_db: float = -45.0, keep_ms: int
     return x[start:end]
 
 
+def _fast_len(n: int) -> int:
+    """The next length ≥ n made only of 2s, 3s and 5s: an FFT of a length with a
+    big prime factor is many times slower (8 s of speech: 27 ms → ~3 ms each)."""
+    best = 1 << (n - 1).bit_length()
+    p5 = 1
+    while p5 < best:
+        p35 = p5
+        while p35 < best:
+            p = p35
+            while p < n:
+                p *= 2
+            best = min(best, p)
+            p35 *= 3
+        p5 *= 5
+    return best
+
+
 def soften(x: np.ndarray, rate: int, top_db: float = -4.0, from_hz: float = 5000.0,
            to_hz: float = 8500.0, rumble_hz: float = 70.0) -> np.ndarray:
     """
@@ -218,7 +236,7 @@ def soften(x: np.ndarray, rate: int, top_db: float = -4.0, from_hz: float = 5000
     """
     if len(x) < 64:
         return x
-    pad = 2048
+    pad = _fast_len(len(x) + 2048) - len(x)
     padded = np.concatenate([x, np.zeros(pad, dtype=x.dtype)])
     spec = np.fft.rfft(padded)
     f = np.fft.rfftfreq(len(padded), 1.0 / rate)
@@ -267,7 +285,7 @@ def eq(x: np.ndarray, rate: int, bands) -> np.ndarray:
     """
     if len(x) < 64 or not bands:
         return x
-    pad = 2048
+    pad = _fast_len(len(x) + 2048) - len(x)
     padded = np.concatenate([x, np.zeros(pad, dtype=x.dtype)])
     spec = np.fft.rfft(padded)
     f = np.maximum(np.fft.rfftfreq(len(padded), 1.0 / rate), 1.0)
@@ -303,8 +321,12 @@ def de_ess(x: np.ndarray, rate: int, lo: float = 4500.0, hi: float = 10000.0,
     out = np.zeros(len(padded), np.float64)
     norm = np.zeros(len(padded), np.float64)
     frames_back = np.fft.irfft(spec, n=n, axis=1) * window
-    np.add.at(out, idx, frames_back)
-    np.add.at(norm, idx, np.broadcast_to(window ** 2, idx.shape))
+    # overlap-add, one hop-sized column of slices at a time (np.add.at was most of the time)
+    w2 = window ** 2
+    for k in range(n // hop):
+        part = slice(k * hop, k * hop + frames * hop)
+        out[part] += frames_back[:, k * hop:(k + 1) * hop].reshape(-1)
+        norm[part] += np.tile(w2[k * hop:(k + 1) * hop], frames)
     out = out / np.maximum(norm, 1e-6)
     return out[n:n + len(x)].astype(np.float32)
 
@@ -354,7 +376,7 @@ def high_pass(x: np.ndarray, rate: int, hz: float = 80.0) -> np.ndarray:
     rumble can't push the compressor."""
     if len(x) < 64:
         return x
-    pad = 2048
+    pad = _fast_len(len(x) + 2048) - len(x)
     padded = np.concatenate([x, np.zeros(pad, dtype=x.dtype)])
     spec = np.fft.rfft(padded)
     f = np.maximum(np.fft.rfftfreq(len(padded), 1.0 / rate), 1e-3)
@@ -387,10 +409,11 @@ def loudness(x: np.ndarray, rate: int) -> float:
     """
     if len(x) == 0:
         return -70.0
-    spec = np.fft.rfft(np.concatenate([x, np.zeros(1024, x.dtype)]))
-    f = np.maximum(np.fft.rfftfreq(len(x) + 1024, 1.0 / rate), 1e-3)
+    size = _fast_len(len(x) + 1024)
+    spec = np.fft.rfft(np.concatenate([x, np.zeros(size - len(x), x.dtype)]))
+    f = np.maximum(np.fft.rfftfreq(size, 1.0 / rate), 1e-3)
     k_db = 4.0 / (1.0 + (1500.0 / f) ** 2) - 10 * np.log10(1.0 + (38.0 / f) ** 4)
-    y = np.fft.irfft(spec * 10 ** (k_db / 20), n=len(x) + 1024)[:len(x)]
+    y = np.fft.irfft(spec * 10 ** (k_db / 20), n=size)[:len(x)]
     block, hop = int(rate * 0.4), int(rate * 0.1)
     if len(y) <= block:
         blocks = np.array([np.mean(y ** 2)])
@@ -459,7 +482,7 @@ STUDIO_EQ = [(300, -2.5, 1.2),       # less "boxy" / muddy (200–400 Hz)
 
 
 def polish(x: np.ndarray, rate: int, smooth: bool = True, ends: str = "sentence",
-           sound: str = None) -> np.ndarray:
+           sound: str = None, pauses: dict = None, lead: float = 0.0) -> np.ndarray:
     """
     sound: "plain" | "clean" | "studio" (None: "clean" if smooth else "plain").
     A studio's order:
@@ -482,13 +505,14 @@ def polish(x: np.ndarray, rate: int, smooth: bool = True, ends: str = "sentence"
         x = compress(x, rate)
         x = de_ess(x, rate)
         x = warmth(x)
-    pause_n = int(rate * PAUSE_AFTER.get(ends, 0.1))
+    pause_n = int(rate * (pauses or PAUSE_AFTER).get(ends, 0.1))     # a character's own pauses, if given
     x = limit(normalise(x, rate), rate)
     x = fade(x, rate)
-    return np.concatenate([x, np.zeros(pause_n, dtype=np.float32)])
+    return np.concatenate([np.zeros(int(rate * lead), dtype=np.float32), x, np.zeros(pause_n, dtype=np.float32)])
 
 
-def polish_file(path: str, smooth: bool = True, ends: str = "sentence", sound: str = None) -> bool:
+def polish_file(path: str, smooth: bool = True, ends: str = "sentence", sound: str = None,
+                pauses: dict = None, lead: float = 0.0) -> bool:
     """The wav Piper wrote, polished in place. False (file untouched) if it can't be read."""
     try:
         x, rate = read_wav(path)
@@ -496,5 +520,5 @@ def polish_file(path: str, smooth: bool = True, ends: str = "sentence", sound: s
         return False
     if len(x) == 0:
         return False
-    write_wav(path, polish(x, rate, smooth, ends, sound), rate)
+    write_wav(path, polish(x, rate, smooth, ends, sound, pauses, lead), rate)
     return True

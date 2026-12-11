@@ -212,7 +212,7 @@ class VoiceManager:
     def status_summary(self) -> str:
         """Human-readable status for settings/status bar."""
         if not self.piper_available():
-            return "Piper not found — run: python tools/setup_voice.py"
+            return "Piper (the voice program) isn't here yet — Set up spoken replies fetches it."
         if not self._voices:
             return "No voices found — add folders to voices/"
         names = ", ".join(self.names())

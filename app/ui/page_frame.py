@@ -55,8 +55,9 @@ class PageHeader(QWidget):
         self.intro = QLabel(intro)
         self.intro.setObjectName("infoLabel")
         self.intro.setWordWrap(True)
-        self.intro.setVisible(bool(intro))
-        v.addWidget(self.intro)
+        v.addWidget(self.intro)              # parent first: showing a parentless label opens it as a window
+        if not intro:
+            self.intro.hide()
 
     def set_title(self, text: str):
         self.heading.text_label.setText(text)

@@ -220,8 +220,15 @@ doesn't need it).
 
 ## Voice Setup (Optional — Highly Recommended)
 
-Voice changes the experience from tool to companion. One command sets it up
-and tests it (`setup.bat`/`setup.sh` run it too):
+Voice changes the experience from tool to companion. **Settings › Voice** sets
+it up with buttons — no command to type:
+- **Set up voice input** installs the speech recogniser and downloads its model
+  (tiny ≈ 75 MB, once), then loads it — the mic button works straight away,
+  no restart. Clicking the mic before it's set up takes you to this button.
+- **Set up spoken replies** (shown while Piper isn't there) fetches Piper and
+  checks the voices.
+
+Or the command (`setup.bat`/`setup.sh` run it too):
 ```bash
 python tools/setup_voice.py            # install what's missing, then test
 python tools/setup_voice.py --check    # only report, no downloads
@@ -370,8 +377,8 @@ model, not the voice:
 | small | ~485 MB | about 4× slower than base | good with accents and background noise |
 | medium | ~1.5 GB | slow on a CPU (several seconds) | best, but too slow to feel like a conversation without a GPU |
 
-After changing it, run `python tools/setup_voice.py` once to download that size
-for offline use.
+After changing it, press **Set up again** next to Voice input (or run
+`python tools/setup_voice.py`) once to download that size for offline use.
 
 Voice input works once speech recognition has loaded; hover the 🎤 to see why
 if it doesn't.
@@ -719,6 +726,11 @@ can know, and from what you tell it:
   seasons or planting — marked as averages, not a forecast, and told to ask
   you when nobody has reported today's weather.
 
+On a USB stick: counting the height tiles for the line under the map is done
+once in the background and remembered (`map/heights_levels.json`), and place
+names and landmarks are looked up on a background thread — the map no longer
+waits on the stick (it froze while reading thousands of scattered pieces).
+
 ## Knowledge Sources
 
 `tools/bootstrap.py` downloads all of these automatically. All are public domain or explicitly free to reproduce.
@@ -1044,6 +1056,23 @@ chat:
 - Updating set aside, once, the names and personalities saved for these voices
   before. They're still in `memory/config.json` under `voice_profiles_before`.
 - A voice not in the table keeps whatever you give it.
+- **They stay in character.** The character's words, rhythm and quirks are
+  kept up in every reply — a line next to each message says "Stay in character
+  as Cave Johnson: LOUD, fast, CAPITALS…". The plain voice's own rules (no
+  exclamation marks, keep it short, "plain and relaxed") used to apply to the
+  characters too and talked every one of them back down to plain.
+- **They sound their own way** (Settings › Voice › *Characters speak their own
+  way*, on): Cave Johnson fast with barely a breath, Optimus Prime slow with
+  weight and longer pauses, the PDA level and even with a pause before
+  "Warning:", Data and GLaDOS level and unhurried, Jarvis smooth with
+  comfortable pauses. Your speed setting still applies on top. Measured with
+  Piper on the same sentence: Cave 6.5 s, no character 7.1 s, Prime 8.3 s.
+- Cave Johnson, the PDA, Scorch, Optimus Prime, Data, GLaDOS and Jarvis use the
+  owner's own character notes (2026-12-11), each with a new example line in
+  their voice — a small model repeats an example word for word. A profile
+  saved with a character's earlier wording picks the new one up by itself;
+  your own words are never touched.
+- To hear a character say a line exactly: **say "…"** with the line in quotes.
 
 ### Sources and pictures
 Under each library answer: **From**, then a button for each source — the book
@@ -2189,6 +2218,7 @@ even when the AI isn't running:
 
 | Say | It does |
 |-----|---------|
+| say "Insufficient data." (the line in quotes) | says exactly that, in the current voice and character — for a character's own lines |
 | "what's 12 x 7", "15% of 200" | the sum |
 | "convert 5 miles to km", "how many cups in a litre?" | the conversion |
 | "when's sunset?", "how much daylight is left?", "moon phase" | from where you are on the map |

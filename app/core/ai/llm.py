@@ -97,7 +97,53 @@ def _repeat_point(text: str, seen: list, checked: list, final: bool = False) -> 
                 return pos
             seen.append(key)
         pos += len(line) + 1
-    return None
+    # Step 4: short sentences going round in circles (see _short_loop)
+    return _short_loop(text, end) if end > start else None
+
+
+_SENTENCE = re.compile(r"[^\n.!?]+[.!?]*")
+
+
+def _short_loop(text: str, end: int) -> Optional[int]:
+    """
+    Where short sentences start going round in circles (None if they don't).
+    The owner's PDA (2026-12-11) ran on for a whole screen of
+    "If no outcome, no future. / If no future, no continuation. / …" and then
+    round "If no instance, no example. / If no example, no case. / …" — every
+    line too short for the long-line check above.
+    Step 1: the finished sentences (or lines), with where each starts
+    Step 2: a pair of sentences said again in the same order → where the pair starts again
+    Step 3: six or more in a chain — same first two words, the same length,
+            each picking up the last one's final word → where the chain starts
+    "- Wear gloves." twice is fine (one sentence, not a pair).
+    """
+    units = []
+    for m in _SENTENCE.finditer(text, 0, end):
+        key = _line_key(m.group())
+        words = key.replace(",", " ").split()
+        if words:
+            units.append((m.start() + len(m.group()) - len(m.group().lstrip()), key, words))
+    cuts = []
+    # Step 2: a repeated pair
+    pairs = {}
+    for i in range(1, len(units)):
+        a, b = units[i - 1][1], units[i][1]
+        if len(a) >= 8 and len(b) >= 8 and len(units[i][2]) <= 12:
+            if (a, b) in pairs and pairs[(a, b)] < i - 1:
+                cuts.append(units[i - 1][0])
+                break
+            pairs.setdefault((a, b), i)
+    # Step 3: a chain
+    run = 1
+    for i in range(1, len(units)):
+        prev, cur = units[i - 1][2], units[i][2]
+        linked = (len(cur) <= 8 and len(prev) == len(cur) and prev[:2] == cur[:2]
+                  and prev[-1] in cur[:-1])
+        run = run + 1 if linked else 1
+        if run >= 6:
+            cuts.append(units[i - 5][0])
+            break
+    return min(cuts, default=None)
 
 
 # A model about to use a tool often says so first ("I'll check your journal…")

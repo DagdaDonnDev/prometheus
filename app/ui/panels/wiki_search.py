@@ -203,7 +203,12 @@ class WikiSearchWidget(QWidget):
         self._show_start()
         # Dark ↔ light: the reader's grey lines are written into its HTML, so draw it again
         self._redraw = self._show_start
-        theme.state.changed.connect(lambda: self._redraw())
+        # (a method of this widget: Qt drops the connection when the widget goes —
+        # a lambda kept calling into a deleted one)
+        theme.state.changed.connect(self._theme_changed)
+
+    def _theme_changed(self):
+        self._redraw()
 
     # ── States ─────────────────────────────────────────────────────────────
 

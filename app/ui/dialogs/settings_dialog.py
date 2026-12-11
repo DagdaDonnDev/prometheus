@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QTabWidget, QWidget, QSpinBox, QDoubleSpinBox,
     QGroupBox, QFormLayout, QScrollArea, QPlainTextEdit, QStackedWidget
 )
-from PySide6.QtCore import Qt, QSize, QThread, QTimer, Signal
+from PySide6.QtCore import Qt, QObject, QSize, QThread, QTimer, Signal
 
 from core.app.config import Config
 from core.you.memory import Memory
@@ -441,9 +441,13 @@ class SettingsForms:
         # The sandboxed code interpreter — off until ticked, then only when asked
         from core import sandbox
         self._sandbox = QCheckBox("Allow Prometheus to write and test code (sandboxed)")
-        self._sandbox.setToolTip("Only when you ask: the </> button by the message box, or words like\n"
-                                 "\"calculate\", \"simulate\", \"write a script\" or a .csv file.\n"
-                                 "You see the code and press Run first. Runs in: " + sandbox.what_it_runs_in())
+        tip = ("Only when you ask: the </> button by the message box, or words like\n"
+               "\"calculate\", \"simulate\", \"write a script\" or a .csv file.\n"
+               "You see the code and press Run first. Runs in: ")
+        self._sandbox.setToolTip(tip + "…")
+        # Asking Docker can take seconds (installed but not running): on a thread
+        self._sandbox_probe = _Probe(sandbox.what_it_runs_in,
+                                     lambda words, box=self._sandbox: box.setToolTip(tip + words))
         self._sandbox.setChecked(getattr(self.config, "sandbox_enabled", False))
         form.addRow(self._sandbox)
         self._sandbox_auto = QCheckBox("Run its code without asking (the code still shows first)")
@@ -714,6 +718,11 @@ class SettingsForms:
         self._tts_expression.setCurrentIndex(max(0, self._tts_expression.findData(
             getattr(self.config, "tts_expression", "steady"))))
         form.addRow("Expression:", self._tts_expression)
+        self._tts_delivery = QCheckBox("Characters speak their own way (pace, pauses, how even)")
+        self._tts_delivery.setToolTip("Cave Johnson fast with barely a breath, Optimus Prime slow with weight,\n"
+                                      "Data and the PDA level and even… Your speed setting still applies on top.")
+        self._tts_delivery.setChecked(getattr(self.config, "tts_character_delivery", True))
+        form.addRow(self._tts_delivery)
 
         self._stt_enabled = QCheckBox("Enable voice input (microphone)")
         self._stt_enabled.setChecked(self.config.stt_enabled)
@@ -731,20 +740,116 @@ class SettingsForms:
         self._stt_model.setCurrentText(self.config.stt_model)
         form.addRow("Whisper model:", self._stt_model)
 
+        # Voice input set up from here — no command to type (owner, 2026-12-11)
+        in_row = QHBoxLayout()
+        in_row.setSpacing(theme.GAP)
+        self._voice_in_state = QLabel("")
+        self._voice_in_state.setWordWrap(True)
+        in_row.addWidget(self._voice_in_state, 1)
+        self._voice_in_btn = QPushButton("Set up voice input")
+        icons.put(self._voice_in_btn, "mic", tip="Installs the speech recogniser and its model "
+                                                 "(about 75 MB for tiny — needs internet once)")
+        theme.fix_height(self._voice_in_btn, "row")
+        self._voice_in_btn.clicked.connect(self._setup_voice_input)
+        in_row.addWidget(self._voice_in_btn)
+        form.addRow("Voice input:", in_row)
+        self._voice_in_said = QLabel("")
+        self._voice_in_said.setObjectName("infoLabel")
+        self._voice_in_said.setWordWrap(True)
+        self._voice_in_said.hide()
+        form.addRow("", self._voice_in_said)
+        self._voice_runner = None
+
         # Status note
         from core.voice.voice_manager import VoiceManager
         status = VoiceManager().status_summary()
         note = QLabel(
             f"{status}\n\n"
             "Add voices by placing each character in its own\n"
-            "subfolder under voices/ containing the .onnx model.\n\n"
-            "To set up or check voice (Piper, Whisper, microphone):\n"
-            "python tools/setup_voice.py"
+            "subfolder under voices/ containing the .onnx model."
         )
         note.setObjectName("noteLabel")
         form.addRow(note)
+        self._voice_note = note
+        # No Piper: the whole voice setup (Piper, voices, then a test) from a button too
+        vm = VoiceManager()
+        if not vm.piper_available():
+            self._voice_out_btn = QPushButton("Set up spoken replies")
+            icons.put(self._voice_out_btn, "volume-2", tip="Fetches Piper (the voice program) and checks "
+                                                            "the voices — needs internet once")
+            theme.fix_height(self._voice_out_btn, "row")
+            self._voice_out_btn.clicked.connect(lambda: self._setup_voice_input(whole=True))
+            form.addRow("", self._voice_out_btn)
+        self._show_voice_input_state()
 
         return w
+
+    def _show_voice_input_state(self):
+        """Ready / not set up yet, from the speech recogniser itself when the window gave it."""
+        stt = getattr(self, "stt", None)
+        if stt is not None and getattr(stt, "available", False):
+            words, ready = "Ready — the mic button by the message box listens.", True
+        else:
+            import importlib.util
+            from core.app.paths import PROJECT_DIR
+            size = self._stt_model.currentText() or "tiny"
+            has_pkg = importlib.util.find_spec("faster_whisper") is not None
+            has_model = (PROJECT_DIR / "models" / "whisper" / size / "model.bin").is_file()
+            ready = has_pkg and has_model
+            words = ("Set up — starts working once it has loaded." if ready else
+                     "Not set up yet." if not has_pkg else f"The \u201c{size}\u201d model isn't downloaded yet.")
+        self._voice_in_state.setText(words)
+        busy = self._voice_runner is not None and self._voice_runner.running()
+        self._voice_in_btn.setText("Stop" if busy else ("Set up again" if ready else "Set up voice input"))
+        out = getattr(self, "_voice_out_btn", None)
+        if out is not None:
+            out.setText("Stop" if busy else "Set up spoken replies")
+
+    def _setup_voice_input(self, whole: bool = False):
+        """Runs tools/setup_voice.py --input (whole: all of it, Piper too) as its own
+        process; its last line shows here."""
+        from ui.panels.import_bar import IngestRunner
+        if self._voice_runner is not None and self._voice_runner.running():
+            self._voice_runner.stop()
+            return
+        self.config.stt_model = self._stt_model.currentText()     # the size chosen above
+        self.config.save()
+        runner = IngestRunner(self._voice_in_btn)
+        runner.line.connect(self._voice_setup_line)
+        runner.done.connect(self._voice_setup_done)
+        self._voice_runner = runner
+        self._voice_in_said.setText("Starting…")
+        self._voice_in_said.show()
+        runner.start([] if whole else ["--input"], script="tools/setup_voice.py")
+        self._show_voice_input_state()
+
+    def _voice_setup_line(self, line: str):
+        self._voice_in_said.setText(line.replace("[OK] ", "").replace("[..] ", "").replace("[X]  ", "")
+                                    .replace("[!]  ", "").replace(" (see above)", ""))
+
+    def _voice_setup_done(self, ok: bool, code: int):
+        """Finished (or not): load whatever got set up — the window then says what works."""
+        self._voice_runner = None
+        last = self._voice_in_said.text()
+        if code == -1:
+            self._voice_in_said.setText("Couldn't start Python to set it up.")
+        else:
+            self._voice_in_said.setText("Done — loading it now…" if ok else
+                                        f"It didn't finish: {last}" if last and last != "Starting…"
+                                        else "It didn't finish (no internet?).")
+            ready = getattr(self, "voice_input_ready", None)
+            if ready is not None:
+                ready.emit()
+            tts = getattr(self, "tts", None)
+            if tts is not None and hasattr(tts, "refresh"):
+                tts.refresh()                    # Piper fetched: spoken replies without a restart
+            from core.voice.voice_manager import VoiceManager
+            vm = VoiceManager()
+            self._voice_note.setText(vm.status_summary() + "\n\n" + self._voice_note.text().split("\n\n", 1)[-1])
+            out = getattr(self, "_voice_out_btn", None)
+            if out is not None and vm.piper_available():
+                out.hide()
+        self._show_voice_input_state()
 
     def _build_appearance_tab(self) -> QWidget:
         """Dark or light, and how big the text is."""
@@ -938,11 +1043,39 @@ class SettingsForms:
         self.config.tts_output    = self._tts_output.currentData() or ""
         self.config.tts_sound     = self._tts_sound.currentData() or "studio"
         self.config.tts_expression = self._tts_expression.currentData() or "steady"
+        self.config.tts_character_delivery = self._tts_delivery.isChecked()
         self.config.stt_enabled   = self._stt_enabled.isChecked()
         self.config.wake_listen   = self._wake.isChecked()
         self.config.stt_model     = self._stt_model.currentText()
 
         self._saved()
+
+
+class _Probe(QObject):
+    """Runs a slow check on a thread and hands its words back on the UI thread."""
+    done = Signal(str)
+
+    def __init__(self, fn, then):
+        super().__init__()
+
+        def safely(words):
+            try:
+                then(words)
+            except RuntimeError:                      # the field was closed meanwhile
+                pass
+        self.done.connect(safely)
+        import threading
+
+        def work():
+            try:
+                words = fn()
+            except Exception:
+                return
+            try:
+                self.done.emit(words)
+            except RuntimeError:                      # Settings closed meanwhile
+                pass
+        threading.Thread(target=work, daemon=True, name="settings-probe").start()
 
 
 class FileReader(QThread):
@@ -1063,6 +1196,7 @@ class SettingsPage(SettingsForms, QWidget):
     Extra sections (Map data, Developer, Reset) come from the window.
     """
     changed = Signal()
+    voice_input_ready = Signal()            # Set up voice input finished: the window loads it
 
     def __init__(self, config: Config, memory: Memory, obsidian_sync=None, parent=None):
         super().__init__(parent)
@@ -1152,6 +1286,7 @@ class SettingsPage(SettingsForms, QWidget):
         self._building = True
         try:
             self._refresh_user_fields()
+            self._show_voice_input_state()
         finally:
             self._building = False
 

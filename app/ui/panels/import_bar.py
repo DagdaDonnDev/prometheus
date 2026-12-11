@@ -90,7 +90,8 @@ class IngestRunner(QObject):
     def running(self) -> bool:
         return self.proc is not None
 
-    def start(self, args: List[str] = ()):
+    def start(self, args: List[str] = (), script: str = "tools/ingest.py"):
+        """Run `script` (default the importer) with `args`."""
         from ui.panels.this_copy import python_program
         proc = QProcess(self)
         env = QProcessEnvironment.systemEnvironment()
@@ -110,7 +111,11 @@ class IngestRunner(QObject):
         proc.finished.connect(lambda code, status: self._end(status == QProcess.NormalExit and code == 0, code))
         proc.errorOccurred.connect(lambda e: e == QProcess.FailedToStart and self._end(False, -1))
         self.proc = proc
-        proc.start(python_program(), ["-u", "tools/ingest.py", *args])
+        program = python_program()
+        if "runtime" in Path(program).parts:     # the portable Python: never a PC's own packages
+            env.insert("PYTHONNOUSERSITE", "1")
+            proc.setProcessEnvironment(env)
+        proc.start(program, ["-u", script, *args])
 
     def _read(self):
         if self.proc is None:

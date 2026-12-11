@@ -42,7 +42,7 @@ class AppContext:
 
 @dataclass
 class ToolResult:
-    kind: str                              # calc | units | sky | map | person | journal | waypoint
+    kind: str                              # say | calc | units | sky | map | person | journal | waypoint
     reply: str                             # what's said in the chat
     undo: Optional[Callable[[], str]] = None            # → what to say after undoing
     offer: Optional[Tuple[str, Callable[[], "ToolResult"]]] = None   # (button words, do it)
@@ -57,6 +57,30 @@ NO_PLACE = ("I don't know where you are yet — on the Map, tap your spot and ch
 
 _SUM = re.compile(r"^\s*(?:what(?:'s| is)|calculate|work out|how much is|whats)?\s*"
                   r"(?P<expr>[-+*/^×÷x().,%\d\s]*\d[-+*/^×÷x().,%\d\s]*(?:of\s*[\d.,]+)?)\s*[?=!.]*\s*$", re.I)
+
+
+# ── Saying a line exactly ──────────────────────────────────────────────────
+#
+# Owner, 2026-12-11: asked the PDA voice to say "Emergency, starvation imminent.
+# Seek calorie intake immediately." — the model added its own lines and then
+# looped for a screen. A line in quotes after "say" is said exactly, in the
+# current voice, without the model.
+
+_SAY = re.compile(r"^\s*(?:(?:can|could|would) you\s+|please\s+)?(?:say|repeat(?: after me)?|read out|"
+                  r"read this(?: out)?)\b\s*(?:this|these|the line|the lines)?\s*[:,]?\s*(?P<rest>[\"“”‘’'].*)$",
+                  re.I | re.S)
+_QUOTED = re.compile(r"[\"“”]+([^\"“”]+?)[\"“”]+|(?<![A-Za-z])'([^']+?)'(?![A-Za-z])")
+
+
+def say_this(text: str) -> Optional[ToolResult]:
+    m = _SAY.match(text or "")
+    if not m:
+        return None
+    lines = [" ".join((a or b).split()) for a, b in _QUOTED.findall(m.group("rest"))]
+    lines = [line for line in lines if re.search(r"\w", line)]
+    if not lines:
+        return None
+    return ToolResult("say", "\n".join(lines))
 
 
 def calculate(text: str) -> Optional[ToolResult]:
@@ -444,6 +468,7 @@ def save_spot(text: str, ctx: AppContext) -> Optional[ToolResult]:
 # ── All of them ──────────────────────────────────────────────────────────────
 
 ORDER: List[Callable] = [
+    lambda t, c: say_this(t),
     lambda t, c: note_on_person(t, c), lambda t, c: log_entry(t, c), lambda t, c: save_spot(t, c),
     lambda t, c: who_knows(t, c), lambda t, c: card_lookup(t, c),
     lambda t, c: calculate(t), lambda t, c: convert_units(t), lambda t, c: stars_now(t, c),

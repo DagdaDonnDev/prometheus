@@ -45,6 +45,17 @@ class TestPieces(unittest.TestCase):
         self.assertEqual(pieces[0], "Right, if the water looks cloudy at all,")
         self.assertEqual(pieces[-1], "filter it through cloth first. Then boil it, and let it cool, before drinking.")
 
+    def test_a_stock_last_line_is_not_said(self):
+        # Owner, 2026-12-11: "the voice model also adds on what do you think right after each time"
+        said = " ".join(_pieces("I'd take the ridge path, it's drier. What do you think?"))
+        self.assertIn("ridge path", said)
+        self.assertNotIn("think", said)
+        said = " ".join(_pieces("Fair enough. Go on."))
+        self.assertEqual(said, "Fair enough.")
+        # not at the end → it's part of the reply, and said
+        said = " ".join(_pieces("What do you think? I'd go with the second one."))
+        self.assertIn("What do you think?", said)
+
     def test_numbers_are_not_sentence_ends(self):
         self.assertEqual(_pieces("It needs about 3.5 litres a day."), ["It needs about 3.5 litres a day."])
 
@@ -89,7 +100,7 @@ class TestWhisper(unittest.TestCase):
         with mock.patch("builtins.__import__", no_whisper):
             stt.initialize(notes.append)
         self.assertFalse(stt.available)
-        self.assertIn("tools/setup_voice.py", stt.error)
+        self.assertIn("Set up voice input", stt.error)
         self.assertEqual(notes, [stt.error])
 
     def test_model_failure_is_reported_not_raised(self):
@@ -236,3 +247,37 @@ class TestListening(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(heard, [])
         self.assertFalse(self.stt.listening)
+
+
+class TestSetUpFromSettings(unittest.TestCase):
+    """Owner, 2026-12-11: "a button to setup voice input so i dont have to run the tools command"."""
+
+    def test_the_button_runs_the_input_setup_and_then_loads_it(self):
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance() or QApplication([])
+        from core.you.memory import Memory
+        from ui.dialogs.settings_dialog import SettingsPage
+        from ui.panels import import_bar
+        page = SettingsPage(Config(), Memory())
+        started, loaded = [], []
+        page.voice_input_ready.connect(lambda: loaded.append(1))
+        with mock.patch.object(import_bar.IngestRunner, "start",
+                               lambda self, args=(), script="": started.append((script, list(args)))), \
+                mock.patch.object(import_bar.IngestRunner, "running", lambda self: True):
+            page._setup_voice_input()
+            self.assertEqual(started, [("tools/setup_voice.py", ["--input"])])
+            self.assertEqual(page._voice_in_btn.text(), "Stop")
+        page._voice_setup_done(True, 0)
+        self.assertEqual(loaded, [1])                       # the window loads Whisper then
+        self.assertNotEqual(page._voice_in_btn.text(), "Stop")
+
+    def test_the_setup_script_has_an_input_only_mode(self):
+        import tools.setup_voice as sv
+        with mock.patch.object(sv, "step_packages", return_value=(True, True)), \
+                mock.patch.object(sv, "step_whisper_model", return_value=True), \
+                mock.patch.object(sv, "step_microphones"), \
+                mock.patch.object(sv, "step_piper") as piper:
+            self.assertEqual(sv.input_only(False), 0)
+            piper.assert_not_called()                       # speech out isn't touched
