@@ -828,8 +828,22 @@ class ToolsPage(QStackedWidget):
         self.panels["sky"] = SkyPanel(here)
         for p in self.panels.values():
             self.addWidget(p)
+        # Apps installed from chats (core/apps.py): one panel, the app picked runs in it
+        from ui.panels.app_panel import AppPanel
+        self.app_panel = AppPanel(beside_chat=False)
+        self.addWidget(self.app_panel)
 
     def show_tool(self, key: str):
+        if key.startswith("app:"):
+            from core import apps
+            tool = apps.get(key[4:])
+            if tool is not None:
+                if self.app_panel.tool is None or self.app_panel.tool.slug != tool.slug:
+                    self.app_panel.open(tool)
+                self.setCurrentWidget(self.app_panel)
+            return
+        if self.app_panel.has_app():
+            self.app_panel.close_app()                 # another tool: the app stops
         if key in self.panels:
             self.setCurrentWidget(self.panels[key])
             if key == "calc":

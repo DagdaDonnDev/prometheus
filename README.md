@@ -271,6 +271,9 @@ once.
   by itself before it gives up.
 - **Test** says a sentence in the chosen voice through the chosen speakers,
   straight away. If nothing plays, the line under it says what to try.
+- Switching speech on, changing the voice, or a Piper installed from
+  Settings › This copy takes effect at once — it used to need Prometheus closed
+  and opened again (speech read the setting once, at start).
 
 **How speech plays:** one Piper process stays loaded for the whole session,
 replies are spoken in whole sentences, and the next sentence is made while
@@ -1247,6 +1250,64 @@ any book. When it writes code (the sandbox), it's given the study notes that
 fit the question (rules of thumb, mistakes to avoid, the example) and writes
 in your chosen coding style (below).
 
+### Questions it couldn't answer (filled when it's online)
+When a question names a subject and nothing in the library is on it, when the
+books mention a how-to but don't give the steps, when a named thing (a film, a
+person) has no article, or when a risky answer's figures weren't in its books,
+the question goes on a list: **Library › Study a topic › Questions it couldn't
+answer** (the bar says *Study a topic (3 gaps)*). The same subject asked twice
+counts up instead of adding a line.
+
+The next time the computer is online and nobody has chatted for 3 minutes (it
+looks every 15 minutes), Study reads up on the most-asked ones — a few pages
+each, three gaps at a time — writes its notes, and then **asks the question
+again over the new notes** (the librarian looks for the answer in them, the way
+a chat would). Answered → *Answered by its notes now*, and the status line says
+it can answer that now; not → tried again the next day; after three days of
+looking → *Not found online either*. Sending a message stops it after the page
+it's on — the chat comes first. *Fill now* starts it by hand; the switch turns
+the automatic part off; × takes a question off the list. The list is
+`memory/gaps.json`.
+
+### How it thinks a question through
+`knowledge_base/reasoning/how_to_think.md` is a short guide to the habits a
+strong assistant uses — understanding the question, working out a number,
+finding what's wrong, making a decision, planning a job, explaining, checking
+an answer, saying when unsure, weighing sources, learning, staying safe,
+writing code. A question of one of those kinds ("how many days will 40 litres
+last 3 of us", "the panel won't charge the battery", "should we stay or walk
+out") gets that part's *In short* line and first rules with it (about 80 words);
+chats, plain facts, the books' own steps, emergencies and the Medical section
+don't. The guide is an average of several AIs' answers to one prompt:
+
+1. Give the prompt in `docs/thinking_guide/TEMPLATE.md` to any AIs you like.
+2. Save each reply in `docs/thinking_guide/answers/<ai>.md` — or all of them in
+   one file, each as a name line then `{ … }`, and run
+   `python tools/merge_guides.py --from that_file.txt` to split it. Any layout
+   reads: headings with or without `##`, rules with or without numbers.
+3. `python tools/merge_guides.py` groups rules that say the same thing (common
+   synonyms count as the same word), keeps the ones at least half the answers
+   agree on — worded the way that agrees most with the rest — fills each part
+   to 4 with the next most agreed, drops near-repeats, and writes the guide with
+   how many answers had each rule.
+4. `python tools/ingest.py --source reasoning` puts it in the library search too.
+
+Now made from five answers (Gemini, Grok, ChatGPT, DeepSeek, Claude —
+`docs/thinking_guide/AI_GUIDANCE.txt`): 48 rules, 4 per part. Seven were in all
+five: write down every number with its unit; test one change at a time; list
+the parts, tools and helpers before step one; put the direct answer first; use
+short sentences and common words; check every part of the question was
+answered; note when a source is old.
+
+Measured (qwen3:4b-instruct, 8 questions with checkable answers, 2 runs each, with
+and without the method): 22 of 24 checks against 19, 14 of 16 replies fully right
+against 12 (one more was right but worded past the check). The gain is in sums: without it the model said
+40 litres would last 3 people "about 13 days" (it forgot the 3 litres each) and
+25 kg of rice would last 4 people "100 days" (it forgot the 4 people); with it,
+4.4 days and 25 days, both runs. Replies are about twice as long (39 → 74
+words). Both versions made the same units slip on a solar sum, so it isn't a
+cure-all.
+
 ### Coding (a section of its own)
 **Coding** (the code icon in the rail) is for programming: writing code,
 explaining it, debugging. Its answers draw first on what it studied
@@ -1255,6 +1316,98 @@ explaining it, debugging. Its answers draw first on what it studied
 writes in the code style chosen in Settings › Model, shows code in fenced
 blocks, and says when it isn't sure a function exists rather than inventing
 one. With the sandbox on, it can run a short program to check itself.
+
+### Apps it writes (and runs beside the chat)
+Ask for an app or a game — *make a simple game of snake*, *I need a tool to
+track our food* — in any section and Prometheus writes it, checks it, and runs
+it in a panel on the right of the chat:
+
+1. **Written** by the speaker model against a small toolkit: text, boxes to type
+   in, buttons, lists, tables, a **board** for grid games (minesweeper,
+   tic-tac-toe, sudoku — Prometheus draws the cursor and moves it with the arrow
+   keys or a mouse click, and tells the app which cell any other key was pressed
+   on, so the app never has to), and a free character screen for things that move
+   by themselves (snake, pong — a timer, arrow keys to steer).
+   **A bigger request is built in stages**: it's planned first (the core, then
+   each extra feature), the core is written and tested, then each feature is
+   added and tested on its own. A feature that won't go in is left out, the app
+   keeps working without it, and the reply says what isn't done yet ("ask again
+   and I'll add it"). The chat shows each stage as it goes.
+   The hardware scan reads which controls the computer has (keyboard, mouse,
+   touch screen, game controller); with a touch screen and no keyboard, every
+   action in the app is a button.
+2. **Checked before it can run**: only plain modules (maths, random, dates, its
+   own small database…). Anything that imports `os`, `sys`, `subprocess`, the
+   network, Prometheus's own code (`core`, `ui`), `exec`/`eval`, Python's insides
+   (`__subclasses__` and the like), or names a file outside its own folder
+   (`config.json`, `..`, a full path) is refused — the reason goes back to the
+   writer, who gets to fix it.
+3. **Tried out** with no one watching, the way a person would use it: a date
+   typed where it asks for a date and a number where it asks for one, every
+   button pressed, a row picked and the buttons pressed again, the arrow keys,
+   every letter and number key, 30 timer ticks. It goes back to the writer (up to
+   four tries in all) when it crashes, loops forever, opens on an empty screen,
+   sets a part it never made, doesn't move when it should, doesn't show the cursor
+   moving, changes what it keeps without showing it in its table, removes the
+   first row when the second was picked, Add puts nothing in the table, or it
+   keeps something (a set, a date object) that wouldn't come back the same next
+   time it opens. The reason goes back with the failing line quoted ("line 65
+   is: …") and "change only what's wrong".
+   **Settings › Model › Writes apps** picks the model that writes them (the
+   speaker unless you choose another); a coding model such as
+   `qwen2.5-coder:7b` (4.7 GB, fits an 8 GB card) is quicker at it. The checker is
+   never the model that wrote the app.
+   A board must come out exactly its size (10 rows of 10 for a 10 by 10 board).
+   **Then a logic review**: the checker model reads the finished code against what
+   was asked and its feature list, line by line, and names real bugs ("line 37:
+   the mines-left count ignores flags"). Each goes back for fixing; a fix is kept
+   only if it still passes every test (up to two rounds). The tests catch what's
+   mechanical (crashes, empty screens, keys that do nothing); the review catches
+   wrong game logic the tests can't know about. It can miss things — playing it
+   is still the last check.
+4. **Reviewed by the librarian** — a different model from the one that wrote
+   it — as a safety checker: does it try to delete or change anything outside its
+   own data, reach the network, run other programs or touch Prometheus? *Unsafe*
+   means it doesn't run, and the chat says why.
+5. **Runs in the sandbox**, in its own process: no network, 512 MB, and only its
+   own folder, `memory/custom_tools/<name>/`, where `data.json` keeps what it
+   saves (a high score, your list). If it crashes or stops answering for 6
+   seconds, only its panel says so — *Restart* starts it again; Prometheus
+   carries on.
+
+While you're in the app (after clicking in it), every key is the app's — its own
+buttons don't take the keys away — until you click somewhere else.
+
+The panel's head: *Restart*, *Code* (what it runs), **Install as tool** (it then
+appears on the Tools page under *Your tools* — full size there), and close. An
+app that showed an error while running can't be installed until a fixed version
+works — the Tools page runs exactly the same app, so it wouldn't work there either.
+"Make it faster" or "add a score" right after changes the same app instead of
+starting a new one. Apps never installed: the newest 20 are kept.
+
+Tried with the real model (qwen3:4b-instruct on 4 processor cores): *make a
+very simple snake game* and *a tool to track our food inventory* both ran,
+reviewed safe, in 2–6 minutes there (a graphics card is many times quicker).
+What the tries taught the checks: the test run now refuses a screen that's empty
+when the app opens, a part set but never made (one snake drew to a screen it
+never created), and a moving game with no timer (one snake only moved when you
+pressed a key); the writer is told to keep game state on `app` (saved data comes
+back as lists, not pairs — food could never be eaten after a restart), ASCII on
+a screen (emoji are two cells wide), no `global`, and a table with the picked row
+for record-keeping tools.
+
+Why the app describes its screen instead of opening a window of its own: a
+window from a sandboxed program can't be put inside Prometheus reliably on every
+system, and giving the sandbox a screen to draw on is a way out of the sandbox.
+Described, the app has no access to anything — Prometheus draws what it asks for.
+
+### Code in replies
+Code the model writes without ``` marks is shown as code anyway, and a line
+starting with `#` outside code shows as bold text, not a page-sized heading (a
+snake script's "continue" was a wall of giant headings). Asking for a program
+gives the reply room for one (1,600 tokens, 900 on low power — it used to stop
+half way), and "go on" after a reply cut off mid-program carries on the program
+from its last lines, in a code block, instead of starting again.
 
 ### Coding styles
 The code it writes (the sandbox) follows a style. Pick the default in
@@ -1438,10 +1591,20 @@ a bar fills as it goes; *Stop* ends it (running it again carries on where it
 can). Parts the running app only reads at start offer *Restart Prometheus*
 when done. One thing runs at a time.
 
-**Test answers on this computer** runs `tools/bench.py --quick`: the real
-questions from your logs through the real models, timed. When it's done,
-*Open the report* opens `logs/bench_<date>.md` — send that to whoever is
-tuning Prometheus.
+**Test answers on this computer** runs `tools/bench.py --quick` (about 20
+questions, a few minutes); **(all ~100)** runs every question — about an hour on
+a graphics card. The questions come from your logs and from every section
+(water, first aid, soap, shelters, crops, compass, circuits, Python, chat), plus
+a few nothing can answer, where it must say it doesn't know instead of making
+steps up. Each reply is checked for what it should mention and what it mustn't
+(copied instructions, file names, links, repeats); the risky ones (medicine,
+chemistry, water) also have their figures and safety claims checked against the
+passages they were given — the same check the chat runs. The report
+(`logs/bench_<date>.md`, *Open the report*) has every reply in full, a pass count
+per section, and **how it compares with the run before**: the same questions,
+how many pass now and then, which now pass, which now fail and why, and the
+speed — so a change of model or setting shows as better or worse instead of a
+feeling. `python tools/bench.py --section medical` runs one section.
 
 **Duplicate copies — can be deleted.** Under Library it lists books that are
 in the library more than once (the same file byte for byte, under any name,
@@ -2031,6 +2194,28 @@ nuts").
   any answer that names someone ("can John carry the water?") gets their whole
   card. Nobody named and nothing medical → nothing is added, so answers stay quick.
 
+**Skills bank.** Each card also keeps what the person can do: **certifications**
+(First Aid Level 2, Forklift License), **languages** (English (native), Spanish
+(fluent)), **tools** they can use (table saw, chainsaw, Excel), and **availability**,
+**clearance** and an **emergency contact**. Old cards simply show these empty. In
+the file and in Obsidian, certifications, languages and tools are lists and the
+other three plain text.
+
+- **Find someone**: the search box over the list — type "Spanish" and only the
+  people who speak it show, with what matched ("John — Spanish (fluent)").
+- **At a glance**: the top of each card lists their skills, certifications,
+  languages, tools and availability, one per line.
+- **Ask**: "who knows first aid?", "does anyone speak Spanish?", "who can use a
+  table saw?" are answered straight from the cards, and "what is Mary's
+  emergency contact?" reads the card. "Note that John speaks Irish", "note that
+  Mary is certified in first aid", "note that Tom can use a chainsaw" add to the
+  card, with Undo. Answers that need it are told who has the skill (or, when
+  nobody does, what the cards do list).
+- **You › Status › Team skills at a glance**: every skill, certification,
+  language and tool across the cards with how many people have it — "First Aid
+  (3 people), Spanish (2 people)" ("First Aid Level 2" counts as First Aid when
+  someone else's card says just First Aid; "(fluent)" and "(basic)" count as one).
+
 ### Rota
 
 You › **Rota** appears once there's a group (two or more people cards):
@@ -2375,8 +2560,8 @@ Both also run from the Dev Panel → Eval. Neither needs Ollama.
 
 ### Bench — real questions, real models
 ```bash
-python tools/bench.py             # ~20 questions, a few minutes
-python tools/bench.py --quick     # the 8 most telling ones
+python tools/bench.py             # all ~100 questions (an hour on a graphics card)
+python tools/bench.py --quick     # the ~20 most telling ones, a few minutes
 python tools/bench.py --think     # with "Think it through" on, to compare
 ```
 Asks a fixed set of real questions — from the owner's own logs: lye from wood

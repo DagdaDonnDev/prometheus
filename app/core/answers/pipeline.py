@@ -28,6 +28,7 @@ from typing import Dict, List, Optional
 
 from core.answers.intent_router import IntentRouter, RoutingPlan
 from core.ai.librarian import Facts, facts_block, loose_block, relevant, steps_block, subject_words
+from core.ai.reply_format import writes_code
 from core.library.figures import wants_picture
 from core.answers.tracer import short
 from core.answers.sufficiency_gate import SourceSufficiencyGate
@@ -86,9 +87,18 @@ def continue_note(reply: str) -> str:
     "go on": where the last reply stopped, in its own words, so the speaker
     picks up there — the bare instruction left a 1.7B model guessing what
     "it" was, with a page of library text in between.
+    Stopped inside a program: carry on the program, in a code block (owner,
+    2026-12-10: the snake script's "continue" came back as giant headings and
+    a list of facts about the game's history).
     """
     from core.ai.llm import CUT_SHORT_NOTE
+    from core.ai.reply_format import ends_in_code, last_code_lines
     text = (reply or "").replace(CUT_SHORT_NOTE.strip(), "").strip()
+    if ends_in_code(text):
+        return ("They said \"go on\": your last reply was cut off in the middle of the program. It ended with "
+                f"these lines:\n{last_code_lines(text)}\nWrite the REST of the program only, starting from the "
+                "line after those, inside one ```python block. Don't repeat lines already written, don't start "
+                "again, no history or facts — then one short line on how to run it.")
     lines = [l.strip() for l in text.splitlines() if l.strip()]
     if not lines:
         return CONTINUE_NOTE
@@ -103,6 +113,21 @@ FOLLOW_UP_NOTE = (
     "behind it, using the sources above. If the sources don't support something "
     "you said, say so plainly and correct it."
 )
+
+
+def _with_method(addendum: str, question: str, intent: str, tab_id: str, trace=None) -> str:
+    """
+    How to think this kind of question through, from the thinking guide
+    (core/answers/methods.py) — after the answer's own rules. Not on the medical
+    section: there the books' steps and the safety rules lead.
+    """
+    if tab_id == "medical":
+        return addendum
+    from core.answers.methods import method_note, shape
+    note = method_note(question, intent)
+    if trace is not None and note:
+        trace.method = shape(question, intent)
+    return (addendum + "\n\n" + note).strip() if note else addendum
 
 
 def previous_question(tab, current: str) -> str:
@@ -209,14 +234,15 @@ def picture_note(lines: List[str], asked: bool) -> str:
     """What the speaker is told about pictures under its reply."""
     if lines:
         captioned = any(" — " in l for l in lines)
-        return ("PICTURE shown under your reply (you CAN show pictures — never say you can't): "
+        return ("A picture is shown under your reply (you can show pictures — never say you can't): "
                 + "; ".join(lines) + ". Say in a few words that it's there"
                 + ("; describe it only by its caption above." if captioned else
                    " — you can't see it: say only what the library's words here say about the "
                    "thing, no colours or shapes they don't mention.")
                 + " No \"Source:\" line — sources are listed under your reply.")
     if asked:
-        return "PICTURE: your library has no picture of this — say so in a few words."
+        return ("They'd like to see a picture, and the library has none of this — say that in a few words of "
+                "your own.")
     return ""
 
 
@@ -257,6 +283,10 @@ class PreparedAnswer:
     # The passages the speaker was given (book and Wikipedia text) — a high-risk
     # answer is checked against them afterwards (core/answers/verify.py)
     passages:      List[str] = field(default_factory=list)
+    # The library fell short (core/library/gaps.py): why ("nothing", "no steps",
+    # "missing") and what to read about — the window records it once the answer is shown
+    gap:           str = ""
+    gap_topic:     str = ""
 
     @property
     def full_prompt(self) -> str:
@@ -591,6 +621,7 @@ class QueryPipeline:
         shown = [c[1] for c in on_subject if c[0] == "book"]
         wiki_shown = [c[2] for c in on_subject if c[0] == "wiki"]
 
+        no_steps = False
         # Step 7d: the librarian reads them and keeps only the facts that answer
         # the question; the speaker gets those instead of the passages
         if use_librarian and candidates and not subject_words(about):
@@ -621,6 +652,7 @@ class QueryPipeline:
                                             report=hows)
             shown = [c[1] for c in books]
             wiki_shown = []
+            no_steps = bool(hows) and all(h == "mention" for h in hows)
             if trace:
                 trace.librarian_text = "(not asked — a how-to: the steps are read from the books directly)"
                 trace.steps_from = "; ".join(f"{c[2]}: {h}" for c, h in zip(books, hows)) + (
@@ -645,6 +677,15 @@ class QueryPipeline:
                     # "NOT FOUND" from a 1.2B model is often wrong — the passages
                     # are on the subject, so the speaker reads them itself
                     knowledge_context = loose_block([(c[2], c[3]) for c in on_subject], user_input)
+
+        # Step 7d+: a gap in the library — named a subject and nothing was on it,
+        # or a how-to whose books only mention it (Study fills these when online)
+        gap = ""
+        if not continuing and not wants_recall(user_input) and subject_words(about):
+            if not on_subject:
+                gap = "nothing"
+            elif no_steps:
+                gap = "no steps"
 
         if trace and routing_plan.intent == Intent.PROCEDURE and not trace.steps_from:
             trace.steps_from = "no book passage on the subject — " + (
@@ -715,8 +756,10 @@ class QueryPipeline:
             user_context=context,
             knowledge_context=knowledge_context,
             confidence_note=confidence_note,
-            decision_addendum=(plan.system_addendum + "\n\n" + FOLLOW_UP_NOTE
-                               if follow_up else plan.system_addendum),
+            decision_addendum=_with_method(plan.system_addendum + "\n\n" + FOLLOW_UP_NOTE
+                                           if follow_up else plan.system_addendum,
+                                           about, "code" if writes_code(about) else routing_plan.intent.value,
+                                           tab.id, trace),
             llm_bounds=bounds,
         )
         turn_context = turn_context.strip()
@@ -744,7 +787,9 @@ class QueryPipeline:
             system_prompt=system_prompt,
             turn_context=turn_context,
             mode=plan.mode,
-            intent=routing_plan.intent.value,
+            # A program to write gets a program's room and a steady hand (core/ai/reply_format)
+            intent="code" if writes_code(about) and routing_plan.intent != Intent.EMERGENCY
+            else routing_plan.intent.value,
             sufficiency=verdict,
             status_text=status,
             clarify_text=clarify_text,
@@ -753,6 +798,8 @@ class QueryPipeline:
             source_links=self._source_links(sources),
             topic=about,
             passages=[c[3] for c in on_subject],
+            gap=gap,
+            gap_topic=about if gap else "",
         )
 
     def _pictures_for(self, about: str, images: List[str], lines: List[str], found=None):
@@ -914,6 +961,7 @@ class QueryPipeline:
         Step 4: if the message names something with a Wikipedia article
                 (a film, show, band, book, person), that article's opening
         """
+        gap_topic = ""                          # a named thing with no article (core/library/gaps)
         parts = [self.companion_personality()]
 
         name = (self.memory.data.get("user", {}) or {}).get("name")
@@ -983,6 +1031,9 @@ class QueryPipeline:
                           "still are.\n" if carried else "") + wiki_notes)
         elif not own and not passages and not origin:
             missing = self._not_in_library_note(subject)
+            if missing and not carried:
+                from core.library.wiki_lookup import asked_about
+                gap_topic = asked_about(subject) or ""
             if missing and carried:
                 missing = "If they're still on the same subject — " + missing
             if missing:
@@ -1004,6 +1055,8 @@ class QueryPipeline:
                 missing = self._not_in_library_note(user_input)
                 if missing:
                     parts.append(missing)
+                    from core.library.wiki_lookup import asked_about
+                    gap_topic = asked_about(user_input) or ""
         if passages:
             if progress:
                 progress("Checking the library")
@@ -1072,6 +1125,13 @@ class QueryPipeline:
         if diary:
             parts.append(diary)
 
+        # Step 4h: a question to think through (a number, something broken, a
+        # decision…) — the thinking guide's method for it (core/answers/methods.py)
+        from core.answers.methods import method_note
+        method = method_note(user_input, routing_plan.intent.value)
+        if method:
+            parts.append(method)
+
         # Step 5: how to sound right now — read from their message in code,
         # last in the prompt (a small model can't pick tone up on its own)
         from core.ai.tone import detect_tone
@@ -1097,6 +1157,8 @@ class QueryPipeline:
             # "go on", "what's her name again?" — about the last thing they asked
             topic=(question if subject_words(user_input) and not leans_on_last(user_input)
                    else f"{previous_question(tab, user_input) if tab else ''} {user_input}".strip()),
+            gap="missing" if gap_topic else "",
+            gap_topic=gap_topic,
         )
 
     @staticmethod

@@ -6,6 +6,11 @@ allergies, conditions, medications, blood type, carrying capacity, notes. Every
 change is saved on its own (a moment after you stop typing) to the person's
 file, memory/people/<Name>.md, which Obsidian also gets (core/you/people.py).
 Lists (skills, allergies …) are written with commas between.
+
+The skills bank (owner's spec, 2026-12-11): certifications, languages, tools,
+availability, clearance and emergency contact on each card; a search box over
+the list ("Spanish" shows only the people who speak it, with what matched); and
+"At a glance" at the top of the card — what they can do, in plain lines.
 """
 
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -17,9 +22,22 @@ from core.you.people import FIELDS, LIST_FIELDS, People, Person
 from ui import icons, theme
 
 BLOOD_TYPES = ["", "O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"]
+# An icon beside each field (Lucide)
+FIELD_ICONS = {
+    "relation": "users-round", "skills": "hammer", "certifications": "award", "languages": "languages",
+    "tools": "wrench", "allergies": "triangle-alert", "conditions": "heart-pulse", "medications": "pill",
+    "blood type": "droplet", "carrying capacity": "backpack", "availability": "clock", "clearance": "shield",
+    "emergency contact": "phone",
+}
 HINTS = {
     "relation": "brother, friend, neighbour…",
     "skills": "first aid, carpentry, hunting — commas between",
+    "certifications": "First Aid Level 2, Forklift License — commas between",
+    "languages": "English (native), Spanish (fluent), Irish (basic) — commas between",
+    "tools": "table saw, chainsaw, Excel, Python — commas between",
+    "availability": "weekdays 9-5, on call, away until Friday",
+    "clearance": "Level 1, Admin, None",
+    "emergency contact": "name and phone number",
     "allergies": "penicillin, nuts — commas between",
     "conditions": "asthma, diabetes — commas between",
     "medications": "insulin, salbutamol — commas between",
@@ -62,6 +80,13 @@ class PeoplePage(QWidget):
         theme.fix_height(self._add, "action")
         self._add.clicked.connect(self._add_person)
         left.addWidget(self._add)
+        # Who knows X? — filters the list by name, skill, certification, language or tool
+        self._search = QLineEdit()
+        self._search.setPlaceholderText("Find a skill, language… (e.g. Spanish)")
+        self._search.setClearButtonEnabled(True)
+        self._search.addAction(icons.icon("search"), QLineEdit.LeadingPosition)
+        self._search.textChanged.connect(lambda *_: self.refresh())
+        left.addWidget(self._search)
         self._list = QListWidget()
         self._list.setMinimumWidth(200)
         self._list.setMaximumWidth(260)
@@ -80,6 +105,12 @@ class PeoplePage(QWidget):
         form = QFormLayout(self._card)
         form.setContentsMargins(16, 14, 16, 14)
         form.setSpacing(10)
+        # At a glance: what they can do, in plain lines (not editable; the fields below are)
+        self._glance = QLabel("")
+        self._glance.setObjectName("infoValue")
+        self._glance.setWordWrap(True)
+        self._glance.setTextFormat(Qt.RichText)
+        form.addRow(self._glance)
         self._name = QLineEdit()
         form.addRow("Name", self._name)
         self._fields = {}
@@ -94,7 +125,7 @@ class PeoplePage(QWidget):
                 box.setPlaceholderText(HINTS.get(key, ""))
                 box.textEdited.connect(self._soon)
             self._fields[key] = box
-            form.addRow(label, box)
+            form.addRow(self._label(label, FIELD_ICONS.get(key)), box)
         self._notes = QPlainTextEdit()
         self._notes.setPlaceholderText("Anything else — a bad knee, how they sleep, who to tell if…")
         self._notes.setFixedHeight(120)
@@ -127,25 +158,51 @@ class PeoplePage(QWidget):
         theme.fit_controls(self)                       # field heights (set in code, not the style sheet)
         self.refresh()
 
+    @staticmethod
+    def _label(text: str, icon: str = None) -> QWidget:
+        """A field's label with its icon in front."""
+        row = QWidget()
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(theme.GAP)
+        if icon:
+            mark = QLabel()
+            icons.label(mark, icon)
+            lay.addWidget(mark)
+        lay.addWidget(QLabel(text))
+        lay.addStretch()
+        return row
+
     # ── Showing ─────────────────────────────────────────────────────────────
 
     def refresh(self, select: str = ""):
-        """Re-read the cards (Obsidian or the AI may have changed them)."""
+        """Re-read the cards (Obsidian or the AI may have changed them); the search box filters them."""
         select = select or self._current
+        query = self._search.text().strip() if hasattr(self, "_search") else ""
         self._list.blockSignals(True)
         self._list.clear()
-        people = self.people.all()
-        for p in people:
-            item = QListWidgetItem(icons.icon("user-round"), p.name)
+        everyone = self.people.all()
+        people = []
+        for p in everyone:
+            found = self.people.skill_matches(p, query) if query else []
+            if query and not found and query.lower() not in p.name.lower():
+                continue
+            people.append(p)
+            words = p.name + (f" — {', '.join(found)}" if found else "")
+            item = QListWidgetItem(icons.icon("user-round"), words)
             item.setData(Qt.UserRole, p.name)
             if p.get("relation"):
                 item.setToolTip(p.get("relation"))
             self._list.addItem(item)
+        if query and not people:
+            none = QListWidgetItem(f"Nobody's card lists \"{query}\"")
+            none.setFlags(Qt.NoItemFlags)
+            self._list.addItem(none)
         self._list.blockSignals(False)
-        self._empty.setVisible(not people)
+        self._empty.setVisible(not everyone)
         self._card.setVisible(bool(people))
         if not people:
-            self._current = ""
+            self._current = "" if not everyone else self._current
             return
         row = next((i for i, p in enumerate(people) if p.name.lower() == select.lower()), 0)
         self._list.setCurrentRow(row)
@@ -171,7 +228,21 @@ class PeoplePage(QWidget):
                 box.setText(value)
         self._notes.setPlainText(person.notes)
         self._saved.setText("")
+        self._show_glance(person)
         self._loading = False
+
+    def _show_glance(self, person: Person):
+        """What they can do, one plain line per kind (no coloured tags — bullets)."""
+        import html
+        rows = []
+        for key, label in (("skills", "Skills"), ("certifications", "Certifications"), ("languages", "Languages"),
+                           ("tools", "Tools"), ("availability", "Availability")):
+            value = person.get(key)
+            if value:
+                items = value if isinstance(value, list) else [value]
+                rows.append(f"<b>{label}</b><br>" + "<br>".join("&nbsp;•&nbsp;" + html.escape(str(v)) for v in items))
+        self._glance.setText("<br>".join(rows) if rows else "Nothing on what they can do yet — add skills, "
+                                                             "certifications, languages or tools below.")
 
     # ── Changing ────────────────────────────────────────────────────────────
 
@@ -204,6 +275,7 @@ class PeoplePage(QWidget):
         renamed = name != self._current
         self._current = name
         self._saved.setText("Saved")
+        self._show_glance(person)
         if renamed:
             self.refresh(name)
         self.changed.emit()

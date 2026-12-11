@@ -422,13 +422,34 @@ def storage(root: Path, report: Report):
 # ── Step 7 ──────────────────────────────────────────────────────────────────
 
 def check_items(root: Path) -> List[Item]:
-    """The answer test (tools/bench.py): real questions through the real models."""
-    reports = sorted((root / "logs").glob("bench_*.md")) if (root / "logs").is_dir() else []
-    last = reports[-1].stem.replace("bench_", "").replace("_", " ") if reports else ""
-    return [Item("Check", "Test answers on this computer", OK if reports else MISSING,
-                 (f"last run {last}" if last else "not run yet")
-                 + " — asks the real questions from your logs with the real models and writes a report",
-                 Job("Run the test", ["tools/bench.py", "--quick"], restart=False, long="a few minutes"))]
+    """
+    The answer test (tools/bench.py): real questions through the real models.
+    Quick (~20) or all (~100); each run is compared with the one before.
+    """
+    logs = root / "logs"
+    runs = sorted(logs.glob("bench_*.json")) if logs.is_dir() else []
+    reports = sorted(logs.glob("bench_*.md")) if logs.is_dir() else []
+    last = ""
+    if runs:
+        try:
+            data = json.loads(runs[-1].read_text(encoding="utf-8"))
+            rows = data.get("rows", [])
+            ok = sum(1 for r in rows if not r.get("problems"))
+            when = runs[-1].stem.replace("bench_", "").replace("_", " ")[:16]
+            last = f"last run {when}: {ok} of {len(rows)} passed"
+        except (OSError, ValueError):
+            last = ""
+    elif reports:
+        last = "last run " + reports[-1].stem.replace("bench_", "").replace("_", " ")
+    what = " — asks real questions with the real models, checks the risky answers' figures against the " \
+           "books, and compares with the run before"
+    return [Item("Check", "Test answers on this computer (quick)", OK if reports else MISSING,
+                 (last or "not run yet") + what,
+                 Job("Run the quick test", ["tools/bench.py", "--quick"], restart=False, long="a few minutes")),
+            Item("Check", "Test answers on this computer (all ~100)", OPTIONAL,
+                 "every section's everyday questions, plus ones nothing can answer (it must say so)",
+                 Job("Run the full test", ["tools/bench.py"], restart=False,
+                     long="about an hour on a graphics card, several on a processor"))]
 
 
 def scan(root: Path = PROJECT_DIR, point=None, whisper_size: str = "tiny", sizes: bool = True) -> Report:

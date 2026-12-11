@@ -96,6 +96,7 @@ class QueryTrace:
     recall:         str = ""        # earlier lines of the chat sent with the question
     tools:          list = field(default_factory=list)   # app tools the speaker used ("name: result")
     unchecked:      list = field(default_factory=list)   # high-risk lines its books don't back up
+    method:         str = ""     # the thinking guide's heading given with the question (core/answers/methods)
     librarian_stats: str = ""       # its load / read / write times
     search_ms:      int = 0         # the library search (meaning + words)
     response_text:  str = ""        # the reply the person got

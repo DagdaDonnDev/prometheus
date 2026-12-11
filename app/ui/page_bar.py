@@ -117,6 +117,27 @@ class PageBar(QFrame):
         self._groups.append(group)
         self._apply_fold()
 
+    def set_group(self, name: str, heading: str, items, mode: str = "one"):
+        """A group that changes (Tools › Your tools): the old one out, this one in (none if no items)."""
+        for w in self.__dict__.setdefault("_named", {}).pop(name, []):
+            for key, (b, _, _) in list(self._items.items()):
+                if b is w:
+                    del self._items[key]
+            for pair in list(self._headings):
+                if w in pair:
+                    self._headings.remove(pair)
+            self._lay.removeWidget(w)
+            w.hide()
+            w.setParent(None)
+            w.deleteLater()
+        if not items:
+            return
+        before = {self._lay.itemAt(i).widget() for i in range(self._lay.count())}
+        self.add_group(heading, items, mode)
+        self._named[name] = [self._lay.itemAt(i).widget() for i in range(self._lay.count())
+                             if self._lay.itemAt(i).widget() is not None
+                             and self._lay.itemAt(i).widget() not in before]
+
     # ── Changing ───────────────────────────────────────────────────────────
 
     def set_checked(self, key: str, on: bool = True):
@@ -126,6 +147,18 @@ class PageBar(QFrame):
             b.blockSignals(True)
             b.setChecked(on)
             b.blockSignals(False)
+
+    def only(self, key: str):
+        """This item chosen and every other pick-one item not (across groups)."""
+        for group in self._groups:
+            if not group.exclusive():
+                continue
+            group.setExclusive(False)
+            for b in group.buttons():
+                b.blockSignals(True)
+                b.setChecked(b is self.button(key))
+                b.blockSignals(False)
+            group.setExclusive(True)
 
     def checked(self) -> str:
         """The item picked in a pick-one group ("" if none)."""

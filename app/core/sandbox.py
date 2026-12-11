@@ -245,7 +245,13 @@ RUNNER = r'''
 import builtins, os, sys, io
 
 HERE = os.path.realpath(os.getcwd())
-ALLOWED = set(%(allowed)r)
+WRITE_ANY = %(write_any)r          # an app (core/apps.py): any file in its own folder
+# Helper modules the allowed ones load for themselves (datetime.strptime imports _strptime
+# through the code's own __import__ — refused, every date parse failed). Not importable by
+# name from an app: the static check (core/apps.check_code) only knows the public list.
+ALLOWED = set(%(allowed)r) | {"_strptime", "_datetime", "_pydatetime", "_decimal", "_pydecimal", "_json",
+                             "_csv", "_heapq", "_bisect", "_random", "_statistics", "_collections_abc",
+                             "_sqlite3", "_locale", "locale", "encodings", "unicodedata", "_string"}
 NETWORK = set(%(network)r)
 HEAVY = %(heavy)r
 CODE = open("code.py", encoding="utf-8").read()
@@ -300,9 +306,9 @@ def _guard(event, args):
         writing = (mode and any(c in mode for c in "wax+")) or (flags or 0) & (os.O_WRONLY | os.O_RDWR | os.O_CREAT)
         if _inside(where, HERE):
             name = os.path.basename(where)
-            if writing and not name.startswith("output"):
+            if writing and not (WRITE_ANY or name.startswith("output")):
                 raise PermissionError("Only output files (output.csv, output.json, output.txt) can be written.")
-            if name in ("code.py", "sandbox_runner.py"):
+            if name in ("code.py", "sandbox_runner.py", "tool.py", "meta.json"):
                 raise PermissionError("That file isn't for the code to open.")
             return
         if writing or not any(_inside(where, r) for r in READ_ROOTS):
@@ -349,7 +355,11 @@ for name in ("exec", "eval", "compile", "breakpoint", "input", "exit", "quit", "
 safe["__import__"] = _import
 
 # Step 4: run it
-try:
+%(tail)s'''
+
+
+# Step 4 for a one-off run: the code, once
+CODE_TAIL = r'''try:
     exec(compile(CODE, "your code", "exec"), {"__name__": "__sandbox__", "__builtins__": safe})
 except SystemExit:
     pass
@@ -365,8 +375,10 @@ except BaseException:
 '''
 
 
-def runner_source() -> str:
-    return RUNNER % {"allowed": ALLOWED, "network": sorted(NETWORK), "heavy": HEAVY}
+def runner_source(allowed=None, tail: str = None, write_any: bool = False) -> str:
+    """The runner: the guards, then `tail` (a one-off run, or an app's loop — core/apps.py)."""
+    return RUNNER % {"allowed": sorted(allowed or ALLOWED), "network": sorted(NETWORK), "heavy": HEAVY,
+                     "write_any": bool(write_any), "tail": tail if tail is not None else CODE_TAIL}
 
 
 # ── Running it ───────────────────────────────────────────────────────────────

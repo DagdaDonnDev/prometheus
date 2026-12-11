@@ -167,7 +167,8 @@ class MessageBubble(QFrame):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 8, 12, 8)
 
-        self._label = QLabel(content)
+        self._raw = content                    # the text as written (a reply is shown tidied: for_display)
+        self._label = QLabel(self._shown(content))
         self._label.setWordWrap(True)
         self._label.setTextInteractionFlags(
             Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard
@@ -239,15 +240,24 @@ class MessageBubble(QFrame):
         # inside it. A minimum width alone cut long messages off at the edge.
         self.setFixedWidth(min(longest + 6, inner) + 28)
 
+    def _shown(self, text: str) -> str:
+        # Replies: code without ``` marks is fenced, "# lines" outside code aren't
+        # giant headings (owner's snake script, 2026-12-10). Yours: as typed.
+        if self.role != "assistant":
+            return text
+        from core.ai.reply_format import for_display
+        return for_display(text)
+
     def append_text(self, text: str):
-        current = self._label.text()
-        self._label.setText(current + text)
+        self._raw += text
+        self._label.setText(self._shown(self._raw))
 
     def set_text(self, text: str):
-        self._label.setText(text)
+        self._raw = text
+        self._label.setText(self._shown(text))
 
     def get_text(self) -> str:
-        return self._label.text()
+        return self._raw
 
 
 class ChatView(QWidget):

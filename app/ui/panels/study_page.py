@@ -12,11 +12,13 @@ Step 2: a thread reads and writes notes (StudyWorker); the page shows what
 Step 3: when it ends, the notes are added to the library (tools/ingest.py
         --source study, its own process) so searches and answers find them
 Step 4: "Studied so far": each topic with its notes, Study more, Open the notes
+Gaps: "Questions it couldn't answer" (core/library/gaps.py) — filled by itself
+      when online (the window's GapFiller), or Fill now
 """
 
 from PySide6.QtCore import QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from core.library import study
@@ -160,10 +162,13 @@ class ChooseMeaning(QDialog):
 class StudyPage(QWidget):
     studied = Signal(int)                      # notes added to the library
     forgotten = Signal(int)                    # notes deleted (their passages leave the library)
+    gaps_changed = Signal()                    # a gap removed / the switch changed
 
-    def __init__(self, llm=None, config=None, ai_ready=lambda: True, vault=lambda: None, parent=None):
+    def __init__(self, llm=None, config=None, ai_ready=lambda: True, vault=lambda: None, parent=None,
+                 filler=None, fill_now=None):
         super().__init__(parent)
         self.llm, self.config, self._ai_ready, self._vault = llm, config, ai_ready, vault
+        self._filler_of, self._fill_now = filler, fill_now
         self._worker = None
         self._minutes = 30
         self._elapsed = 0
@@ -250,6 +255,35 @@ class StudyPage(QWidget):
         self._indexer.line.connect(lambda t: self._now.setText(t))
         self._indexer.done.connect(self._indexed)
 
+        # Gaps: the questions it couldn't answer, read up on when online
+        self._gaps_card = QFrame()
+        self._gaps_card.setObjectName("card")
+        gv = QVBoxLayout(self._gaps_card)
+        gv.setContentsMargins(14, 12, 14, 12)
+        gv.setSpacing(8)
+        top = QHBoxLayout()
+        top.addWidget(icons.heading("Questions it couldn't answer", "circle-help", "title"))
+        top.addStretch()
+        self._fill_btn = QPushButton("Fill now")
+        icons.put(self._fill_btn, "graduation-cap")
+        self._fill_btn.clicked.connect(self._fill_clicked)
+        top.addWidget(self._fill_btn)
+        gv.addLayout(top)
+        self._auto = QCheckBox("Read up on these by itself when online and nobody's chatting")
+        self._auto.setChecked(bool(getattr(config, "fill_gaps", True)))
+        self._auto.toggled.connect(self._auto_toggled)
+        gv.addWidget(self._auto)
+        self._gap_rows = QVBoxLayout()
+        self._gap_rows.setSpacing(4)
+        gv.addLayout(self._gap_rows)
+        self._gap_line = QLabel("")
+        self._gap_line.setObjectName("infoLabel")
+        self._gap_line.setWordWrap(True)
+        self._gap_line.hide()
+        gv.addWidget(self._gap_line)
+        theme.fit_controls(self._gaps_card)
+        outer.addWidget(self._gaps_card)
+
         # Step 4
         head = QLabel("Studied so far")
         head.setObjectName("groupHeading")
@@ -264,6 +298,7 @@ class StudyPage(QWidget):
         scroll.setWidget(holder)
         outer.addWidget(scroll, 1)
         self.refresh()
+        self.show_gaps()
 
     # ── Step 1–2 ───────────────────────────────────────────────────────────
 
@@ -280,6 +315,10 @@ class StudyPage(QWidget):
         topic = (topic or self._topic.text()).strip()
         subjects = study.split_topics(topic)
         if not subjects or self._worker is not None or self._indexer.running():
+            return
+        if self._filling():
+            self._show_line("It's reading up on the questions it couldn't answer — a minute, or press Start again "
+                            "after it finishes.")
             return
         if not self._ai_ready():
             self._show_line("The AI isn't running yet — study needs it to write the notes.")
@@ -496,9 +535,97 @@ class StudyPage(QWidget):
             self._list.addWidget(holder)
         self._list.addStretch()
 
+    # ── Gaps ───────────────────────────────────────────────────────────────
+
+    def busy(self) -> bool:
+        return self._busy()
+
+    def show_gaps(self):
+        """The open gaps (most asked first) and the last few filled."""
+        from core.library.gaps import Gaps
+        while self._gap_rows.count():
+            item = self._gap_rows.takeAt(0)
+            w = item.widget()
+            if w:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        g = Gaps()
+        waiting = g.open()
+        done = sorted([x for x in g.all() if x.status != "open"], key=lambda x: x.last, reverse=True)[:3]
+        if not waiting and not done:
+            none = QLabel("None yet. When a question finds nothing in the library, it's listed here and read "
+                          "up on the next time this computer is online.")
+            none.setObjectName("hint")
+            none.setWordWrap(True)
+            self._gap_rows.addWidget(none)
+        for gap in waiting[:12]:
+            self._gap_rows.addWidget(self._gap_row(gap))
+        if len(waiting) > 12:
+            more = QLabel(f"…and {len(waiting) - 12} more")
+            more.setObjectName("hint")
+            self._gap_rows.addWidget(more)
+        for gap in done:
+            word = "Answered by its notes now" if gap.status == "filled" else "Not found online either"
+            line = QLabel(f"{gap.topic} — {word}")
+            line.setObjectName("hint")
+            line.setWordWrap(True)
+            self._gap_rows.addWidget(line)
+        self._fill_btn.setEnabled(bool(waiting))
+
+    def _gap_row(self, gap) -> QWidget:
+        row = QFrame()
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(0, 0, 0, 0)
+        words = QLabel(f"<b>{gap.topic}</b><br>{gap.words()} · asked {gap.asked} time"
+                       f"{'s' if gap.asked != 1 else ''}" + (f" · looked {gap.tries}×" if gap.tries else ""))
+        words.setWordWrap(True)
+        words.setToolTip(gap.question)
+        lay.addWidget(words, 1)
+        drop = QPushButton()
+        icons.put(drop, "x", tip="Take it off the list")
+        theme.fix_square(drop, "row")
+        drop.clicked.connect(lambda _=False, t=gap.topic: self._drop_gap(t))
+        lay.addWidget(drop)
+        return row
+
+    def _drop_gap(self, topic: str):
+        from core.library.gaps import Gaps
+        Gaps().remove(topic)
+        self.show_gaps()
+        self.gaps_changed.emit()
+
+    def _auto_toggled(self, on: bool):
+        if self.config is not None:
+            self.config.fill_gaps = bool(on)
+            try:
+                self.config.save()
+            except Exception:
+                pass
+
+    def _fill_clicked(self):
+        if self._busy():
+            self.show_gap_line("Wait for the study that's running to finish first.")
+            return
+        if not self._ai_ready():
+            self.show_gap_line("The AI isn't running yet — it needs it to write the notes.")
+            return
+        if self._fill_now is None or not self._fill_now():
+            self.show_gap_line("Already reading up on them.")
+            return
+        self.show_gap_line("Checking the connection…")
+
+    def show_gap_line(self, text: str):
+        self._gap_line.setText(text)
+        self._gap_line.show()
+
     def _busy(self) -> bool:
         return (self._worker is not None or self._indexer.running()
-                or getattr(self, "_tester", None) is not None)
+                or getattr(self, "_tester", None) is not None or self._filling())
+
+    def _filling(self) -> bool:
+        """The window is reading up on gaps (one study at a time)."""
+        return bool(self._filler_of) and self._filler_of().busy()
 
     def _forget(self, topic):
         """

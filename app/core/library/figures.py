@@ -256,8 +256,12 @@ def figure_pages(domain: str, source: str, kb: Path = Path("knowledge_base")) ->
 PICTURE_REQUEST = re.compile(
     r"\b(picture|pictures|image|images|photo|photos|photograph|diagram|diagrams|illustration|"
     r"drawing|sketch|show me|what does .{1,40} look like|what do .{1,40} look like|"
-    r"how (do|can|would|could|should) (i|you|we) (identify|recognise|recognize|spot|tell)|"
-    r"how to (identify|recognise|recognize|spot|tell))\b", re.I)
+    r"how (do|can|would|could|should) (i|you|we) (identify|recognise|recognize|spot)|"
+    r"how to (identify|recognise|recognize|spot)|"
+    # "tell" only for telling things apart by looking — not "tell if a storm is coming" (bench, 2026-12-10)
+    r"tell (?:\w+\s+){0,7}apart|tell (?:the )?difference|"
+    r"tell (?:which|what|if) (?:\w+\s+){0,3}(?:plant|mushroom|tree|berry|berries|snake|spider|insect|animal|"
+    r"bird|track|fungus|fungi|leaf|leaves|flower|seed) )\b", re.I)
 
 
 def wants_picture(query: str) -> bool:

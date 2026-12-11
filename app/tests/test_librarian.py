@@ -305,7 +305,7 @@ class TestFromTheLog1110(unittest.TestCase):
     def test_picture_request_says_whether_one_is_shown(self):
         self.llm.facts = "NOT FOUND"
         out = self.prepare("can you show me a picture of hemlock for reference", "survival")
-        self.assertIn("PICTURE:", out.full_prompt)
+        self.assertIn("library has none of this", out.full_prompt)
 
     def test_follow_up_without_a_subject_still_gets_the_request(self):
         tab = self.tabs.get_tab("survival")

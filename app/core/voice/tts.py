@@ -517,8 +517,34 @@ class TTSEngine:
         if voice:
             self._active_voice = voice
             self.config.tts_voice = name
+            self._ensure_running()
             return True
         return False
+
+    def refresh(self):
+        """
+        Settings changed: speech on or off, the voice, Piper found since —
+        all take effect now. (Owner, 2026-12-10: "i have to close and reopen
+        the app to get tts to work" — switching speech on in Settings only
+        changed the saved setting; the engine read it once, at start.)
+        """
+        self.enabled = bool(getattr(self.config, "voice_enabled", True))
+        if not self.available:
+            self.voice_manager = VoiceManager()          # installed since (Settings › This copy)
+            self._piper = _PiperProcess(self.voice_manager)
+            self.available = self.voice_manager.piper_available()
+        wanted = getattr(self.config, "tts_voice", "")
+        if not self._active_voice or (wanted and self._active_voice.name != wanted):
+            self._active_voice = self._resolve_voice(wanted)
+        if not self.enabled:
+            self.stop()
+        self._ensure_running()
+
+    def _ensure_running(self):
+        """Start the synth and player threads if speech can work and they aren't running."""
+        alive = self._worker_thread is not None and self._worker_thread.is_alive()
+        if self.available and self.enabled and self._active_voice and not alive:
+            self._start_worker()
 
     def current_voice_name(self) -> str:
         return self._active_voice.name if self._active_voice else "None"
@@ -572,9 +598,7 @@ class TTSEngine:
 
     def set_enabled(self, enabled: bool):
         self.enabled = enabled
-        if enabled and self.available and self._active_voice \
-                and not self._worker_thread:
-            self._start_worker()
+        self._ensure_running()
 
     def shutdown(self):
         self._stop_event.set()

@@ -23,6 +23,7 @@ INTENT_TEMPERATURE = {
     "discuss":    0.80,   # Conversational, varied
     "reflect":    0.85,   # Warm, personal, never robotic
     "crisis":     0.40,   # Calm and steady — not robotic, not loose
+    "code":       0.20,   # A program to write: exact, not inventive (core/ai/reply_format.writes_code)
     # Chat tab, by the tone read from their message (core/ai/tone.py)
     "chat_annoyed": 0.35,  # stick to the point, no flourishes
     "chat_low":     0.50,
@@ -36,6 +37,8 @@ DEFAULT_TEMPERATURE = 0.65
 # Step-by-step and explaining answers need room: 300 tokens cut instructions
 # off mid-step. Chat stays short (and quick).
 LONG_INTENTS = {"procedure", "plan", "explain", "diagnose", "assess", "identify", "emergency"}
+# A whole program needs room: the owner's snake script stopped half way at 650
+CODE_TOKENS, CODE_TOKENS_LOW = 1600, 900
 THINK_TOKENS = 1200          # room for the reasoning before the answer
 CUT_SHORT_NOTE = "\n\n*(That's where I had to stop — say \"go on\" for the rest.)*"
 
@@ -599,6 +602,8 @@ class LLMEngine:
         shorter in low-power mode (each word costs more on a processor)."""
         base = int(getattr(self.config, "max_tokens", 300) or 300)
         low = getattr(self.config, "low_power_active", False)
+        if intent == "code":
+            return CODE_TOKENS_LOW if low else max(base, CODE_TOKENS)
         if intent in LONG_INTENTS:
             return min(max(base, 650), 450) if low else max(base, 650)
         return min(base, 220) if low else base

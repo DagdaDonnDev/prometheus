@@ -873,7 +873,8 @@ def _configured_models() -> List[str]:
         from core.app.config import CONFIG_PATH
         data = json.loads(Path(CONFIG_PATH).read_text(encoding="utf-8"))
         names = {data.get("speaker_model") or SPEAKER_MODEL,
-                 data.get("librarian_model") or DEFAULT_MODEL}
+                 data.get("librarian_model") or DEFAULT_MODEL,
+                 data.get("app_model") or ""}
         return sorted(n for n in names if n)
     except Exception:
         return [SPEAKER_MODEL, DEFAULT_MODEL]

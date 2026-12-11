@@ -12,6 +12,8 @@ Step 2: cards in two columns —
           Battery         how much is left, charging or not, low power mode
           Waypoints       the nearest one, and your trail
           Journal         the newest entry
+          Team skills     every skill, certification, language and tool on the people cards, with
+                          how many people have it (the skills bank)
 Step 3: refreshed when shown, and every minute while it stays open
 """
 
@@ -94,7 +96,8 @@ class StatusPage(QWidget):
                 ("where", "Where you are", "map-pin"), ("light", "Daylight", "sunrise"),
                 ("today", "Today here", "cloud-sun"), ("water", "Water", "droplet"),
                 ("priorities", "Your priorities", "list-checks"), ("battery", "Battery", "battery"),
-                ("waypoints", "Waypoints", "flag"), ("journal", "Journal", "notebook-pen"))):
+                ("waypoints", "Waypoints", "flag"), ("journal", "Journal", "notebook-pen"),
+                ("team", "Team skills at a glance", "award"))):
             card = _Card(title, icon)
             self.cards[key] = card
             grid.addWidget(card, i // 2, i % 2)
@@ -145,6 +148,28 @@ class StatusPage(QWidget):
         self._battery()
         self._waypoints(here)
         self._journal()
+        self._team()
+
+    def _team(self):
+        """Every skill, certification, language and tool on the people cards, with how many have it."""
+        from core.you.people import People
+        card = self.cards["team"]
+        try:
+            people = People()
+            skills = people.team_skills()
+            count = people.count()
+        except Exception:
+            skills, count = [], 0
+        if not count:
+            card.set("", "No people cards yet — You › People.")
+            return
+        if not skills:
+            card.set("", f"{count} card{'s' if count != 1 else ''}, none with skills yet — add them on You › People.")
+            return
+        top = skills[:10]
+        lines = "\n".join(f"{name} ({n} {'person' if n == 1 else 'people'})" for name, n in top)
+        more = len(skills) - len(top)
+        card.set("", lines + (f"\n…and {more} more" if more > 0 else ""))
 
     def _journal(self):
         """The newest journal entry (You › Journal)."""

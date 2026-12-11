@@ -408,6 +408,11 @@ class SettingsForms:
         self._companion_model = QComboBox()       # the librarian
         form.addRow("Librarian (reads the library):", self._companion_model)
 
+        # The model that writes apps (core/apps.py) — "" = the speaker. A coding model writes
+        # them better (qwen2.5-coder:7b passed a supplies tracker the 4B general model couldn't)
+        self._app_model = QComboBox()
+        form.addRow("Writes apps:", self._app_model)
+
         self._two_models = QCheckBox("Use the librarian (the speaker only states facts it found)")
         self._two_models.setChecked(self.config.two_models)
         self._two_models.toggled.connect(self._companion_model.setEnabled)
@@ -597,6 +602,23 @@ class SettingsForms:
                 box.setCurrentIndex(box.count() - 1)
             box.setEnabled(box.count() > 0)
             box.blockSignals(False)
+        # Apps: the speaker unless another model is chosen
+        want = getattr(self.config, "app_model", "") if not hasattr(self, "_app_model_set") else \
+            (self._app_model.currentData() or "")
+        self._app_model_set = True
+        self._app_model.blockSignals(True)
+        self._app_model.clear()
+        self._app_model.addItem("The speaker", "")
+        for m in installed:
+            self._app_model.addItem(m, m)
+        if want:
+            match = next((m for m in installed if _L._has_model([m], want)), None)
+            if match:
+                self._app_model.setCurrentIndex(self._app_model.findData(match))
+            else:
+                self._app_model.addItem(f"{want}  ({'checking…' if checking else 'not installed'})", want)
+                self._app_model.setCurrentIndex(self._app_model.count() - 1)
+        self._app_model.blockSignals(False)
 
     def _refresh_speakers(self):
         """The speaker list read again; the chosen one stays chosen if it's still there."""
@@ -812,6 +834,7 @@ class SettingsForms:
         self.config.speaker_model   = speaker
         self.config.librarian_model = (self._companion_model.currentData()
                                        or self.config.librarian_model).strip()
+        self.config.app_model       = (self._app_model.currentData() or "").strip()
         self.config.two_models      = self._two_models.isChecked()
         self.config.power_mode      = self._power.currentData() or "auto"
         self.config.think_hard      = self._think.isChecked()

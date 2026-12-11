@@ -63,9 +63,12 @@ READ = [
     _fn("what_to_plant", "What can be sown or planted outside (or started indoors) this month where they are."),
     _fn("search_journal", "Search their journal: what happened, when and where.",
         {"query": _s("what to look for, e.g. water, the old mill")}, ["query"]),
-    _fn("person_card", "Read a person's card in their group: relation, skills, allergies, conditions, medications, "
-                       "blood type, carrying capacity, notes.",
+    _fn("person_card", "Read a person's card in their group: relation, skills, certifications, languages, tools, "
+                       "allergies, conditions, medications, blood type, carrying capacity, availability, clearance, "
+                       "emergency contact, notes.",
         {"name": _s("the person's name")}, ["name"]),
+    _fn("who_knows", "Who in their group has a skill, certification, language or tool (from the people cards).",
+        {"skill": _s("what to look for, e.g. first aid, Spanish, welding, chainsaw")}, ["skill"]),
     _fn("study_notes", "The notes you wrote while studying a subject (theory, formulas, examples, pitfalls).",
         {"question": _s("what you need from them")}, ["question"]),
 ]
@@ -132,7 +135,7 @@ LABELS = {
     "nearest_water": "Looked at the map", "height_here": "Looked at the map", "find_place": "Looked at the map",
     "sun_and_daylight": "Checked the sun", "moon": "Checked the moon", "night_sky": "Checked the night sky",
     "weather_here": "Checked the weather", "what_to_plant": "Checked the planting calendar",
-    "search_journal": "Read your journal", "person_card": "Read a card", "study_notes": "Read its study notes",
+    "search_journal": "Read your journal", "person_card": "Read a card", "who_knows": "Checked the people cards", "study_notes": "Read its study notes",
     "run_python": "Ran a program", "note_on_person": "Saved to a card", "add_journal_entry": "Wrote in your journal",
     "save_waypoint": "Saved a waypoint",
 }
@@ -310,6 +313,16 @@ def _person(a, ctx):
     return p.to_text()
 
 
+def _who_knows(a, ctx):
+    if ctx.people is None or not ctx.people.count():
+        return "No people cards."
+    skill = str(a.get("skill", "")).strip()
+    found = [(p, ctx.people.skill_matches(p, skill)) for p in ctx.people.all()]
+    found = [f"{p.name}: {', '.join(m)}" for p, m in found if m]
+    return ("; ".join(found) if found else f"Nobody's card lists {skill}. Cards list: " +
+            "; ".join(f"{p.name}: {p.skill_words() or 'nothing yet'}" for p in ctx.people.all()))
+
+
 def _study(a, ctx):
     from core.library import study
     return study.notes_context(str(a.get("question", "")), limit=2, words=220) or "No study notes on that."
@@ -355,7 +368,7 @@ def _waypoint(a, ctx):
 _TOOLS = {
     "calculate": _calculate, "convert_units": _convert, "distance_to": _distance, "nearest_water": _water,
     "height_here": _height, "find_place": _find, "sun_and_daylight": _sun, "moon": _moon, "night_sky": _sky,
-    "weather_here": _weather, "what_to_plant": _plant, "search_journal": _journal, "person_card": _person,
+    "weather_here": _weather, "what_to_plant": _plant, "search_journal": _journal, "person_card": _person, "who_knows": _who_knows,
     "study_notes": _study, "run_python": _python, "note_on_person": _note, "add_journal_entry": _log,
     "save_waypoint": _waypoint,
 }

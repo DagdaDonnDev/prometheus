@@ -59,10 +59,51 @@ class TestBench(unittest.TestCase):
             self.assertEqual(bench.main(["--quick"]), 0)
         new = set(Path("logs").glob("bench_*.md")) - before
         self.assertEqual(len(new), 1)
-        text = new.pop().read_text(encoding="utf-8")
+        report = new.pop()
+        text = report.read_text(encoding="utf-8")
         self.addCleanup(lambda: [p.unlink() for p in set(Path("logs").glob("bench_*.md")) - before])
+        self.addCleanup(lambda: report.with_suffix(".json").unlink(missing_ok=True))
         self.assertIn("replies passed", text)
         self.assertIn("how do I purify water", text)
+        self.assertIn("By section:", text)
+        self.assertIn("High-risk answers checked", text)
+        self.assertTrue(report.with_suffix(".json").exists())          # what the next run compares with
+
+    def test_risky_figures_not_in_the_sources(self):
+        from tools import bench
+        r = {"reply": "Add 2 drops of bleach per litre and wait 30 minutes. Boil it for 10 minutes.",
+             "pictures": [], "high_risk": True,
+             "passages": ["Add 2 drops of household bleach per litre of water and wait 30 minutes."]}
+        problems = bench.check(r, ["bleach"], [], False, "P", "")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("not in its sources", problems[0])
+        self.assertIn("10 minutes", problems[0])
+        self.assertEqual(len(r["unchecked"]), 1)
+
+    def test_compared_with_the_last_run(self):
+        from tools import bench
+        then = {"rows": [{"case": "A", "tab": "s", "question": "q1", "problems": ["x"], "first_ms": 900},
+                         {"case": "B", "tab": "s", "question": "q2", "problems": [], "first_ms": 700},
+                         {"case": "C", "tab": "s", "question": "gone", "problems": [], "first_ms": 1}]}
+        now = [{"case": "A", "tab": "s", "question": "q1", "problems": [], "first_ms": 500},
+               {"case": "B", "tab": "s", "question": "q2", "problems": ["mentions none of: y"], "first_ms": 600},
+               {"case": "D", "tab": "s", "question": "new", "problems": [], "first_ms": 1}]
+        c = bench.compare(now, then)
+        self.assertEqual((c["both"], c["passed_now"], c["passed_then"]), (2, 1, 1))
+        self.assertEqual([r["question"] for r in c["better"]], ["q1"])
+        self.assertEqual([r["question"] for r in c["worse"]], ["q2"])
+        lines = "\n".join(bench.comparison_lines(c, "yesterday", "speaker x then"))
+        self.assertIn("Fail now", lines)
+        self.assertIn("q2 — mentions none of: y", lines)
+        self.assertIn("Not the same setup: speaker x then", lines)
+
+    def test_about_a_hundred_questions_from_every_section(self):
+        from tools.bench_cases import CASES
+        self.assertGreaterEqual(sum(len(c[3]) for c in CASES), 100)
+        self.assertTrue({"survival", "medical", "chemistry", "build", "farming", "navigation", "electronics",
+                         "coding", "prometheus"} <= {c[1] for c in CASES})
+        quick = sum(len(c[3]) for c in CASES if c[2])
+        self.assertTrue(15 <= quick <= 30, quick)
 
 
 if __name__ == "__main__":

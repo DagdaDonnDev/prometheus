@@ -28,6 +28,7 @@ class Config:
     fast_model: str = DEFAULT_MODEL          # knowledge tabs
     speaker_model: str = DEFAULT_SPEAKER       # every reply you read or hear
     librarian_model: str = DEFAULT_LIBRARIAN   # pulls facts out of the library
+    app_model: str = ""                         # writes apps (core/apps.py); "" = the speaker
     two_models: bool = True                    # off = the speaker reads the library itself (old way)
     stt_model: str = "tiny"
     tts_voice: str = ""
@@ -59,6 +60,9 @@ class Config:
     # The journal (You › Journal): Prometheus may read it when a question looks
     # back at what happened ("when did we last find water?")
     journal_for_ai: bool = True
+    # Questions the library couldn't answer are read up on by Study when online and idle
+    # (core/library/gaps.py; the Study page's switch)
+    fill_gaps: bool = True
 
     # Think it through first on hard questions (steps, explanations,
     # diagnosis) — the speaker reasons before answering: slower, more careful.

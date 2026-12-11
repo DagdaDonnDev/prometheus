@@ -8,6 +8,9 @@ Step 2: after the models have loaded, ask Ollama whether they're actually on
         the graphics card (/api/ps → size_vram). That's the surest sign: a
         card Ollama can't use doesn't help.
 Step 3: recommend() → ("full" | "low", the reason in plain words)
+Also: inputs() — keyboard, mouse, touch screen, game controller (owner, 2026-12-11: "the hardware
+scan should be able to tell that you are using a keyboard and mouse") — so the apps it writes
+use the controls this computer has (core/apps.controls_line).
 
 Low-power mode (see config.low_power_active) keeps answers lean so a
 processor-only machine — an Orange Pi, an old laptop — still feels quick.
@@ -26,12 +29,30 @@ from typing import Optional, Tuple
 
 
 @dataclass
+class Inputs:
+    """What the person can press and point with on this computer."""
+    keyboard: bool = True
+    mouse: bool = True
+    touch: bool = False
+    gamepad: bool = False
+    known: bool = False         # False = couldn't tell (assumed keyboard and mouse)
+
+    def words(self) -> str:
+        have = [w for w, on in (("a keyboard", self.keyboard), ("a mouse", self.mouse),
+                                ("a touch screen", self.touch), ("a game controller", self.gamepad)) if on]
+        if not have:
+            return "no keyboard, mouse or touch screen found"
+        return have[0] if len(have) == 1 else ", ".join(have[:-1]) + " and " + have[-1]
+
+
+@dataclass
 class Hardware:
     ram_gb: float = 0.0
     cores: int = 0
     arch: str = ""
     gpu_name: str = ""          # "" = none found
     gpu_vram_gb: float = 0.0    # 0 = unknown
+    inputs: Optional[Inputs] = None
 
     def summary(self) -> str:
         bits = [f"{self.cores} cores" if self.cores else "",
@@ -41,6 +62,8 @@ class Hardware:
             bits.append(self.gpu_name + (f" ({self.gpu_vram_gb:.0f} GB)" if self.gpu_vram_gb else ""))
         else:
             bits.append("no graphics card found")
+        if self.inputs is not None and self.inputs.known:
+            bits.append(self.inputs.words())
         return " · ".join(b for b in bits if b)
 
     @property
@@ -110,10 +133,74 @@ def _gpu() -> Tuple[str, float]:
     return "", 0.0
 
 
+def parse_linux_inputs(text: str) -> Inputs:
+    """
+    /proc/bus/input/devices → what's plugged in. A keyboard has a kbd handler and the
+    letter keys (an EV bitmap with keys and repeat, 120013); a mouse a mouse handler and
+    relative movement; a touch screen absolute multi-touch (or "touch" in its name, not a
+    touchpad); a controller a js handler.
+    """
+    found = Inputs(keyboard=False, mouse=False, touch=False, gamepad=False, known=True)
+    for block in re.split(r"\n\s*\n", text or ""):
+        name = (re.search(r'N: Name="([^"]*)"', block) or [None, ""])[1].lower()
+        handlers = (re.search(r"H: Handlers=(.*)", block) or [None, ""])[1].split()
+        ev = (re.search(r"B: EV=(\w+)", block) or [None, "0"])[1]
+        if "js0" in handlers or any(h.startswith("js") for h in handlers):
+            found.gamepad = True
+            continue
+        if "kbd" in handlers and ev.lower() in ("120013", "12001f", "100013") and \
+                not re.search(r"button|power|video bus|lid|sleep|hotkey", name):
+            found.keyboard = True
+        if any(h.startswith("mouse") for h in handlers) and "touchpad" not in name:
+            found.mouse = True
+        if "touchpad" in name:
+            found.mouse = True                        # a laptop's pad points like a mouse
+        if "touchscreen" in name or ("touch" in name and "touchpad" not in name and "mouse" not in name):
+            found.touch = True
+    return found
+
+
+def _windows_inputs() -> Inputs:
+    import ctypes
+    user32 = ctypes.windll.user32
+    found = Inputs(known=True)
+    found.mouse = bool(user32.GetSystemMetrics(19))              # SM_MOUSEPRESENT
+    digitizer = user32.GetSystemMetrics(94)                       # SM_DIGITIZER
+    found.touch = bool(digitizer & 0x01 or digitizer & 0x02) and bool(digitizer & 0x80)
+    found.keyboard = bool(user32.GetKeyboardType(0))              # 0 = no keyboard
+    try:
+        class _State(ctypes.Structure):
+            _fields_ = [("packet", ctypes.c_uint32), ("buttons", ctypes.c_ushort), ("lt", ctypes.c_ubyte),
+                        ("rt", ctypes.c_ubyte), ("lx", ctypes.c_short), ("ly", ctypes.c_short),
+                        ("rx", ctypes.c_short), ("ry", ctypes.c_short)]
+        xinput = ctypes.windll.xinput1_4
+        found.gamepad = any(xinput.XInputGetState(i, ctypes.byref(_State())) == 0 for i in range(4))
+    except Exception:
+        found.gamepad = False
+    return found
+
+
+def inputs() -> Inputs:
+    """Keyboard, mouse, touch screen, game controller on this computer (assumed keyboard + mouse if unsure)."""
+    try:
+        if os.name == "nt":
+            return _windows_inputs()
+        if sys.platform.startswith("linux") and os.path.exists("/proc/bus/input/devices"):
+            with open("/proc/bus/input/devices", encoding="utf-8", errors="replace") as f:
+                found = parse_linux_inputs(f.read())
+            if found.keyboard or found.mouse or found.touch:
+                return found
+        if sys.platform == "darwin":
+            return Inputs(known=True)                                 # a Mac: keyboard and pointer
+    except Exception:
+        pass
+    return Inputs()                                                    # couldn't tell
+
+
 def detect() -> Hardware:
     name, vram = _gpu()
     return Hardware(ram_gb=_ram_gb(), cores=os.cpu_count() or 0,
-                    arch=platform.machine(), gpu_name=name, gpu_vram_gb=vram)
+                    arch=platform.machine(), gpu_name=name, gpu_vram_gb=vram, inputs=inputs())
 
 
 # ── Step 2 ──────────────────────────────────────────────────────────────────

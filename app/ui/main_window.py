@@ -176,6 +176,8 @@ class MainWindow(QMainWindow):
         self._pages.setCurrentWidget(widget)
         # The Info panel belongs with Chat and You; the others need the width
         self.sidebar.setVisible(self._info_on and name in ("Chat", "You"))
+        # A running app sits beside the chat
+        self.app_panel.setVisible(name == "Chat" and self.app_panel.has_app())
         # The Info button: the situation panel on Chat and You; on Map it's the
         # place panel on the right (owner, 2026-12-04: "the side bar doesn't close
         # when pressing the sidebar button on the top right")
@@ -214,6 +216,7 @@ class MainWindow(QMainWindow):
             bar.set_checked("search")
             bar.picked.connect(lambda k: self._open_sub("Library", k))
             bar.acted.connect(lambda k: self._add_books())
+            QTimer.singleShot(0, self._show_gap_count)          # "Study a topic (3 gaps)"
         elif page == "Map":
             from ui.dialogs.flat_map import LAYERS
             shown = self.config.map_layers or {}
@@ -244,6 +247,7 @@ class MainWindow(QMainWindow):
             bar.add_group("", TOOLS, "one")
             bar.set_checked("calc")
             bar.picked.connect(lambda k: self._open_sub("Tools", k))
+            QTimer.singleShot(0, self._fill_tools_bar)              # apps installed from chats
         elif page == "Settings":
             bar.add_group("", [(k, w, i) for k, w, i in self._settings_page.sections()], "one")
             first = self._settings_page.sections()[0][0]
@@ -284,8 +288,10 @@ class MainWindow(QMainWindow):
             from ui.panels.study_page import StudyPage
             from core.library import obsidian
             self._study_page = StudyPage(self.llm, self.config, ai_ready=lambda: getattr(self, "_ai_ready", False),
-                                         vault=obsidian.vault_path)
+                                         vault=obsidian.vault_path, filler=self._gap_filler_ready,
+                                         fill_now=self.fill_gaps_now)
             self._study_page.studied.connect(self._studied)
+            self._study_page.gaps_changed.connect(self._show_gap_count)
             # Forgotten notes leave the library index (ingest --tidy, like the Trash)
             # (the whole study shelf again: forgetting can move a shared note to another subject)
             self._study_page.forgotten.connect(lambda n: self._trash_changed(True, ["--source", "study"]))
@@ -316,6 +322,7 @@ class MainWindow(QMainWindow):
             from ui.panels.tools_page import ToolsPage
             self._tools_page = ToolsPage(where=self._my_point)
             self._tools_page.ask.connect(self._ask_in_section)
+            self._tools_page.app_panel.installed.connect(self._app_installed)
             widget = self._tools_page
         elif page == "Settings":
             from ui.dialogs.settings_dialog import SettingsPage
@@ -353,7 +360,7 @@ class MainWindow(QMainWindow):
             bar.set_checked(key)
             self._you_stack.setCurrentWidget(self._you_page(key))
         elif page == "Tools":
-            bar.set_checked(key)
+            bar.only(key)                               # the built-in tools and Your tools: one chosen
             self._tools_page.show_tool(key)
         elif page == "Settings":
             bar.set_checked(key)
@@ -580,8 +587,11 @@ class MainWindow(QMainWindow):
         self._update_timer = QTimer(self)
         self._update_timer.setInterval(15 * 60 * 1000)
         self._update_timer.timeout.connect(self._daily_update_check)
+        self._update_timer.timeout.connect(self._gap_tick)
         self._update_timer.start()
         QTimer.singleShot(20000, self._daily_update_check)
+        QTimer.singleShot(5 * 60 * 1000, self._gap_tick)
+        self._show_gap_count()
 
     def _daily_update_check(self):
         from core.app import updater
@@ -650,6 +660,8 @@ class MainWindow(QMainWindow):
         if self.config.tts_voice and self.config.tts_voice != getattr(self, "_settings_voice", None):
             self.tts.set_voice(self.config.tts_voice)
             self._settings_voice = self.config.tts_voice
+        # Speech switched on or off, Piper installed since: now, not after a restart
+        self.tts.refresh()
         self._day_label.setText(self._get_day_string())
         # Dark or light, and the text size: the whole app redraws now
         from ui import theme
@@ -788,13 +800,22 @@ class MainWindow(QMainWindow):
         self.splitter = QSplitter(Qt.Horizontal)
         self.splitter.setHandleWidth(1)
         self.splitter.addWidget(self._pages)
+        # An app Prometheus wrote, running beside the chat (core/apps.py)
+        from ui.panels.app_panel import AppPanel
+        self.app_panel = AppPanel(beside_chat=True)
+        self.app_panel.setMinimumWidth(320)
+        self.app_panel.closed.connect(self._app_closed)
+        self.app_panel.installed.connect(self._app_installed)
+        self.app_panel.hide()
+        self.splitter.addWidget(self.app_panel)
         self.sidebar = Sidebar(self.memory, where=self._my_point)
         self.sidebar.setMaximumWidth(280)
         self.sidebar.setMinimumWidth(200)
         self.splitter.addWidget(self.sidebar)
-        self.splitter.setSizes([900, 280])
+        self.splitter.setSizes([900, 0, 280])
         self.splitter.setStretchFactor(0, 1)
         self.splitter.setStretchFactor(1, 0)
+        self.splitter.setStretchFactor(2, 0)
         body.addWidget(self.splitter, 1)
 
         # The Info panel: as you left it; the first time, a panel of empty
@@ -1618,6 +1639,11 @@ class MainWindow(QMainWindow):
     def _on_send(self, text: str):
         if not text.strip() or self._generating:
             return
+        # The chat comes first: reading up on gaps stops after the page it's on
+        import time as _time
+        self._last_sent_at = _time.time()
+        if getattr(self, "_gap_filler", None) is not None and self._gap_filler.busy():
+            self._gap_filler.stop()
 
         tab = self.tab_manager.get_active_tab()
         if not tab:
@@ -1722,9 +1748,13 @@ class MainWindow(QMainWindow):
                 self.tab_manager.save()
                 self._end_generation()
                 return
+            # An app or a game asked for ("make a simple game of snake"): written,
+            # checked, tried, reviewed, then run beside the chat (core/apps.py)
+            if self._wants_app(tab, user_input, routing_plan):
+                self._run_app_path(tab, user_input, trace)
             # Code first, but only when asked (the </> button or a plain
             # "calculate / simulate / write a script / a .csv") and allowed
-            if self._wants_sandbox(user_input, routing_plan):
+            elif self._wants_sandbox(user_input, routing_plan):
                 self._run_code_path(tab, user_input, routing_plan, trace)
             elif routing_plan.use_training_path:
                 self._run_training_path(tab, user_input, routing_plan, trace)
@@ -1913,6 +1943,103 @@ class MainWindow(QMainWindow):
         from core import sandbox
         return self.input_bar.code_mode() or sandbox.wants_code(user_input)
 
+    # ── Apps it writes (core/apps.py, ui/panels/app_panel.py) ──────────────
+
+    def _last_app(self, tab) -> dict:
+        """The app made in the last few messages of this chat ({} if none)."""
+        for m in reversed(tab.history[-6:-1]):
+            if m.get("role") == "assistant" and m.get("app"):
+                return m["app"]
+        return {}
+
+    def _wants_app(self, tab, user_input: str, routing_plan) -> bool:
+        if routing_plan.is_crisis or getattr(routing_plan.intent, "value", "") == "emergency":
+            return False
+        from core import apps
+        return apps.wants_app(user_input) or apps.wants_change(user_input, self._last_app(tab))
+
+    def _run_app_path(self, tab: Tab, user_input: str, trace):
+        """
+        Step 1: AppWriter (thread): written, checked, tried, reviewed (core/apps.make)
+        Step 2: _app_made: kept in memory/custom_tools/<name>/, running in the right
+                bar, a short reply saying how to use it — or why it isn't running
+        """
+        from core import apps
+        from ui.panels.app_panel import AppWriter
+        trace.path = "app"
+        gen = self._generation_id
+        last = self._last_app(tab)
+        earlier = ""
+        # A change to the app just made ("make it faster", "add a score") — not a new one
+        if last and (not apps.wants_app(user_input) or apps.about_last(user_input)):
+            tool = apps.get(last.get("slug", ""))
+            earlier = tool.code() if tool else ""
+        self.chat_view.show_researching("Writing the app")
+        keep_alive(getattr(self, "_app_writer", None))
+        self._app_writer = AppWriter(self.llm, self.config, user_input, earlier)
+        self._app_writer.progress.connect(lambda t: gen == self._generation_id and self.chat_view.show_researching(t))
+        self._app_writer.done.connect(
+            lambda made: gen == self._generation_id and self._app_made(tab, user_input, trace, made,
+                                                                       last.get("slug", "") if earlier else ""))
+        self._app_writer.start()
+
+    def _app_made(self, tab, user_input, trace, made, slug: str = ""):
+        from core import apps
+        self.chat_view.hide_researching()
+        trace.response_text = "; ".join(made.steps)[:600]
+        record = None
+        if made.ok:
+            tool = apps.save(made.title, made.how, made.code, asked=user_input, slug=slug)
+            self._open_app(tool)
+            checked = {"safe": " It passed the safety check.", "unknown": ""}.get(made.review, "")
+            missing = (" Not done yet: " + "; ".join(made.missing) + " — ask again and I'll add "
+                       + ("it." if len(made.missing) == 1 else "them.")) if made.missing else ""
+            text = (f"{'Changed' if slug else 'Made'} **{made.title}** — it's running on the right. "
+                    f"{made.how}{checked}{missing} Press *Install as tool* to keep it on the Tools page.").strip()
+            record = {"slug": tool.slug, "title": made.title}
+        else:
+            text = (f"I wrote it, but it isn't running: {made.problem.splitlines()[0][:300] if made.problem else 'no code came back'}. "
+                    "Ask again, maybe a simpler version, and I'll have another go.")
+        self.chat_view.start_assistant_message()
+        self._on_token(text)
+        self.tts.flush()
+        self.chat_view.finish_assistant_message(**self._finish_trace(text, tab))
+        tab.add_message("assistant", text)
+        if record:
+            tab.history[-1]["app"] = record
+        if made.code and not made.ok:
+            tab.history[-1]["code"] = {"code": made.code, "output": made.problem[:500]}
+        self.chat_view.attach_last(tab.history[-1])
+        self.tab_manager.save()
+        self._end_generation()
+
+    def _open_app(self, tool):
+        """Beside the chat: the panel gets a third of the width."""
+        self.app_panel.open(tool)
+        if getattr(self, "_page", "Chat") == "Chat":
+            self.app_panel.show()
+            sizes = self.splitter.sizes()
+            total = sum(sizes)
+            want = max(360, total // 3)
+            if sizes[1] < 300:
+                self.splitter.setSizes([max(300, sizes[0] - want), want, sizes[2]])
+
+    def _app_closed(self):
+        self.app_panel.hide()
+
+    def _app_installed(self, slug: str, on: bool):
+        self._fill_tools_bar()
+        self._say(("✓ On the Tools page now" if on else "Taken off the Tools page"), 5000)
+
+    def _fill_tools_bar(self):
+        """Tools › Your tools: the apps installed from chats."""
+        bar = self._bars.get("Tools")
+        if bar is None:
+            return
+        from core import apps
+        bar.set_group("mine", "Your tools", [(f"app:{t.slug}", t.title, "app-window")
+                                             for t in apps.tools(installed_only=True)], "one")
+
     def _run_code_path(self, tab: Tab, user_input: str, routing_plan, trace,
                        error: str = "", last_code: str = "", attempt: int = 1):
         """
@@ -2048,6 +2175,9 @@ class MainWindow(QMainWindow):
         # A high-risk answer is checked against its passages once it's done (core/answers/verify)
         from core.answers import verify
         self._answer_check = None
+        # The library fell short on this one (core/library/gaps): recorded once it's shown
+        self._answer_gap = ((prepared.gap, prepared.gap_topic, getattr(self, "_last_user_text", ""), tab.id)
+                            if getattr(prepared, "gap", "") else None)
         if verify.high_risk(tab.id, prepared.intent, getattr(self, "_last_user_text", "")) \
                 and not getattr(self, "_code_record", None):
             self._answer_check = list(getattr(prepared, "passages", []) or [])
@@ -2136,28 +2266,110 @@ class MainWindow(QMainWindow):
             self._check_bridge.done.connect(self._answer_checked)
         message = tab.history[-1]
         gen = self._generation_id
+        question = getattr(self, "_last_user_text", "")
 
         def work():
             try:
                 result = verify.check(answer, passages, complete)
             except Exception:
                 return
-            self._check_bridge.done.emit((gen, tab, message, result))
+            self._check_bridge.done.emit((gen, tab, message, result, question))
         threading.Thread(target=work, daemon=True).start()
 
     def _answer_checked(self, payload):
-        gen, tab, message, result = payload
+        gen, tab, message, result, question = payload
         note = result.note()
         trace = tracer.get_current()
         if trace is not None:
             trace.unchecked = list(result.unsupported) or (["(no passages)"] if result.no_sources else [])
         if not note:
             return
+        self._add_gap(question, tab.id, "unchecked")
         message["unchecked"] = {"note": note, "lines": list(result.unsupported)}
         self.tab_manager.save()
         if tab is self.tab_manager.get_active_tab() and message in tab.history:
             from ui.chat.check_note import CheckNote
             self.chat_view.add_card(CheckNote(note, result.unsupported))
+
+    # ── Gaps in the library (core/library/gaps.py) ─────────────────────────
+
+    def _record_gap(self):
+        gap = getattr(self, "_answer_gap", None)
+        self._answer_gap = None
+        if gap:
+            why, topic, question, tab_id = gap
+            self._add_gap(question, tab_id, why, topic)
+
+    def _add_gap(self, question: str, tab_id: str, why: str, topic: str = ""):
+        try:
+            from core.library.gaps import Gaps
+            Gaps().add(question, tab_id, why, topic)
+        except Exception:
+            return
+        self._show_gap_count()
+
+    def _show_gap_count(self):
+        """Library bar: "Study a topic (3 gaps)"; the Study page's list."""
+        try:
+            from core.library.gaps import Gaps
+            n = Gaps().count()
+        except Exception:
+            return
+        bar = self._bars.get("Library")
+        if bar is not None:
+            bar.set_words("study", f"Study a topic ({n} gap{'s' if n != 1 else ''})" if n else "Study a topic")
+        if getattr(self, "_study_page", None) is not None:
+            self._study_page.show_gaps()
+
+    def _gap_filler_ready(self):
+        if getattr(self, "_gap_filler", None) is None:
+            from ui.panels.gap_filler import GapFiller
+            self._gap_filler = GapFiller(self)
+            self._gap_filler.done.connect(self._gaps_filled)
+            self._gap_filler.said.connect(lambda t: getattr(self, "_study_page", None) is not None
+                                          and self._study_page.show_gap_line(t))
+        return self._gap_filler
+
+    def _gap_tick(self):
+        """
+        Every 15 minutes: online, the AI running, nobody chatting for 3 minutes,
+        nothing else studying → read up on the questions it couldn't answer
+        (each gap at most once a day; the filler checks the connection itself).
+        """
+        import time as _time
+        if not getattr(self.config, "fill_gaps", True) or not getattr(self, "_ai_ready", False):
+            return
+        if self._generating or getattr(self, "_battery_level", "normal") != "normal":
+            return
+        if getattr(self.config, "low_power_active", False):
+            return
+        if _time.time() - getattr(self, "_last_sent_at", 0) < 180:
+            return
+        page = getattr(self, "_study_page", None)
+        if page is not None and page.busy():
+            return
+        from core.library.gaps import Gaps
+        if not Gaps().due():
+            return
+        self.fill_gaps_now()
+
+    def fill_gaps_now(self) -> bool:
+        filler = self._gap_filler_ready()
+        from core.library import obsidian
+        return filler.start(self.llm, self.config, obsidian.vault_path())
+
+    def _gaps_filled(self, results):
+        answered = [r.topic for r in results or [] if r.answered]
+        if any(r.read for r in results or []):
+            self._reopen_index()
+        if answered:
+            self._say(f"✓ Read up on {', '.join(answered[:3])} — it can answer that now", 12000)
+        page = getattr(self, "_study_page", None)
+        if page is not None and results:
+            page.show_gap_line(f"Read up on {len(results)}: " + (
+                f"{len(answered)} answered by the new notes" if answered else "none answered yet — tried again tomorrow"))
+            page.refresh()
+        self._show_gap_count()
 
     def _tools_for(self, prepared):
         """
@@ -2262,6 +2474,7 @@ class MainWindow(QMainWindow):
             self._code_record = None
         self.chat_view.attach_last(tab.history[-1])
         self._tools_finished(tab)
+        self._record_gap()
         self._check_answer(tab, full_response)
         if self.context_mgr.should_summarize(tab):
             QTimer.singleShot(1000, lambda: self._background_summarize(tab))
@@ -2832,6 +3045,8 @@ class MainWindow(QMainWindow):
 
         from core.ai import ollama_local
         step("voice", self.tts.shutdown)
+        step("apps", lambda: (self.app_panel.stop(), getattr(self, "_tools_page", None) is not None
+                              and self._tools_page.app_panel.stop()))
         step("p2p", self.p2p.stop)
         step("ollama", ollama_local.stop)             # only the one we started
         step("chats", self.tab_manager.save)

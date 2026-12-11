@@ -915,6 +915,16 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   (QLineEdit/blood-type combo/notes), autosave 600 ms, Delete card (confirm_danger), `theme.fit_controls`.
   tests/test_people.py (8).
 
+- Skills bank (owner's spec, 2026-12-11): FIELDS += certifications/languages/tools (lists), availability/clearance/
+  "emergency contact" (plain; from_text reads emergency_contact too); `SKILL_FIELDS`; `Person.skill_words`; summary
+  carries them. `People.skill_matches(person, query)` (query words minus `_ASK_WORDS`, each word's stem at a word
+  start), `search_skills`, `team_skills` (proficiency "(…)" dropped, case-folded, "X Level 2" folded into "X" if
+  someone has plain X). `wants_skills`/`skill_asked` (_WHO) → for_prompt adds who has it (or everyone's skills when
+  nobody). app_tools: `who_knows`, `card_lookup` ("what is X's <field>?"), _FIELD_WORDS + note patterns (speaks / is
+  certified in / can use; leading a/the dropped). tool_calls `who_knows`. PeoplePage: search box (filters, shows the
+  match), field icons (award, languages, wrench, pill, phone…), "At a glance" bullets (no chips). StatusPage "team"
+  card. tests/test_skills_bank.py (8).
+
 ## Journal (roadmap 5, 2026-12-08)
 - `core/you/journal.py` (no Qt): memory/journal.sqlite entries(id, created, day, text, place, weather, lat, lon);
   `Journal` add (ValueError if empty)/update/delete/all(query: every word in text+place+weather, newest first)/
@@ -1235,6 +1245,99 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   PDF → `_read_scanned` → chunk_pages (+ page images if eligible), processed "ocr": True, paged; else recorded
   (message says to install). `--ocr` → `retry_scanned()` drops "no text" entries first. Inventory "Scanned books" →
   Job "Read them" (`ingest --ocr`) when available. Measured 1.4 s/page here. tests/test_ocr.py (skips without it).
+
+## Gaps, bench, apps, thinking guide (owner, 2026-12-10: "do 1, and 2", "a template … prompt as many ai's",
+## "run apps prometheus creates … in a sidebar on the right", "big error here" (snake script), tts needs a restart)
+- `core/library/gaps.py`: `Gaps(memory/gaps.json)` add(question, section, why nothing|no steps|missing|unchecked,
+  topic) → `topic_for` (lead words off, ≤7 words) + same subject (study.same_subject / equal subject words) counts
+  up; due() = open, not tried today; finished(topic, answered, notes) (MAX_TRIES 3 days → "not online");
+  `fill(complete, extract, …)` = Study(topic, 3 min, 4 pages) → `notes_of` → `answered_by` (relevant + librarian
+  extract over the new notes = the question re-asked); stopped() → not a try. PreparedAnswer `gap`/`gap_topic`
+  (knowledge: subject words + no on_subject → nothing; steps_block all "mention" → no steps; companion: missing).
+  Window: `_answer_gap` → `_record_gap` in _on_response_done; `_answer_checked` unchecked → gap; `_gap_tick` (update
+  timer 15 min + 5 min after start: config.fill_gaps, ai ready, idle 3 min, battery normal, not low power) →
+  `ui/panels/gap_filler.GapFiller` (GapWorker: updater.online(wikipedia) → fill; IngestRunner --source study) →
+  `_gaps_filled`; `_on_send` stops it. Library bar "Study a topic (n gaps)"; StudyPage gaps card (Fill now,
+  switch, ×). Real run (live Wikipedia, qwen3:4b-instruct CPU): "make charcoal from wood" answered by its new notes.
+- Bench: `tools/bench_cases.py` CASES 102 questions (21 quick; DONT_KNOW cases); `check(…, confirm)` runs
+  verify.check on high-risk replies ("not in its sources"); `save_results` logs/bench_*.json; `last_results` /
+  `compare` / `comparison_lines` (same questions: passed now/then, pass now, fail now, speed, setup changes);
+  `--section`. Inventory Check: quick + all (OPTIONAL) with the last json's pass count.
+- `core/ai/reply_format.py`: `fence_code` (runs of ≥2 code lines outside ``` → ```python; "# comment" only inside a
+  run), `demote_headings` (# → **bold** outside code), `for_display` (ChatView bubble `_raw` + `_shown`; get_text =
+  raw), `ends_in_code`/`last_code_lines` → `continue_note` code branch, `writes_code` → PreparedAnswer intent "code"
+  (llm CODE_TOKENS 1600 / 900 low, temperature 0.2).
+- TTS: `TTSEngine.refresh()` (enabled, voice, Piper found since) + `_ensure_running`; `_after_settings` calls it.
+  Settings' voice switch only changed config before — the engine read it once at start.
+- `core/apps.py`: APP_SYSTEM toolkit (start(app)/on_event(app, name, values); label/input/number/button/list/
+  table/text/screen, set/get/message, app.tick, app.data) + rules (state on app attributes, data plain, draw at
+  end of start, tick for moving games). `check_code` (AST: APP_ALLOWED imports, FORBIDDEN_CALLS, dunders, app._x,
+  PROTECTED_WORDS strings, open() plain names, start required, nothing at top level). `test_run` (runner "test":
+  start, empty screen = error, every button, keys, 30 ticks, selects; 12 s). `review` (REVIEW_SYSTEM, librarian =
+  other model, SAFE/UNSAFE). `make()` up to 3 tries with the reason fed back. Store memory/custom_tools/<slug>/
+  (tool.py, meta.json {title, how, created, installed, asked}, data.json); KEEP_UNINSTALLED 20. `AppProcess`
+  (sandbox.command + limits + job; JSON lines both ways; watchdog EVENT_TIMEOUT 6 s; runner/code.py removed after).
+  sandbox: `runner_source(allowed, tail, write_any)` (RUNNER head + CODE_TAIL or APP_TAIL), tool.py/meta.json
+  protected. `ui/panels/app_panel.AppPanel` (widgets from {"ui"}, {"set"} updates, _Screen keys, Restart/Code/
+  Install as tool/close; crash → its own error bar) + `AppWriter` QThread. Window: splitter [pages | app_panel |
+  sidebar], shown on Chat only; `_wants_app` before the sandbox; `_run_app_path` → `_app_made` (history "app"
+  {slug, title}; "make it faster" → change via `_last_app` + `about_last`). Tools bar `set_group("mine", "Your
+  tools")`, `PageBar.only`, ToolsPage "app:<slug>". Real model (qwen3:4b-instruct, CPU): snake first try, 241 s,
+  reviewed safe — but no tick and tuples in app.data → the rules above + empty-screen test were added after.
+- Thinking guide: `docs/thinking_guide/TEMPLATE.md` (prompt for any AI; fixed 12 headings, In short + 4-8 rules
+  ≤25 words), answers/claude.md, `tools/merge_guides.py` (read_answer fuzzy headings, similar = mean of Jaccard and
+  overlap/min on 5-letter meaning words, SAME 0.34, groups one rule per answer, keep ≥ half of answers (all when ≤2),
+  central wording, ≤8) → knowledge_base/reasoning/how_to_think.md (counts in <!-- -->). `core/answers/methods.py`
+  SHAPES → heading; `method_note` (In short + 4 rules) → knowledge path decision_addendum via `pipeline._with_method`
+  (not medical; trace.method) and companion Step 4h. Never emergency/crisis.
+  Owner's 5 answers (docs/thinking_guide/AI_GUIDANCE.txt → `--from` → answers/{gemini,grok,chatgpt,deepseek,claude}.md;
+  my first draft moved to drafts/ so Claude isn't counted twice). `read_answer` takes plain headings / unnumbered rules
+  / "HeadingIn short:" glued; `split_answers` (Name\n{…}); `_SAME_WORD` synonym groups; keep ≥ need, fill to MIN_RULES
+  4 by (agreed, centrality), DUPLICATE 0.3 → 48 rules.
+  A/B (scratchpad/guide_ab/ab.py, qwen3:4b-instruct, 8 Qs × 2 seeds): checks 19 → 21 (22 real) of 24; water
+  "13 days"/rice "100 days" → 4.4/25; words 39 → 74.
+- First real bench runs (navigation ×3, qwen3:4b-instruct): "how can I tell if a storm is coming" counted as a
+  picture request ("how can I tell") and the reply echoed "PICTURE: your library has no picture…". `PICTURE_REQUEST`
+  "tell" now only "tell … apart / the difference / which|what|if <plant, mushroom…>"; picture notes are plain
+  sentences (no "PICTURE:" label); bench NEVER += "picture:". Third run: 7/7, compare "+1, pass now: storm".
+- Apps from real-model tries: test mode fails on no widgets, an empty screen, `app.set` of an id never made
+  (`_unknown`), and (`moving` = `_MOVING` in the ask) no app.tick — via a {"summary"} line; rules: state on app,
+  plain data, ASCII screens, no global, table + picked row for records.
+- Harder real tries (2026-12-11, minesweeper + medical supplies tracker): minesweeper passed v1 checks but had a
+  hidden cursor, mines overwritten by counts, sets in app.data, unreachable R; supplies never refreshed its table,
+  removed row 0 whatever was picked, stored date objects, and hit `_strptime` refused by the sandbox (datetime.strptime
+  imports it via the code's __import__ — RUNNER ALLOWED now adds internal helpers; static check still refuses them
+  by name). Test mode now: arrow keys must change a screen (no tick), every letter/digit key pressed, `_typed`
+  inputs (dates "2027-01-15", numbers "3"), `_press` (data changed → a table/list must change; else screen/message),
+  `_keeps` after each press (names the key: "app.data['revealed'] is a set"), remove-picked check (2 rows via
+  add-like buttons, pick row 1, remove-like button must keep row 0). `_KeyName`: a key's event name == "key" and
+  == the key ("space"). make() tries 4. `with_lines` quotes the app's failing lines in the fix request (a coder
+  model got "line 65" 4× and repeated the bug); FIX_NOTE "change only the lines that are wrong". Add-like button
+  + table: pressing it with filled boxes must add a row (a coder tracker's Add opened a box read on an event that
+  never fires). `config.app_model` ("" = speaker; Settings › Model › Writes apps; `_configured_models` pulls it);
+  AppWriter checker never = writer. Results (CPU, 4 tries): neither qwen3:4b-instruct nor qwen2.5-coder:7b got
+  minesweeper or the supplies tracker through all checks; coder passed supplies once under the older checks (it
+  was unusable — the new checks refuse it).
+- Owner: "minesweeper is a very basic game" + "do the stage method" + "focus … controls are focused on that till
+  focus is lost" + "if it cant work on the right bar it definitely wont work … in the tools sections".
+  `app.board(id, w, h)` (runner `_cursors`; arrows move it and don't reach on_event; click {key "click", x, y} moves
+  it; other keys get values x/y; flush sends {"cursor": {id: [x, y]}}; panel `_Screen(board=True)` extraSelections
+  accent_fill cell + mousePress → clicked) + `app.neighbours(x, y)` + `app.cursor()`. Test: board → arrow check
+  passes; some key must change the board. Prompt: Lights-out example; board only when the player picks cells, arrows
+  doing something else (2048, steering) → app.screen. Staged: `plan` (PLAN_SYSTEM ≤6 lines core first), asks >
+  BIG_ASK 22 words, `_build` per step (core `tries` 4, each feature `feature_tries` 2, STAGE_NOTE/ADD_NOTE), failed
+  feature → `Made.missing` (last working code kept), moving check at the last stage; `_app_made` says "Not done yet".
+  Panel: buttons NoFocus, panel ClickFocus + keyPressEvent → the app, click → screen focus; `_mark_failed` (error or
+  ended) disables Install. `hardware.Inputs` (keyboard/mouse/touch/gamepad, `parse_linux_inputs`, Windows
+  GetSystemMetrics/GetKeyboardType/XInput) in `Hardware.inputs` + summary; `apps.controls_line` (touch-only →
+  buttons) via `app_system(inputs)`.
+- Then: `TOOLKIT` names can't be assigned (a 4B model kept its grid as app.board); runner "test-loose" for stages
+  (crash/safety/saving only), strict + "Finishing it" fix rounds on the finished app; SKELETONS board/screen/form
+  (`skeleton_for(asked)`, SKELETON_NOTE) for the core and one-go builds — minesweeper then built with every stage
+  passing first try (24 min CPU) but wrong logic → board-shape check (`_shape`: exactly H rows of W) and
+  `logic_review` (LOGIC_SYSTEM + toolkit facts, BUG lines → fix rounds, kept only if tests pass; `logic_rounds` 2).
+  Real reviewer found the mine-count / status bugs in 48 s, missed the neighbour count. Last minesweeper run with the
+  review stopped before finishing (owner: "send it, it'll be faster on my machine").
 
 ## Conventions (owner's standing preferences)
 - Colour never on text — use left bars, borders, small bar widgets. No pills/badges.

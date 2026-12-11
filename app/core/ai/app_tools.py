@@ -10,6 +10,8 @@ Reading (just does it):
   map                 "how far is Errigal?", "which way is the old mill?",
                       "nearest water", "how high am I?"
 Writing (when asked plainly; every one can be undone):
+  skills bank         "who knows first aid?", "does anyone speak Spanish?", "what is Mary's
+                      emergency contact?" (from the people cards)
   people cards        "take note that John's carrying capacity is 80 kg",
                       "note that Mary is allergic to nuts" (no card → offers to make one)
   journal             "log that we found a spring by the old mill"
@@ -253,6 +255,13 @@ _FIELD_WORDS = {
     "medications": ["medication", "medications", "meds", "medicine", "medicines"],
     "skills": ["skill", "skills", "trade", "job"],
     "relation": ["relation", "relationship"],
+    "certifications": ["certification", "certifications", "cert", "certs", "certificate", "certificates",
+                       "qualification", "qualifications", "licence", "licences", "license", "licenses"],
+    "languages": ["language", "languages", "lingo"],
+    "tools": ["tool", "tools", "software", "equipment", "machine", "machines"],
+    "clearance": ["clearance", "access level", "security level"],
+    "emergency contact": ["emergency contact", "contact", "next of kin", "phone", "phone number", "number"],
+    "availability": ["availability", "hours", "shift", "schedule"],
 }
 _NOT_NAMES = {"i", "we", "my", "our", "you", "it", "this", "that", "the", "he", "she", "they", "there"}
 
@@ -273,6 +282,10 @@ def _person_note(rest: str):
         (r"(?P<name>[A-Za-z][\w-]*) is allergic to (?P<value>.+)", "allergies"),
         (r"(?P<name>[A-Za-z][\w-]*) (?:takes|is on|needs) (?P<value>.+)", "medications"),
         (r"(?P<name>[A-Za-z][\w-]*) can carry (?:up to )?(?P<value>.+)", "carrying capacity"),
+        (r"(?P<name>[A-Za-z][\w-]*) (?:speaks|can speak) (?P<value>.+)", "languages"),
+        (r"(?P<name>[A-Za-z][\w-]*) (?:is certified in|has a certificate in|is qualified in|has (?:a|an|the) "
+         r"(?P<kind>licence|license|certificate|qualification) (?:in|for)) (?P<value>.+)", "certifications"),
+        (r"(?P<name>[A-Za-z][\w-]*) (?:can use|uses|can operate|can run) (?P<value>.+)", "tools"),
         (r"(?P<name>[A-Za-z][\w-]*) (?:knows|can do|is good at|is skilled at|knows how to) (?P<value>.+)", "skills"),
         (r"(?P<name>[A-Za-z][\w-]*) has (?P<value>.+)", "notes"),
     ]
@@ -284,6 +297,8 @@ def _person_note(rest: str):
             key, value = fixed, m.group("value")
             if fixed == "notes":
                 value = "has " + value
+            elif fixed in ("tools", "skills", "certifications", "languages"):
+                value = re.sub(r"^(?:a|an|the)\s+", "", value.strip(), flags=re.I)   # "a table saw" → table saw
         else:
             key = _field(m.group("field"))
             value = m.group("value") if key else f"{m.group('field').strip()}: {m.group('value')}"
@@ -328,6 +343,50 @@ def _set_on_card(ctx: AppContext, name: str, key: str, value: str, made: bool = 
     what = "notes" if key == "notes" else key
     lead = f"Made {name}'s card. Saved" if made else f"Saved to {name}'s card"
     return ToolResult("person", f"{lead}: {what} — {value}.", undo=undo, wrote=True)
+
+
+# ── Reading: the skills bank (owner's spec, 2026-12-11) ──────────────────────
+
+def who_knows(text: str, ctx: AppContext) -> Optional[ToolResult]:
+    """"Who knows first aid?", "does anyone speak Spanish?", "who can use a table saw?" — from the cards."""
+    if ctx.people is None:
+        return None
+    from core.you.people import skill_asked, wants_skills
+    if not wants_skills(text) or ctx.people.count() == 0:
+        return None
+    what = skill_asked(text)
+    if not what:
+        return None
+    found = [(p, ctx.people.skill_matches(p, what)) for p in ctx.people.all()]
+    found = [(p, m) for p, m in found if m]
+    if not found:
+        return ToolResult("person", f"Nobody's people card lists {what}. (Add it to a card on You › People, or "
+                                    f"say \"note that Mary can {what}\".)")
+    listed = ", ".join(f"{p.name} ({', '.join(m)})" for p, m in found)
+    return ToolResult("person", f"From the people cards: {listed}.")
+
+
+_CARD_ASK = re.compile(r"^\s*(?:what(?:'s| is| are)|whats|tell me|show me|list)\s+(?P<name>[A-Za-z][\w-]*)(?:'s|’s|s')\s+"
+                       r"(?P<field>[a-z ]{2,30}?)\s*\??\s*$", re.I)
+
+
+def card_lookup(text: str, ctx: AppContext) -> Optional[ToolResult]:
+    """"What is Mary's emergency contact?", "what are John's languages?" — straight from the card."""
+    if ctx.people is None:
+        return None
+    m = _CARD_ASK.match(text or "")
+    if not m or m.group("name").lower() in _NOT_NAMES:
+        return None
+    key = _field(m.group("field"))
+    person = ctx.people.get(m.group("name"))
+    if not key or person is None:
+        return None
+    value = person.get(key)
+    shown = ", ".join(value) if isinstance(value, list) else value
+    label = key if key != "emergency contact" else "emergency contact"
+    if not shown:
+        return ToolResult("person", f"{person.name}'s card has no {label} yet.")
+    return ToolResult("person", f"{person.name}'s {label}: {shown}.")
 
 
 # ── Writing: the journal ─────────────────────────────────────────────────────
@@ -386,6 +445,7 @@ def save_spot(text: str, ctx: AppContext) -> Optional[ToolResult]:
 
 ORDER: List[Callable] = [
     lambda t, c: note_on_person(t, c), lambda t, c: log_entry(t, c), lambda t, c: save_spot(t, c),
+    lambda t, c: who_knows(t, c), lambda t, c: card_lookup(t, c),
     lambda t, c: calculate(t), lambda t, c: convert_units(t), lambda t, c: stars_now(t, c),
     lambda t, c: sky_now(t, c),
     lambda t, c: map_lookup(t, c),

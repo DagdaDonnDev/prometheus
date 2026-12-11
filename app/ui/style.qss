@@ -132,6 +132,11 @@ QMenu::separator {
 #checkNote { background-color: @card; border: 1px solid @line; border-left: 3px solid @warning;
              border-radius: @r_small; }
 #trashNote { border-left: 3px solid @accent; padding: 4px 0 4px 10px; }
+/* An app Prometheus wrote, running beside the chat (ui/panels/app_panel.py) */
+#appPanel { background-color: @surface; border-left: 1px solid @line; }
+#appScreen { background-color: @bg; color: @text; border: 1px solid @line_strong; border-radius: @r_small;
+             padding: 6px; }
+#appScreen:focus { border: 1px solid @accent; }
 /* The Trash in the mind map's corner; lit while a card is dragged over it */
 #trashZone {
     background-color: @card;
