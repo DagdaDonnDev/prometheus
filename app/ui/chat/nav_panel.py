@@ -146,6 +146,7 @@ class NavPanel(QFrame):
     tab_remove_requested = Signal(str)
     tab_icon_requested = Signal(str)
     tab_rename_requested = Signal(str)
+    walkie_requested = Signal()                 # the radio at the bottom (Phone and Hub)
 
     def __init__(self, tab_manager, chats_panel, parent=None):
         super().__init__(parent)
@@ -198,6 +199,11 @@ class NavPanel(QFrame):
         self._bottom_lay = QVBoxLayout()
         self._bottom_lay.setSpacing(6)
         rail_outer.addLayout(self._bottom_lay)
+        # Walkie-talkie: pinned at the bottom, shown while this computer is a Hub
+        self._walkie = _RailItem("walkie", "radio", "Walkie-talkie")
+        self._walkie.clicked.connect(self._walkie_clicked)
+        self._walkie.hide()
+        self._bottom_lay.addWidget(self._walkie, 0, Qt.AlignHCenter)
         outer.addWidget(self._rail)
 
         # Step 2: the column — the open section's name, what it's for, its chats
@@ -359,7 +365,25 @@ class NavPanel(QFrame):
     def set_active(self, tab_id: str):
         for tid, item in self._items.items():
             item.setChecked(tid == tab_id)
+        self._walkie.setChecked(False)
         self.show_section(tab_id)
+
+    # ── Walkie-talkie ──────────────────────────────────────────────────────
+
+    def show_walkie(self, on: bool):
+        self._walkie.setVisible(bool(on))
+
+    def set_walkie_dot(self, on: bool):
+        self._walkie.dot = bool(on)
+        self._walkie.update()
+
+    def _walkie_clicked(self):
+        """Its own page: no chat list beside it, the sections unticked."""
+        for item in self._items.values():
+            item.setChecked(False)
+        self._walkie.setChecked(True)
+        self.show_section("walkie")                 # (not a chat section → just the rail)
+        self.walkie_requested.emit()
 
     def set_label(self, tab_id: str, name: str):
         """A new name; "Review (4)" keeps its icon and gets the waiting dot."""

@@ -104,6 +104,10 @@ class MainWindow(QMainWindow):
         self._check_ollama()
         self._start_background_init()
         self._start_updates()
+        # Phone and Hub (core/hub): a phone on the WiFi may use this computer
+        self._hub = None
+        self._hub_live = None                 # (section, chat id) the window is showing live
+        QTimer.singleShot(0, self._apply_hub)
 
         # First launch: no popup. Each empty tab shows a welcome panel
         # (Survival offers the situation check). The cursor starts in the
@@ -330,10 +334,11 @@ class MainWindow(QMainWindow):
             self._settings_page.tts = self.tts                # Settings › Voice › Test
             self._settings_page.llm = self.llm                # Settings › You › Fill in from a file
             self._settings_page.changed.connect(self._after_settings)
+            QTimer.singleShot(0, self._tell_settings_hub)
             self._add_settings_extras()
             widget = self._settings_page
         else:
-            widget = self._chat_pane
+            widget = self._chat_stack
         self._pages.addWidget(widget)
         self._page_widgets[page] = widget
         return widget
@@ -657,6 +662,10 @@ class MainWindow(QMainWindow):
         if self.config.tts_voice and self.config.tts_voice != getattr(self, "_settings_voice", None):
             self.tts.set_voice(self.config.tts_voice)
             self._settings_voice = self.config.tts_voice
+        # Phone and Hub: started, stopped or restarted when its settings change
+        self._apply_hub()
+        if getattr(self, "_walkie_view", None) is not None:
+            self._walkie_view.spinner_style = self.config.walkie_spinner
         # Speech switched on or off, Piper installed since: now, not after a restart
         self.tts.refresh()
         self._day_label.setText(self._get_day_string())
@@ -771,6 +780,7 @@ class MainWindow(QMainWindow):
         self.nav.tab_icon_requested.connect(self._on_change_tab_icon)
         self.nav.tab_rename_requested.connect(self._on_rename_tab)
         self.nav.quick_access_requested.connect(self._show_quick_access)
+        self.nav.walkie_requested.connect(self._show_walkie)
         body.addWidget(self.nav)
         self._bars["Chat"] = self.nav
 
@@ -793,8 +803,12 @@ class MainWindow(QMainWindow):
         # The pages, one showing at a time; the Info panel beside them
         from PySide6.QtWidgets import QStackedWidget
         self._pages = QStackedWidget()
-        self._pages.addWidget(self._chat_pane)
-        self._page_widgets["Chat"] = self._chat_pane
+        # (Chat: the conversation, or walkie-talkie — Phone and Hub)
+        self._chat_stack = QStackedWidget()
+        self._chat_stack.addWidget(self._chat_pane)
+        self._walkie_view = None
+        self._pages.addWidget(self._chat_stack)
+        self._page_widgets["Chat"] = self._chat_stack
         self.splitter = QSplitter(Qt.Horizontal)
         self.splitter.setHandleWidth(1)
         self.splitter.addWidget(self._pages)
@@ -908,15 +922,22 @@ class MainWindow(QMainWindow):
         icon_path = os.path.join("assets", "icon.png")
         self._title_label = QLabel()                   # (kept: the name shows in the window title)
         if os.path.exists(icon_path):
-            from PySide6.QtGui import QPixmap
             logo = QLabel()
             logo.setObjectName("headerLogo")
-            pix = QPixmap(icon_path)
-            dpr = self.devicePixelRatioF() or 1.0
-            pix = pix.scaled(int(26 * dpr), int(26 * dpr), Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            pix.setDevicePixelRatio(dpr)
-            logo.setPixmap(pix)
             logo.setToolTip(self.config.assistant_name or "Prometheus")
+            self._logo = logo
+
+            # The app icon follows the theme (ui/app_icon: a wireframe on the retro themes) —
+            # here and on the window / taskbar
+            def show_logo():
+                from ui import app_icon
+                from PySide6.QtWidgets import QApplication
+                self._logo.setPixmap(app_icon.pixmap(26, self.devicePixelRatioF() or 1.0))
+                QApplication.instance().setWindowIcon(app_icon.icon())
+                self.setWindowIcon(app_icon.icon())
+            from ui import theme as _theme
+            _theme.state.changed.connect(show_logo)
+            show_logo()
             layout.addWidget(logo)
             layout.addSpacing(14)
 
@@ -930,7 +951,18 @@ class MainWindow(QMainWindow):
             self._page_btns[name] = b
         layout.addStretch()
 
-        # Step 3: the day, Quick help, Info
+        # Step 3: the Hub (when on), the day, Quick help, Info
+        self._hub_badge = QWidget()
+        hb = QHBoxLayout(self._hub_badge)
+        hb.setContentsMargins(0, 0, 8, 0)
+        hb.setSpacing(6)
+        self._hub_icon = QLabel()
+        hb.addWidget(self._hub_icon)
+        self._hub_words = QLabel()
+        self._hub_words.setObjectName("headerDay")
+        hb.addWidget(self._hub_words)
+        self._hub_badge.hide()
+        layout.addWidget(self._hub_badge)
         self._day_label = QLabel(self._get_day_string())
         self._day_label.setObjectName("headerDay")
         layout.addWidget(self._day_label)
@@ -1276,6 +1308,7 @@ class MainWindow(QMainWindow):
 
         if getattr(self, "_page", None) != "Chat":
             self._show_page_frame("Chat")
+        self._chat_stack.setCurrentWidget(self._chat_pane)
         self.chat_view.load_tab(tab)
         self._stop_editing()
         self.chats_panel.show()               # chat sections list their chats in the menu
@@ -1637,6 +1670,10 @@ class MainWindow(QMainWindow):
     def _on_send(self, text: str):
         if not text.strip() or self._generating:
             return
+        if self._hub_busy():
+            # One answer at a time: the phone's question is on the models now
+            self._say("⚠ Answering the phone's question — send again in a moment (your words are kept)", 6000)
+            return
         # The chat comes first: reading up on gaps stops after the page it's on
         import time as _time
         self._last_sent_at = _time.time()
@@ -1928,6 +1965,164 @@ class MainWindow(QMainWindow):
                 self._map_widget.refresh_overlays()
             except Exception:
                 pass
+
+    # ── Phone and Hub (core/hub, ui/hub_link.py) ────────────────────────────
+
+    def _apply_hub(self):
+        """
+        Step 1: Settings › Phone and Hub says on → start the server (again, if its
+                settings changed); off → stop it.
+        Step 2: the header badge, the walkie-talkie in the rail, the line in Settings.
+        """
+        c = self.config
+        wanted = (c.hub_on, int(c.hub_port or 8080), c.hub_ai, c.hub_token)
+        if wanted == getattr(self, "_hub_wanted", None):
+            return
+        self._hub_wanted = wanted
+        if self._hub is None and c.hub_on:
+            from ui.hub_link import HubHost
+            self._hub = HubHost(self)
+            self._hub.message.connect(self._hub_message)
+            self._hub.presence.connect(self._hub_presence)
+            self._hub.typing.connect(lambda name: self._walkie_view is not None
+                                     and self._walkie_view.they_are_typing(name))
+            self._hub.asked.connect(self._hub_asked)
+            self._hub.token.connect(self._hub_token)
+            self._hub.note.connect(self._hub_note)
+            self._hub.answered.connect(self._hub_answered)
+        why = ""
+        if c.hub_on:
+            why = self._hub.start(c)
+            self._hub_wanted = (c.hub_on, int(c.hub_port or 8080), c.hub_ai, c.hub_token)   # (token made)
+            if why:
+                self._say(f"⚠ The Hub didn't start: {why}", 10000)
+            else:
+                from core.hub import net
+                self._say(f"✓ Hub on — on the phone, use {net.best_address()}"
+                          + (f" port {c.hub_port}" if int(c.hub_port or 8080) != 8080 else ""), 8000)
+        elif self._hub is not None:
+            self._hub.stop()
+        on = bool(self._hub and self._hub.running)
+        self._hub_why = why
+        self.nav.show_walkie(on)
+        self._show_hub_badge()
+        self._tell_settings_hub()
+        if not on and self._chat_stack.currentWidget() is self._walkie_view:
+            self._load_tab(self.tab_manager.active_tab_id)
+
+    def _tell_settings_hub(self):
+        """Settings › Phone and Hub: running or not (and why), and the token in use."""
+        page = getattr(self, "_settings_page", None)
+        if page is None or not hasattr(page, "hub_status"):
+            return
+        on = bool(self._hub and self._hub.running)
+        why = getattr(self, "_hub_why", "")
+        page.hub_status.setText("Running." if on else (f"Not running: {why}" if why else "Off."))
+        token = self.config.hub_token
+        if token and page._hub_token.text() != token:
+            page._hub_token.setText(token)
+
+    def _hub_busy(self) -> bool:
+        return bool(self._hub and self._hub.running and self._hub.busy())
+
+    def _show_hub_badge(self):
+        """Header: a radio, lit while the phone is there (the words stay neutral)."""
+        on = bool(self._hub and self._hub.running)
+        self._hub_badge.setVisible(on)
+        if not on:
+            return
+        from ui import icons
+        here = self._hub.phone_here
+        icons.label(self._hub_icon, "radio", "confirm" if here else "text_faint", "button")
+        self._hub_words.setText("Hub · phone connected" if here else "Hub · no phone yet")
+        self._hub_badge.setToolTip("Settings › Phone and Hub")
+
+    def _show_walkie(self):
+        """Chat › Walkie-talkie: texting with the phone, the AI off."""
+        if self._walkie_view is None:
+            from ui.chat.walkie_view import WalkieView
+            self._walkie_view = WalkieView("hub", self._walkie_name())
+            self._walkie_view.send.connect(self._walkie_send)
+            self._walkie_view.typing.connect(lambda: self._hub is not None
+                                             and self._hub.i_am_typing(self._walkie_name()))
+            self._chat_stack.addWidget(self._walkie_view)
+        if getattr(self, "_page", None) != "Chat":
+            self._show_page_frame("Chat")
+        self._chat_stack.setCurrentWidget(self._walkie_view)
+        self._walkie_view.set_name(self._walkie_name())
+        self._walkie_view.spinner_style = getattr(self.config, "walkie_spinner", "loop")
+        if self._hub is not None:
+            self._walkie_view.show_messages(self._hub.messages())
+            self._walkie_view.set_status("Phone connected" if self._hub.phone_here else "No phone yet")
+        self.nav.set_walkie_dot(False)
+        self._walkie_view.box.setFocus()
+
+    def _walkie_send(self, text: str):
+        if not (self._hub and self._hub.running):
+            self._say("⚠ The Hub is off — Settings › Phone and Hub", 6000)
+            return
+        item = self._hub.send(text, self._walkie_name())
+        self._walkie_view.show_messages([item])
+
+    def _walkie_name(self) -> str:
+        """The name in front of your walkie-talkie lines: yours (Settings › About you), else "hub"."""
+        name = (self.memory.data.get("user", {}).get("name") or "").strip()
+        return name.split()[0].lower() if name else "hub"
+
+    def _hub_message(self, item: dict):
+        """Walkie-talkie from the phone: on the page if it's open, else a dot and a line."""
+        showing = self._walkie_view is not None and self._chat_stack.currentWidget() is self._walkie_view \
+            and getattr(self, "_page", None) == "Chat"
+        if self._walkie_view is not None:
+            # On screen: it types itself out in front of you; off screen: all there when you look
+            self._walkie_view.show_messages([item], animate=showing)
+        if not showing:
+            self.nav.set_walkie_dot(True)
+            self._say(f"[{item.get('name') or 'phone'}]> {item['text'][:120]}", 8000)
+
+    def _hub_presence(self, here: bool, address: str):
+        self._show_hub_badge()
+        if self._walkie_view is not None:
+            self._walkie_view.set_status("Phone connected" if here else "No phone yet")
+        self._say(("✓ Phone connected" if here else "⚠ Phone disconnected") + (f" ({address})" if address else ""),
+                  6000)
+
+    def _hub_asked(self, section: str, chat_id: str, text: str):
+        """The phone asked: live here if that chat is the one on screen, else a line."""
+        tab = self.tab_manager.get_tab(section)
+        on_screen = (getattr(self, "_page", None) == "Chat"
+                     and self._chat_stack.currentWidget() is self._chat_pane
+                     and tab is not None and self.tab_manager.active_tab_id == section
+                     and tab.chat_id == chat_id)
+        if on_screen:
+            self._hub_live = (section, chat_id)
+            self.chat_view.add_message("user", text)
+            self.chat_view.attach_last(tab.history[-1])
+            self.chat_view.start_assistant_message()
+        else:
+            self._hub_live = None
+            name = tab.name if tab else section
+            self._say(f"Phone, in {name}: {text[:100]}", 8000)
+
+    def _hub_token(self, t: str):
+        if self._hub_live:
+            self.chat_view.append_token(t)
+
+    def _hub_note(self, t: str):
+        if self._hub_live:
+            self.chat_view.show_researching(t)
+
+    def _hub_answered(self, answer):
+        if self._hub_live:
+            tab = self.tab_manager.get_tab(self._hub_live[0])
+            self.chat_view.hide_researching()
+            self.chat_view.finish_assistant_message()
+            if tab is not None and tab.history:
+                self.chat_view.attach_last(tab.history[-1])
+            self._hub_live = None
+        active = self.tab_manager.get_active_tab()
+        if active is not None and active.id == answer.section:
+            self.chats_panel.refresh(active)        # the phone's chat in the list
 
     # ── The sandboxed code interpreter (core/sandbox.py) ──────────────────────
 
@@ -3055,6 +3250,7 @@ class MainWindow(QMainWindow):
 
         from core.ai import ollama_local
         step("voice", self.tts.shutdown)
+        step("hub", lambda: getattr(self, "_hub", None) is not None and self._hub.stop())
         step("apps", lambda: (self.app_panel.stop(), getattr(self, "_tools_page", None) is not None
                               and self._tools_page.app_panel.stop()))
         step("p2p", self.p2p.stop)

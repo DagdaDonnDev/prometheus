@@ -386,6 +386,8 @@ WHAT_FOR = {
     "beautifulsoup4": "importing web pages",
     "lxml": "importing web pages",
     "dulwich": "updating itself (unless git is installed)",
+    "fastapi": "Phone and Hub (a phone on the WiFi using this computer)",
+    "uvicorn": "Phone and Hub (a phone on the WiFi using this computer)",
     "rapidocr_onnxruntime": "reading scanned books (text recognition)",
 }
 

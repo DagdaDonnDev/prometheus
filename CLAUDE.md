@@ -1382,6 +1382,52 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   Right-hand panels deliberately differ per page. Coding section moved right under Companion (DEFAULT_TABS order).
   tests/test_page_frame.py (3). Before/after sheets: scratchpad/pages/sheet_*.png / after_*.png.
 
+- Wireframe icons (owner, 2026-12-11: "different designs for the icons … other than light and dark high and low
+  contrast have a wireframe design"): `theme.icon_style()` plain (PLAIN_ICONS dark/light/contrast_*) | wire (light
+  base) | wire_glow; `icons.wireframe(svg, width)` (stroke 1.25, square caps, miter joins, rx/ry dropped, circles →
+  8/12-sided polygons); `pixmap` key includes the style, wire_glow draws GLOW_WIDTH 3.4 at 0.22 under the thin line.
+  tests/test_theme.py TestWireframeIcons (3). Sheet: scratchpad/icons/icons_sheet.png.
+
+- App icon per theme (owner: "i also meant the app icon itself", then "make the hand solid of the main colour and
+  the flame an outline"): `ui/app_icon.py` — `parts(edge)` masks from assets/icon.png by colour (flame amber, hand
+  cream; creases are holes), flame edge, frame; `wire_image` (hand solid accent_fill, flame outline text, frame
+  line_strong, glow on wire_glow); `pixmap(size)` edge = LINE_PX·source/px so small sizes keep visible lines;
+  `icon()` 16–256. Window: header `_logo` + app/window icon redrawn on theme.state.changed. The .exe resource
+  icon is unchanged.
+
+## Phone and Hub — the laptop side (owner's spec 2026-12-11 "Headless Prometheus (Hub & Spoke)"; then "both
+## open, answers on both, walkie-talkie as an extra page on the chat tab"; "focus on just the laptop side")
+- `core/hub/` (no Qt): `brain.Brain` (route → app_tools → Training Path → prepare_knowledge → llm.stream, as
+  tools/bench.py; `headless()` builds its own parts; `_chat`: the open chat in place, any other chat a copy put back
+  with `_put_back` — the laptop's screen never moves; `call`/`idle`/`watch` hooks set by the window; one answer at a
+  time, waits ≤300 s for the window), `server` (FastAPI: /ping, /status, /chat NDJSON stream start/note/token/done/
+  error, /message, /messages?after; Bearer token via hmac.compare_digest → 401 "Auth failed. Check the token in
+  Settings."; `HubState` seen/check_gone PHONE_GONE_AFTER 20 s; `HubServer` uvicorn on a thread, ImportError → plain
+  error), `store` (Walkie memory/walkie.json, HubLog memory/hub_logs.json, ≤2000 each, .saving → replace), `client`
+  (stdlib, no proxy, HubError offline/auth/ai_off — for the APK later + tests), `net.local_addresses` (UDP connect, no
+  packets), `headless` (`main.py --headless [--host --port --no-ai --token]`, console lines → walkie, saves config only
+  when it made the token).
+- Config hub_on/hub_port 8080/hub_token/hub_ai; remote_host/port/token (unused until the APK). requirements +
+  WHAT_FOR fastapi, uvicorn.
+- Window: `ui/hub_link.HubHost` (_OnUiThread BlockingQueuedConnection `call`, `_Watch` signals asked/tokened/noted/
+  finished); `_apply_hub` (on settings change), `_hub_busy` blocks `_on_send`, header `_hub_badge` (radio icon lit
+  when connected, words neutral), `_hub_asked` live in the open chat else status line, `_hub_answered` refreshes the
+  chats list. Chat page = `_chat_stack` [chat pane, `ui/chat/walkie_view.WalkieView`]; NavPanel `_walkie` rail item
+  pinned at the bottom (`show_walkie`, `set_walkie_dot`, `walkie_requested`). Settings › Phone and Hub
+  (`_build_hub_tab`, `hub_status` set by `_tell_settings_hub`). tests/test_hub.py (10: real server on a spare port,
+  stand-in speaker through the real pipeline); whole window: scratchpad/hubwin/run.py; headless run as a subprocess.
+- Walkie-talkie as a terminal (owner: "dont say walkie talkie at the top", "like a terminal … [user_name]>",
+  "a spinning / - \\ | when someone is typing", then their spinner code — "do the loop one or even an option"):
+  WalkieView = QPlainTextEdit log of `line_for` lines + day lines, no header; `[name]>` prompt + borderless box in
+  #composer; `typing` signal ≤1/s → HubHost.i_am_typing (state.hub_typing_at/hub_name → /messages "typing");
+  POST /typing → state.on_typing → HubHost.typing → `they_are_typing` (TYPING_FOR 4 s; stops when their message
+  arrives). `core/hub/spinners.py` (one-row ports: loop default, classic, bounce, scan, wave, slide; STEP_MS 83),
+  config `walkie_spinner`, Settings › Phone and Hub combo. Walkie items carry "name"; client.send(text, name),
+  client.typing(name). Window `_walkie_name()` = first name lower-cased, else "hub". GIFs: scratchpad/hubwin.
+- Typewriter (owner: "as if its typing it out infront of you"): `show_messages(items, animate)` — theirs with
+  animate (window: only while the page is on screen) → `_pending` (prefix, body), `_type_tick` every CHAR_MS 28,
+  `_step` letters so ≤ TYPE_MAX_MS 2500; anything else calls `finish_typing()` first (order kept).
+
 ## Conventions (owner's standing preferences)
 - Colour never on text — use left bars, borders, small bar widgets. No pills/badges.
 - Selected / checked / chosen = `@raised` fill + amber icon (owner's option 4 of 4, 2026-12-03), never

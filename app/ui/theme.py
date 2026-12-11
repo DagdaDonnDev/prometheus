@@ -540,6 +540,19 @@ def contrast(a: str, b: str) -> float:
     return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
 
 
+# Icons: the plain Lucide ones on Dark, Light and the high-contrast themes; a wireframe
+# (thin, square, low-poly — with a faint glow on the dark ones) on the retro and sci-fi themes
+PLAIN_ICONS = ("dark", "light", "contrast_dark", "contrast_light")
+
+
+def icon_style() -> str:
+    """'plain', 'wire' (light retro) or 'wire_glow' (dark retro)."""
+    name = state.name if state.name in THEME_INFO else "dark"
+    if name in PLAIN_ICONS:
+        return "plain"
+    return "wire" if THEME_INFO[name]["base"] == "light" else "wire_glow"
+
+
 def scanlines() -> bool:
     """Draw scan lines over the window? Any theme, unless switched off in Settings (on by default)."""
     return bool(state.scanlines)

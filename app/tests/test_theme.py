@@ -248,3 +248,45 @@ class TestRenderedSizes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestWireframeIcons(unittest.TestCase):
+    """Owner, 2026-12-11: the retro and sci-fi themes get wireframe icons; Dark, Light and the
+    two high-contrast themes keep the plain ones."""
+
+    def test_which_themes(self):
+        from ui import theme
+        old = theme.state.name
+        try:
+            for name in theme.THEME_INFO:
+                theme.state.name = name
+                want = "plain" if name in ("dark", "light", "contrast_dark", "contrast_light") else \
+                    ("wire" if theme.THEME_INFO[name]["base"] == "light" else "wire_glow")
+                self.assertEqual(theme.icon_style(), want, name)
+        finally:
+            theme.state.name = old
+
+    def test_the_wireframe_itself(self):
+        from ui.icons import _svg, wireframe
+        w = wireframe(_svg("radio"))
+        self.assertIn('stroke-width="1.25"', w)
+        self.assertIn('stroke-linecap="square"', w)
+        self.assertIn('stroke-linejoin="miter"', w)
+        self.assertNotIn("<circle", w)                # circles become polygons
+        self.assertIn("<polygon", w)
+        self.assertNotIn(' rx="', wireframe(_svg("calculator")))   # no rounded corners
+
+    def test_each_style_is_drawn_and_cached_apart(self):
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance() or QApplication([])
+        from ui import icons, theme
+        try:
+            theme.apply(app, "dark", 100, False)
+            plain = icons.pixmap("radio", 20, "text").toImage()
+            theme.apply(app, "terminal", 100, False)
+            wire = icons.pixmap("radio", 20, "text").toImage()
+            self.assertNotEqual(plain, wire)
+        finally:
+            theme.apply(app, "dark", 100, False)

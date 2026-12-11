@@ -30,6 +30,7 @@ class SettingsForms:
                 ("_build_voice_tab", "Voice", "mic"),
                 ("_build_appearance_tab", "Appearance", "sun"),
                 ("_build_obsidian_tab", "Obsidian", "notebook"),
+                ("_build_hub_tab", "Phone and Hub", "smartphone"),
                 ("_build_about_tab", "About", "info")]
 
     def _saved(self):
@@ -769,6 +770,77 @@ class SettingsForms:
         # (The map's wireframe switch is on the Map screen itself.)
         return w
 
+    def _build_hub_tab(self) -> QWidget:
+        """
+        This computer as the Hub: a phone on the same WiFi asks it (the same answers, the
+        same chats — they show up here too) and the two can text with the AI off.
+        Step 1: the switches  Step 2: the port and the token  Step 3: what to type on the phone
+        """
+        from PySide6.QtWidgets import QSpinBox
+        from core.hub import net
+        w = QWidget()
+        form = QFormLayout(w)
+        form.setSpacing(12)
+        self._hub_on = QCheckBox("Let a phone on this WiFi use this computer (be the Hub)")
+        self._hub_on.setChecked(bool(getattr(self.config, "hub_on", False)))
+        form.addRow(self._hub_on)
+        self._hub_ai = QCheckBox("Answer the phone's questions with the AI (off: walkie-talkie only)")
+        self._hub_ai.setChecked(bool(getattr(self.config, "hub_ai", True)))
+        form.addRow(self._hub_ai)
+        self._hub_port = QSpinBox()
+        self._hub_port.setRange(1024, 65535)
+        self._hub_port.setValue(int(getattr(self.config, "hub_port", 8080) or 8080))
+        form.addRow("Port:", self._hub_port)
+        from core.hub import spinners
+        self._spinner = QComboBox()
+        for key, words in spinners.NAMES.items():
+            self._spinner.addItem(words, key)
+        self._spinner.setCurrentIndex(max(0, self._spinner.findData(getattr(self.config, "walkie_spinner", "loop"))))
+        form.addRow("Typing spinner:", self._spinner)
+        row = QHBoxLayout()
+        self._hub_token = QLineEdit(getattr(self.config, "hub_token", "") or "")
+        self._hub_token.setPlaceholderText("Made when the Hub first starts")
+        row.addWidget(self._hub_token, 1)
+        again = QPushButton("New token")
+        again.setObjectName("quietBtn")
+        icons.put(again, "refresh-cw", tip="A new token — the phone needs the new one too")
+        again.clicked.connect(self._new_hub_token)
+        row.addWidget(again)
+        form.addRow("Token:", row)
+        self._hub_where = QLabel()
+        self._hub_where.setObjectName("infoValue")
+        self._hub_where.setWordWrap(True)
+        self._hub_where.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        form.addRow(self._hub_where)
+        self.hub_status = QLabel("")                 # set by the window: running, or why not
+        self.hub_status.setObjectName("infoLabel")
+        self.hub_status.setWordWrap(True)
+        form.addRow(self.hub_status)
+        note = QLabel("The phone and this computer must be on the same WiFi. Anyone with the token can ask "
+                      "this computer, so only give it to people you trust. Without a screen (a Pi): "
+                      "python main.py --headless")
+        note.setObjectName("noteLabel")
+        note.setWordWrap(True)
+        form.addRow(note)
+        self._addresses = net.local_addresses()
+        for box in (self._hub_port,):
+            box.valueChanged.connect(lambda *_: self._show_hub_where())
+        self._hub_token.textChanged.connect(lambda *_: self._show_hub_where())
+        self._show_hub_where()
+        return w
+
+    def _new_hub_token(self):
+        from core.hub.server import new_token
+        self._hub_token.setText(new_token())
+        self._hub_token.editingFinished.emit()
+
+    def _show_hub_where(self):
+        port = self._hub_port.value()
+        token = self._hub_token.text().strip() or "(made when the Hub starts)"
+        where = ", ".join(self._addresses) or "this computer isn't on a network"
+        self._hub_where.setText(f"On the phone, use: {where}" + (f"  · port {port}" if port != 8080 else "")
+                                + f"  · token {token}")
+
     def _build_about_tab(self) -> QWidget:
         w = QWidget()
         layout = QVBoxLayout(w)
@@ -842,6 +914,12 @@ class SettingsForms:
         self.config.theme           = self._theme.currentData() or "auto"
         self.config.text_scale      = self._text_scale.currentData() or 100
         self.config.scanlines       = self._scanlines.isChecked()
+        if hasattr(self, "_hub_on"):
+            self.config.hub_on    = self._hub_on.isChecked()
+            self.config.hub_ai    = self._hub_ai.isChecked()
+            self.config.hub_port  = self._hub_port.value()
+            self.config.hub_token = self._hub_token.text().strip()
+            self.config.walkie_spinner = self._spinner.currentData() or "loop"
 
         # Assistant
         # Assistant: every voice's profile, then switch to the chosen voice
@@ -1022,6 +1100,7 @@ class SettingsPage(SettingsForms, QWidget):
         "_build_voice_tab": "Reading replies aloud and listening to you.",
         "_build_appearance_tab": "Theme, text size and scan lines — it changes straight away.",
         "_build_obsidian_tab": "Keep a Prometheus folder in your Obsidian vault, and use your own notes as a source.",
+        "_build_hub_tab": "Let a phone on the same WiFi ask this computer, and text between the two.",
         "developer": "What happened behind each answer, the patterns it saw, and the checks.",
         "reset": "These can't be undone. A backup is saved first.",
         "updates": "Get the newest version, and see what this copy has and what it's missing.",

@@ -23,6 +23,12 @@ if os.path.normcase(sys.prefix).startswith(os.path.normcase(os.path.join(os.getc
 from core.ai.embedder import use_offline_cache_if_present
 use_offline_cache_if_present()
 
+# Headless Hub (core/hub): no window — answers a phone over WiFi from the command line
+#   python main.py --headless [--host 0.0.0.0] [--port 8080] [--no-ai] [--token TOKEN]
+if "--headless" in sys.argv:
+    from core.hub.headless import main as _headless_main
+    sys.exit(_headless_main([a for a in sys.argv[1:] if a != "--headless"]))
+
 # Step 1: check the packages the window needs before importing it, so a
 # missing install gives one clear instruction instead of a traceback
 _missing = []

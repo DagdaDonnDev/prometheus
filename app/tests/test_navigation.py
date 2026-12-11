@@ -349,7 +349,10 @@ class TestIconRail(unittest.TestCase):
         ids = [w.tab_id for w in top if w is not None and getattr(w, "tab_id", "")]
         self.assertEqual(ids[:2], ["prometheus", "coding"])        # (owner: coding right under companion)
         self.assertNotIn("wikipedia", ids)
-        self.assertEqual(nav._bottom_lay.count(), 0)
+        # Only the walkie-talkie is pinned at the bottom, hidden until this computer is a Hub
+        bottom = [nav._bottom_lay.itemAt(i).widget() for i in range(nav._bottom_lay.count())]
+        self.assertEqual([w.tab_id for w in bottom], ["walkie"])
+        self.assertTrue(bottom[0].isHidden())
         self.assertNotIn("review", nav._items)
         nav.set_active("survival")
         self.assertFalse(nav.column.isHidden())

@@ -957,6 +957,47 @@ Every section keeps its own chats, listed beside the rail, grouped
 Anything about suicide or self-harm, in any tab, switches to a calm, direct
 crisis response that asks whether you're safe and points you to a real person.
 
+### Phone and Hub (a phone uses this computer over WiFi)
+Run Prometheus on a laptop or a Raspberry Pi (the **Hub**) and use it from a phone on
+the same WiFi. The phone asks; the Hub does the work (library, gates, Training Path, the
+models) and sends the answer back as it's written. Both have Prometheus open and both
+see the conversation. (The phone app itself is still to come; this is the Hub side.)
+
+- **Turn it on:** Settings › **Phone and Hub** › *Let a phone on this WiFi use this
+  computer*. The page shows what to type on the phone: this computer's address, the port
+  (8080 unless you change it) and the **token** — a shared secret the phone sends with
+  every request. Anyone with the token can ask this computer, so keep it to your group;
+  *New token* makes another one (the phone then needs the new one).
+- **No screen (a Pi):** `python main.py --headless` — it prints the address and the
+  token, answers the phone, and anything you type in the console goes to the phone as a
+  walkie-talkie message. `--port 8080`, `--host 0.0.0.0`, `--token TOKEN` and `--no-ai`
+  (walkie-talkie only) as needed. Ctrl+C stops it.
+- **The phone's questions** go into the section it asked in, as an ordinary chat in that
+  section's list. If that chat is the one open on the laptop, the question and answer show
+  up there as they happen; otherwise the laptop's screen stays where it is and the status
+  line says what the phone asked. One answer at a time: while the phone's question is
+  being answered, sending one on the laptop waits (your words are kept), and the other way round.
+- **Walkie-talkie** (the radio at the bottom of the Chat rail, shown while the Hub is on):
+  texting between the person on the laptop and the one on the phone — no AI, no models,
+  nothing to drain the battery. It looks like a terminal: one line a message,
+  `[name]> text` (your first name from Settings › About you, else `hub`), a day line when
+  the day changes, and your own `[name]>` in front of the box — Enter sends. While the
+  other side is typing, `[their name]>` shows a little spinner under the log (the same
+  goes the other way). **Loop** by default; Settings › Phone and Hub › *Typing spinner*
+  picks Classic `| / - \`, Bounce, Scan, Wave or Slide instead. Their message then types
+  itself out in front of you, a few letters at a time (never more than about 2½ seconds);
+  yours, and everything already said, show at once. Messages are kept on the
+  laptop; a dot on the radio means one came in while you were elsewhere.
+- **Turning the AI off** (*Answer the phone's questions with the AI* unticked, or
+  `--no-ai`) leaves only walkie-talkie: the phone is told "The AI is off on the Hub — use
+  walkie-talkie."
+- **The header** shows a radio while the Hub is on: lit when the phone has been in touch in
+  the last 20 seconds ("Hub · phone connected"), grey when not ("Hub · no phone yet").
+- **What's kept:** every question, answer, message, connect and disconnect in
+  `memory/hub_logs.json`; walkie-talkie messages in `memory/walkie.json`.
+- **A wrong token** gets "Auth failed. Check the token in Settings." The phone going quiet
+  is logged ("disconnected") — nothing is queued for it (one phone, one Hub, WiFi only).
+
 ### Settings → Assistant
 Pick a **voice**, then give that voice its own **name** (header, chat tab,
 and what the model calls itself) and **personality** in plain words, e.g. "a
@@ -1584,6 +1625,14 @@ rules, so things are where you expect them:
   - *Mainframe* — warm white on charcoal with red-orange lamps, a freighter's computer room
   - *Ship's console* — slate panels, teal edges and amber read-outs, a starship bridge
   - *Cassette futurism* — putty-coloured hardware, brown labels and an orange button (light)
+- **The app icon** follows the theme too (header, window and taskbar): the original on
+  Dark, Light and high contrast; on the retro and sci-fi themes the hand turns solid in
+  the theme's own colour, the flame an outline, the frame a line (with the same faint
+  glow on the dark ones). The `Prometheus.exe` file's own icon stays the original.
+- **Icons** — Dark, Light and the two high-contrast themes keep the plain icons; every
+  retro and sci-fi theme draws them as a **wireframe**: thin lines with square ends, sharp
+  corners, circles as flat-sided polygons, and a faint glow under the lines on the dark ones,
+  like a vector display.
 - **Scan lines** — thin lines and darker corners like an old screen, over any
   theme (fainter on the light ones). On by default; switch them off here.
   (*Teletype* was taken out — if you'd picked it, you get *Cassette futurism*.)

@@ -55,19 +55,67 @@ def _svg(name: str) -> str:
     return _svg_cache[name]
 
 
+# ── Wireframe icons (owner, 2026-12-11: the retro and sci-fi themes get "a wireframe design";
+#    Dark, Light and the two high-contrast themes keep the plain ones) ──────────────────────
+WIRE_WIDTH = 1.25            # the thin line (Lucide's own is 2)
+GLOW_WIDTH = 3.4             # the faint glow under it, like a vector display (dark themes only)
+GLOW_OPACITY = 0.22
+
+
+def _polygon(cx: float, cy: float, r: float) -> str:
+    """A circle as straight sides (8, or 12 for big ones) — the low-poly look."""
+    import math
+    sides = 12 if r > 6 else 8
+    pts = " ".join(f"{cx + r * math.cos(math.pi * 2 * i / sides + math.pi / sides):.2f},"
+                   f"{cy + r * math.sin(math.pi * 2 * i / sides + math.pi / sides):.2f}" for i in range(sides))
+    return f'<polygon points="{pts}"'
+
+
+def wireframe(svg: str, width: float = WIRE_WIDTH) -> str:
+    """
+    A Lucide icon as a wireframe: thin lines, square ends, sharp corners (no rounded
+    rectangles), circles as polygons. Step by step, on the SVG text itself.
+    """
+    import re
+    s = re.sub(r'stroke-width="[^"]*"', f'stroke-width="{width}"', svg)
+    s = s.replace('stroke-linecap="round"', 'stroke-linecap="square"')
+    s = s.replace('stroke-linejoin="round"', 'stroke-linejoin="miter"')
+    s = re.sub(r'\s(?:rx|ry)="[^"]*"', "", s)
+
+    def circle(m):
+        attrs = dict(re.findall(r'(cx|cy|r)="([^"]*)"', m.group(0)))
+        try:
+            return _polygon(float(attrs["cx"]), float(attrs["cy"]), float(attrs["r"]))
+        except (KeyError, ValueError):
+            return m.group(0)
+    return re.sub(r"<circle\b[^>]*?(?=\s*/?>)", circle, s)
+
+
+def _render(data: str, px: int, painter: QPainter, opacity: float = 1.0):
+    renderer = QSvgRenderer(QByteArray(data.encode("utf-8")))
+    painter.setOpacity(opacity)
+    renderer.render(painter, QRectF(0, 0, px, px))
+
+
 def pixmap(name: str, size: int, tone: str = "text_muted", dpr: float = 2.0) -> QPixmap:
-    """The icon drawn at `size` px in a theme colour (crisp on high-DPI screens)."""
+    """The icon drawn at `size` px in a theme colour (crisp on high-DPI screens) — as a
+    wireframe in the themes that use one (theme.icon_style())."""
     colour = theme.color(tone)
-    key = (name, size, colour, dpr)
+    style = theme.icon_style()
+    key = (name, size, colour, dpr, style)
     if key not in _pixmaps:
         data = _svg(name).replace("currentColor", colour)
-        renderer = QSvgRenderer(QByteArray(data.encode("utf-8")))
         px = int(round(size * dpr))
         pix = QPixmap(px, px)
         pix.fill(Qt.transparent)
         p = QPainter(pix)
         p.setRenderHint(QPainter.Antialiasing)
-        renderer.render(p, QRectF(0, 0, px, px))
+        if style == "plain":
+            _render(data, px, p)
+        else:
+            if style == "wire_glow":                 # Step 1: the glow (dark themes)
+                _render(wireframe(data, GLOW_WIDTH), px, p, GLOW_OPACITY)
+            _render(wireframe(data), px, p)          # Step 2: the thin line
         p.end()
         pix.setDevicePixelRatio(dpr)
         _pixmaps[key] = pix

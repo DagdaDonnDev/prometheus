@@ -115,6 +115,15 @@ class Config:
     # Each page's left bar: folded to icons or not (the fold button), by page name
     bar_folded: Dict[str, bool] = field(default_factory=dict)
     scanlines: bool = True              # scan lines over the window, any theme (on by default)
+    # Phone and Hub (core/hub): this computer answers a phone over WiFi, or this copy uses a Hub
+    hub_on: bool = False                # be the Hub: a phone on the same WiFi can ask this computer
+    hub_port: int = 8080
+    hub_token: str = ""                 # shared secret; made the first time the Hub starts
+    hub_ai: bool = True                 # False = walkie-talkie only (`--no-ai`)
+    walkie_spinner: str = "loop"        # "someone is typing": loop | classic | bounce | scan | wave | slide
+    remote_host: str = ""               # the phone (APK, to come): the Hub's address on the WiFi
+    remote_port: int = 8080
+    remote_token: str = ""
     info_open: Optional[bool] = None    # the Info panel: None = open once there's something in it
     show_day_counter: bool = True
 
