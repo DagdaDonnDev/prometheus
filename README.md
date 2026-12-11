@@ -1072,6 +1072,17 @@ chat:
   their voice — a small model repeats an example word for word. A profile
   saved with a character's earlier wording picks the new one up by itself;
   your own words are never touched.
+- Measured with the 4B model, three questions each (2026-12-11), replies in
+  character before → now: Cave Johnson 0 → 3 of 3, Jarvis 1 → 3, GLaDOS 1 → 3,
+  PDA 3 → 3. GLaDOS then opened every reply with its example line and claimed
+  to read their vitals — it has no example line now and "no sensors on them".
+- **Shouting:** words in capitals are said as words ("THE LAB BOYS" → "the lab
+  boys"; it used to spell IT and LAB letter by letter), while abbreviations
+  stay spelled (GPS, CPR, DNA). What's around it decides: "the IT Crowd", "the
+  IT department" and "works in IT" are spelled, the film "IT" is said "it";
+  "the US" is spelled, "TELL US" is a word. A shouted line (capitals and "!")
+  is played up to 5 dB louder and a little higher and quicker — measured: 3 dB
+  louder than calm speech for "THE LAB BOYS SAID IT WORKS. NOW GET MAD!".
 - To hear a character say a line exactly: **say "…"** with the line in quotes.
 
 ### Sources and pictures

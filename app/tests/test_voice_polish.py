@@ -256,3 +256,35 @@ class TestCharactersSpeakTheirOwnWay(unittest.TestCase):
         x = (0.3 * np.sin(np.arange(22050) / 10)).astype(np.float32)
         y = polish.polish(x, 22050, lead=0.35)
         self.assertGreater(int(np.argmax(np.abs(y) > 0.01)), int(22050 * 0.3))
+
+
+class TestShouting(unittest.TestCase):
+    """Owner, 2026-12-11: "IT and LAB get spelled and it doesn't shout or raise volume"."""
+
+    def test_words_in_capitals_are_said_as_words_abbreviations_spelled(self):
+        from core.voice.polish import speech_text
+        self.assertEqual(speech_text("THE LAB BOYS SAID IT WORKS!"), "The lab boys said it works!")
+        self.assertEqual(speech_text("Use the GPS, do CPR, check the DNA."), "Use the GPS, do CPR, check the DNA.")
+
+    def test_it_and_us_by_what_is_around_them(self):
+        # Owner: "the movie IT or the show IT crowd" — the film is said "it"; information technology is spelled
+        from core.voice.polish import speech_text
+        self.assertEqual(speech_text("Have you watched IT? It scared me."), "Have you watched it? It scared me.")
+        self.assertEqual(speech_text("I love The IT Crowd."), "I love The I T Crowd.")
+        self.assertEqual(speech_text("She works in IT."), "She works in I T.")
+        self.assertEqual(speech_text("Ask the IT department."), "Ask the I T department.")
+        self.assertEqual(speech_text("Made in the US."), "Made in the U S.")
+        self.assertEqual(speech_text("TELL US NOW!"), "Tell us now!")
+
+    def test_a_shout_is_louder_and_a_calm_line_is_not(self):
+        import numpy as np
+        from core.voice import polish
+        self.assertGreater(polish.shout_level("ALRIGHT, LISTEN UP! That's SCIENCE!"), 0.5)
+        self.assertEqual(polish.shout_level("Boil it for one minute."), 0.0)
+        rate = 22050
+        t = np.arange(rate * 2) / rate
+        x = (0.2 * np.sin(2 * np.pi * 200 * t) * (1 + np.sin(2 * np.pi * 3 * t))).astype(np.float32)
+        calm = polish.polish(x, rate, sound="plain", ends="none")
+        loud = polish.polish(x, rate, sound="plain", ends="none", loud=1.0)
+        self.assertGreater(polish.loudness(loud, rate) - polish.loudness(calm, rate), 3.0)
+        self.assertLess(len(loud), len(calm))                    # a little quicker too

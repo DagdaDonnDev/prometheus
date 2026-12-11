@@ -379,6 +379,7 @@ class TTSEngine:
         Step 3: polished — trimmed, even loudness, soft edges, a natural pause
                 after it, and the harsh top end softened if that's on
         """
+        loud = polish.shout_level(text)          # read before the capitals become plain words
         text = polish.speech_text(clean_for_speech(text))
         if not text or not self._active_voice:
             return None
@@ -402,7 +403,8 @@ class TTSEngine:
             ok = False
         if ok and os.path.getsize(path) > 44:
             polish.polish_file(path, smooth=getattr(self.config, "tts_smooth", True), ends=polish.end_kind(text),
-                               sound=getattr(self.config, "tts_sound", "") or None, pauses=pauses, lead=lead)
+                               sound=getattr(self.config, "tts_sound", "") or None, pauses=pauses, lead=lead,
+                               loud=loud)
             return path
         _remove(path)
         return None

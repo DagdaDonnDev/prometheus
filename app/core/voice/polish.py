@@ -144,9 +144,54 @@ def years(text: str) -> str:
     return t
 
 
+# Capitals that ARE abbreviations, said letter by letter; any other word in capitals is
+# a shouted word and said as a word (owner, 2026-12-11: Piper spelled "IT" and "LAB")
+SPELLED = {"AI", "ID", "UK", "USA", "EU", "UN", "USB", "LED", "SOS", "UV", "IV", "ER", "ICU", "DNA", "RNA", "TV",
+           "PC", "OK", "AM", "PM", "BC", "AD", "HQ", "IQ", "CEO", "FAQ", "PDA", "ATM", "EMT", "IED", "HIV", "MRI",
+           "GPS", "CPR", "SMS", "PDF", "MB", "GB", "KB", "AC", "DC", "ADHD", "PTSD", "OCD", "NHS", "FBI", "CIA"}
+_CAPS_WORD = re.compile(r"\b[A-Z]{2,}\b")
+
+
+# Capitals that are a word OR letters, by what's around them (owner, 2026-12-11: "the movie IT
+# or the show IT crowd"): the film is said "it" anyway; information technology is spelled
+_SPELL_HERE = [
+    (r"\bIT(?=\s+(?i:crowd|department|dept|support|team|guy|guys|person|people|job|jobs|worker|workers|staff|"
+     r"desk|helpdesk|help desk|manager|security|systems?|skills?|course|degree|industry|sector|work|"
+     r"professional|consultant|technician|admin)\b)", "I T"),
+    (r"\b((?:in|into|of|for) )IT(?=\s*(?:[.,;!?]|$|\band\b|\bor\b))", r"\1I T"),
+    (r"\b((?:the|The|THE) )US\b", r"\1U S"),
+]
+
+
+def caps_as_words(text: str) -> str:
+    """\"THE LAB BOYS SAID IT\" → \"The lab boys said it\" for the voice; GPS, CPR, DNA, the IT
+    department and the US stay spelled. A sentence's first word keeps its capital."""
+    for pattern, spelled in _SPELL_HERE:
+        text = re.sub(pattern, spelled, text)
+
+    def fix(m):
+        word = m.group(0)
+        if word in SPELLED or not re.search(r"[AEIOUY]", word):
+            return word
+        before = text[:m.start()].rstrip()
+        starts = not before or before.endswith((".", "!", "?", ":", "\n")) or before.endswith(("\"", "“"))
+        return word.capitalize() if starts else word.lower()
+    return _CAPS_WORD.sub(fix, text)
+
+
+def shout_level(text: str) -> float:
+    """0 (calm) … 1 (shouting): words in capitals and exclamation marks."""
+    words = re.findall(r"[A-Za-z]{2,}", text)
+    if not words:
+        return 0.0
+    caps = sum(1 for w in words if w.isupper() and w not in SPELLED) / len(words)
+    bangs = min(text.count("!"), 3) / 3
+    return round(min(1.0, 0.7 * min(1.0, caps * 1.5) + 0.4 * bangs), 2)
+
+
 def speech_text(text: str) -> str:
     """Written-out units and short forms, years as they're said, brackets as pauses, no emoji."""
-    t = years(_EMOJI.sub("", text))
+    t = caps_as_words(years(_EMOJI.sub("", text)))
     for pattern, words in _UNITS + _SHORT:
         t = re.sub(pattern, words, t)
     t = re.sub(r"\s*\(([^()]{1,120})\)\s*", r", \1, ", t)    # (an aside) → a pause either side
@@ -481,8 +526,21 @@ STUDIO_EQ = [(300, -2.5, 1.2),       # less "boxy" / muddy (200–400 Hz)
                                      # there's no "air" band above it to lift)
 
 
+SHOUT_DB = 5.0          # a shouted piece this much louder than calm speech…
+SHOUT_PITCH = 0.05      # …and this much higher and quicker (5 %, about a semitone)
+
+
+def shout(x: np.ndarray, level: float) -> np.ndarray:
+    """Higher and quicker for a shout: played back a little faster (resampled)."""
+    if level <= 0 or len(x) < 64:
+        return x
+    k = 1.0 + SHOUT_PITCH * level
+    pos = np.arange(0, len(x) - 1, k)
+    return np.interp(pos, np.arange(len(x)), x).astype(np.float32)
+
+
 def polish(x: np.ndarray, rate: int, smooth: bool = True, ends: str = "sentence",
-           sound: str = None, pauses: dict = None, lead: float = 0.0) -> np.ndarray:
+           sound: str = None, pauses: dict = None, lead: float = 0.0, loud: float = 0.0) -> np.ndarray:
     """
     sound: "plain" | "clean" | "studio" (None: "clean" if smooth else "plain").
     A studio's order:
@@ -506,13 +564,15 @@ def polish(x: np.ndarray, rate: int, smooth: bool = True, ends: str = "sentence"
         x = de_ess(x, rate)
         x = warmth(x)
     pause_n = int(rate * (pauses or PAUSE_AFTER).get(ends, 0.1))     # a character's own pauses, if given
-    x = limit(normalise(x, rate), rate)
+    # a shouted piece (loud 0…1, shout_level): louder, a little higher and quicker
+    x = shout(x, loud)
+    x = limit(normalise(x, rate, TARGET_LUFS + SHOUT_DB * loud), rate)
     x = fade(x, rate)
     return np.concatenate([np.zeros(int(rate * lead), dtype=np.float32), x, np.zeros(pause_n, dtype=np.float32)])
 
 
 def polish_file(path: str, smooth: bool = True, ends: str = "sentence", sound: str = None,
-                pauses: dict = None, lead: float = 0.0) -> bool:
+                pauses: dict = None, lead: float = 0.0, loud: float = 0.0) -> bool:
     """The wav Piper wrote, polished in place. False (file untouched) if it can't be read."""
     try:
         x, rate = read_wav(path)
@@ -520,5 +580,5 @@ def polish_file(path: str, smooth: bool = True, ends: str = "sentence", sound: s
         return False
     if len(x) == 0:
         return False
-    write_wav(path, polish(x, rate, smooth, ends, sound, pauses, lead), rate)
+    write_wav(path, polish(x, rate, smooth, ends, sound, pauses, lead, loud), rate)
     return True

@@ -1810,3 +1810,10 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   `updated()` move saved profiles off older wordings (Config.use_voice). `personas.DELIVERY` (rate, expression
   multipliers, sentence/comma pauses, before_warning) → `TTSEngine._delivery` → Piper length/noise/sentence_silence +
   polish pauses/lead; `config.tts_character_delivery` (Settings › Voice). Piper reads CAPITALS as words (checked).
+- Real-model A/B (scratchpad/persona_ab/ab.py, qwen3:4b-instruct, 3 questions): Cave 0→3, Jarvis 1→3, GLaDOS 1→3,
+  PDA 3→3, Data 1→1 (its check counted a quoted "how's it going?"). GLaDOS copied its example line 3/3 → example
+  removed, "no sensors"; STEP_BACK says never repeat the example line (old STEP_BACKs in EARLIER_STEP_BACK).
+- Owner: "IT and LAB get spelled and it doesn't shout": polish `caps_as_words` (capitals → lower case unless in
+  SPELLED or vowel-less; sentence start keeps its capital) with `_SPELL_HERE` context rules (IT + crowd/department/
+  support…, "in IT", "the US" → "I T" / "U S"); `shout_level(text)` (caps share + "!") → polish `loud` = +SHOUT_DB 5
+  × level on the LUFS target and `shout()` resample 5 % higher/quicker. Checked with Piper + Whisper.
