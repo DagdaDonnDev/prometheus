@@ -783,6 +783,7 @@ class MainWindow(QMainWindow):
         self.chat_view.suggestion_clicked.connect(self._on_send)
         self.chat_view.message_action.connect(self._on_message_action)
         self.chat_view.source_clicked.connect(self._open_source)
+        self.chat_view.app_clicked.connect(self._open_app_slug)
         self.chat_view.assessment_requested.connect(self._show_assessment)
         # The conversation and its message box sit together
         self._chat_pane = QWidget()
@@ -2007,6 +2008,7 @@ class MainWindow(QMainWindow):
         tab.add_message("assistant", text)
         if record:
             tab.history[-1]["app"] = record
+            self.chat_view.add_app_row(record)
         if made.code and not made.ok:
             tab.history[-1]["code"] = {"code": made.code, "output": made.problem[:500]}
         self.chat_view.attach_last(tab.history[-1])
@@ -2026,6 +2028,17 @@ class MainWindow(QMainWindow):
 
     def _app_closed(self):
         self.app_panel.hide()
+
+    def _open_app_slug(self, slug: str):
+        """"Open <app>" under the reply that made it: back in the right bar."""
+        from core import apps
+        tool = apps.get(slug)
+        if tool is None:
+            self._say("⚠ That app isn't kept any more (only the newest 20 not installed are)", 6000)
+            return
+        if self.app_panel.has_app() and self.app_panel.tool.slug == slug and self.app_panel.isVisible():
+            return
+        self._open_app(tool)
 
     def _app_installed(self, slug: str, on: bool):
         self._fill_tools_bar()

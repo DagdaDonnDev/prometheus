@@ -283,6 +283,8 @@ class _TileJob(QRunnable):
 
 class FlatMap(QWidget):
     location_clicked = Signal(float, float)        # lat, lon
+    waypoint_clicked = Signal(int)                 # a waypoint's flag was clicked: its id
+    waypoint_moved = Signal(int, float, float)     # the picked waypoint was dragged: id, lat, lon
     hovered = Signal(float, float)                 # lat, lon under the pointer (NaN, NaN = left the map)
 
     def __init__(self, layers: map_layers.Layers = None, parent=None):
@@ -297,7 +299,9 @@ class FlatMap(QWidget):
         self.zoom = 2.0
         self.marker = None                                        # (lat, lon) picked or searched
         self.me = None                                            # (lat, lon) where you are (This is where I am)
-        self.waypoints = []                                       # [(lat, lon, name)] saved places
+        self.waypoints = []                                       # [(lat, lon, name[, id])] saved places
+        self.picked_waypoint = None                               # its id: ringed, and can be dragged
+        self._drag_wp = None                                      # [id, press position, moved]
         self.trail = []                                           # [(lat, lon)] where you've been, in order
         self.journal = []                                         # [(lat, lon, "3 Dec")] journal entries with a place
         self.show_grid = False                                    # latitude / longitude lines
@@ -373,8 +377,28 @@ class FlatMap(QWidget):
     def wheelEvent(self, e):
         self._zoom_at(0.5 if e.angleDelta().y() > 0 else -0.5, e.position())
 
+    def _waypoint_at(self, pos):
+        """The id of the waypoint whose flag is under `pos` (None if none): the pole and the
+        flag, a few pixels round them."""
+        x, y = pos.x(), pos.y()
+        for w in reversed(self.waypoints):
+            if len(w) < 4 or w[3] is None:
+                continue
+            for sx, sy in self._near(*self._world(w[0], w[1])):
+                if sx - 6 <= x <= sx + 15 and sy - 20 <= y <= sy + 5:
+                    return w[3]
+        return None
+
     def mousePressEvent(self, e):
+        # A press on the picked waypoint's flag drags the flag (any other flag: a click picks it;
+        # dragging an unpicked flag pans the map, so a flag never moves by accident)
+        wid = self._waypoint_at(e.position())
+        if wid is not None and wid == self.picked_waypoint:
+            self._drag_wp = [wid, e.position(), False]
+            self.setCursor(Qt.ClosedHandCursor)
+            return
         self._drag = (e.position(), self.cx, self.cy, False)
+        self._press_wp = wid
         self.setCursor(Qt.ClosedHandCursor)
 
     def _lat_lon_at(self, sx, sy):
@@ -387,8 +411,20 @@ class FlatMap(QWidget):
         super().leaveEvent(e)
 
     def mouseMoveEvent(self, e):
+        if self._drag_wp:
+            wid, start, moved = self._drag_wp
+            d = e.position() - start
+            if moved or abs(d.x()) + abs(d.y()) > 6:
+                self._drag_wp[2] = True
+                lat, lon = self._lat_lon_at(e.position().x(), e.position().y())
+                self.waypoints = [(lat, lon, w[2], w[3]) if len(w) > 3 and w[3] == wid else w for w in self.waypoints]
+                self.marker = (lat, lon)
+                self.update()
+            return
         if not self._drag:
             self.hovered.emit(*self._lat_lon_at(e.position().x(), e.position().y()))
+            self.setCursor(Qt.PointingHandCursor if self._waypoint_at(e.position()) is not None
+                           else Qt.OpenHandCursor)
             return
         if self._drag:
             start, cx, cy, _ = self._drag
@@ -401,9 +437,24 @@ class FlatMap(QWidget):
                 self.update()
 
     def mouseReleaseEvent(self, e):
+        if self._drag_wp:
+            wid, _, moved = self._drag_wp
+            self._drag_wp = None
+            self.setCursor(Qt.PointingHandCursor)
+            if moved:
+                lat, lon = self._lat_lon_at(e.position().x(), e.position().y())
+                self.waypoint_moved.emit(wid, lat, lon)
+            else:
+                self.waypoint_clicked.emit(wid)
+            return
         moved = self._drag and self._drag[3]
         self._drag = None
         self.setCursor(Qt.OpenHandCursor)
+        wid = getattr(self, "_press_wp", None)
+        self._press_wp = None
+        if not moved and wid is not None:
+            self.waypoint_clicked.emit(wid)
+            return
         if not moved:
             lat, lon = self._lat_lon_at(e.position().x(), e.position().y())
             self.set_marker(lat, lon)
@@ -721,10 +772,18 @@ class FlatMap(QWidget):
 
     def _draw_waypoints(self, p: QPainter):
         """Saved places: a small flag, and the name from zoom 7."""
-        for la, lo, name in self.waypoints:
+        for w in self.waypoints:
+            la, lo, name = w[:3]
+            picked = len(w) > 3 and w[3] is not None and w[3] == self.picked_waypoint
             for sx, sy in self._near(*self._world(la, lo)):
                 if not (-40 < sx < self.width() + 40 and -40 < sy < self.height() + 40):
                     continue
+                if picked:                       # the picked one: a ring round its foot
+                    p.setPen(QPen(QColor(theme.color("bg")), 4))
+                    p.setBrush(Qt.NoBrush)
+                    p.drawEllipse(QPointF(sx, sy), 7, 7)
+                    p.setPen(QPen(QColor(theme.color("accent")), 2))
+                    p.drawEllipse(QPointF(sx, sy), 7, 7)
                 p.setPen(QPen(QColor(theme.color("bg")), 4))
                 p.drawLine(QPointF(sx, sy), QPointF(sx, sy - 16))
                 p.setPen(QPen(QColor(theme.color("text")), 2))

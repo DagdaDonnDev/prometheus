@@ -197,6 +197,8 @@ class TestMake(unittest.TestCase):
         asked = []
 
         def write(system, prompt):
+            if system == apps.PLAN_SYSTEM:
+                return ""                                                  # (no plan: in one go)
             asked.append(prompt)
             return replies[len(asked) - 1]
         made = apps.make("make a tally counter app", write, lambda s, p: "SAFE")
@@ -283,7 +285,7 @@ def on_event(app, name, values):
         self.assertEqual(apps.test_run(self.CODE), "")
         dead = self.CODE.replace("app.marks.add", "pass  # app.marks.add").replace(
             "        app.marks.update(app.neighbours(values[\"x\"], values[\"y\"]))\n", "")
-        self.assertIn("no key changes anything on the board", apps.test_run(dead))
+        self.assertIn("the board starts finished", apps.test_run(dead))
 
     def test_cursor_keys_and_clicks_in_the_panel(self):
         from PySide6.QtWidgets import QApplication
@@ -423,3 +425,92 @@ def on_event(app, name, values):
                          lambda s, p: "TITLE: T\nHOW: x\n```python\n" + TALLY + "```", lambda s, p: "SAFE")
         self.assertTrue(made.ok)
         self.assertEqual(made.plan, [])
+
+
+class TestFromTheOwnersTries(unittest.TestCase):
+    """2026-12-11: a snake with no food, a complaint read as a library question, a
+    minesweeper that opened finished, a board cut off at the bottom, no way back to a closed app."""
+
+    def test_a_complaint_about_the_app_is_a_fix(self):
+        last = {"slug": "snake-game", "title": "Snake Game"}
+        self.assertTrue(apps.wants_change("Theres no apples or way to elongate the snake in the snake game", last))
+        self.assertTrue(apps.wants_change("it doesn't move", last))
+        self.assertTrue(apps.wants_change("the board is missing the score", last))
+        self.assertFalse(apps.wants_change("what should I do if I can't find water?", last))
+        self.assertFalse(apps.wants_change("Theres no apples in the snake game", {}))
+
+    def test_a_short_request_gets_its_checklist(self):
+        prompts, reviewed = [], []
+
+        def write(system, prompt):
+            if system == apps.PLAN_SYSTEM:
+                return "- a counter on screen\n- Add one button raises it\n- Reset sets it to 0"
+            prompts.append(prompt)
+            return "TITLE: Counter\nHOW: Press Add.\n```python\n" + TALLY + "```"
+
+        def check(system, prompt):
+            reviewed.append(prompt)
+            return "OK" if system == apps.LOGIC_SYSTEM else "SAFE"
+        made = apps.make("make a counter app", write, check)
+        self.assertTrue(made.ok, made.steps)
+        self.assertIn("It must do ALL of these:\n- a counter on screen", prompts[0])
+        self.assertIn("- Reset sets it to 0", reviewed[0])                 # the review reads it against the list
+
+    def test_a_change_is_reviewed_against_what_they_said(self):
+        reviewed = []
+
+        def check(system, prompt):
+            reviewed.append(prompt)
+            return "OK" if system == apps.LOGIC_SYSTEM else "SAFE"
+        made = apps.make("there's no reset button", lambda s, p: "TITLE: Counter\nHOW: x\n```python\n" + TALLY + "```",
+                         check, earlier=TALLY)
+        self.assertTrue(made.ok, made.steps)
+        self.assertEqual(made.plan, ["there's no reset button"])
+        self.assertIn("- there's no reset button", reviewed[0])
+
+    def test_a_plan_that_is_code_is_no_plan(self):
+        self.assertEqual(apps.plan("snake", lambda s, p: "```python\ndef start(app):\n    pass\n```"), [])
+
+    FINISHED = TestBoard.CODE.replace("app.marks = set()", "app.marks = {(x, y) for x in range(W) for y in range(H)}")
+
+    def test_a_board_that_opens_finished_fails(self):
+        self.assertIn("the board starts finished", apps.test_run(self.FINISHED))
+        won = TestBoard.CODE.replace("    draw(app)\n\ndef on_event",
+                                     "    draw(app)\n    app.label('You win!')\n\ndef on_event")
+        self.assertIn("'You win' as soon as it opens", apps.test_run(won))
+        self.assertEqual(apps.test_run(TestBoard.CODE), "")
+
+    def test_the_board_shows_every_row_in_the_themed_font(self):
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtGui import QFontMetricsF
+        app = QApplication.instance() or QApplication([])
+        from ui import theme
+        theme.apply(app, "terminal", 130)                                   # a bigger, styled font
+        self.addCleanup(lambda: theme.apply(app, "dark", 100))
+        from ui.panels.app_panel import _Screen
+        s = _Screen(10, 10, board=True)
+        s.show_lines(["1234567890"] * 10)
+        s.show()
+        app.processEvents()
+        fm = QFontMetricsF(s.font())
+        self.assertGreaterEqual(s.viewport().height(), fm.lineSpacing() * 10 + 2 * s.document().documentMargin() - 1)
+        self.assertGreaterEqual(s.viewport().width(), fm.horizontalAdvance("M" * 10) + 2 * s.document().documentMargin() - 1)
+        last = s.document().lastBlock()
+        rect = s.blockBoundingGeometry(last).translated(s.contentOffset())
+        self.assertLessEqual(rect.bottom(), s.viewport().height())          # the 10th row isn't cut
+        s.close()
+
+    def test_open_under_the_reply_brings_a_closed_app_back(self):
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance() or QApplication([])
+        from ui.chat.chat_view import ChatView
+        view = ChatView()
+        got = []
+        view.app_clicked.connect(got.append)
+        n = view._place_sources({"role": "assistant", "app": {"slug": "snake-game", "title": "Snake Game"}}, 0)
+        self.assertEqual(n, 1)
+        from ui.chat.app_row import AppRow
+        row = view.findChildren(AppRow)[0]
+        self.assertEqual(row.button.text(), "Open Snake Game")
+        row.button.click()
+        self.assertEqual(got, ["snake-game"])

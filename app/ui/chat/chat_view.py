@@ -265,6 +265,7 @@ class ChatView(QWidget):
     assessment_requested = Signal()      # the situation-check card was tapped
     message_action       = Signal(str, object)   # copy / edit / retry / delete, message dict
     source_clicked       = Signal(dict)          # a source under an answer: open it there
+    app_clicked          = Signal(str)           # "Open <app>" under a reply that made one: its slug
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -419,7 +420,21 @@ class ChatView(QWidget):
             from ui.chat.check_note import CheckNote
             self._messages_layout.insertWidget(index + placed, CheckNote(check["note"], check.get("lines", [])))
             placed += 1
+        # An app it made: Open (the right bar can be closed)
+        if msg.get("app"):
+            self._messages_layout.insertWidget(index + placed, self._app_row(msg["app"]))
+            placed += 1
         return placed
+
+    def _app_row(self, record: dict):
+        from ui.chat.app_row import AppRow
+        row = AppRow(record)
+        row.open_requested.connect(self.app_clicked)
+        return row
+
+    def add_app_row(self, record: dict):
+        """Under the reply that just made an app."""
+        return self.add_card(self._app_row(record))
 
     def _hide_welcome(self):
         """The first message replaces the welcome panel."""

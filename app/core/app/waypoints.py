@@ -203,6 +203,17 @@ class Waypoints:
         with self._db() as db:
             db.execute("UPDATE waypoints SET name=? WHERE id=?", (name.strip() or "Waypoint", wid))
 
+    def move(self, wid: int, lat: float, lon: float):
+        with self._db() as db:
+            db.execute("UPDATE waypoints SET lat=?, lon=? WHERE id=?", (lat, lon, wid))
+
+    def edit(self, wid: int, name: str, note: str = ""):
+        with self._db() as db:
+            db.execute("UPDATE waypoints SET name=?, note=? WHERE id=?", (name.strip() or "Waypoint", note.strip(), wid))
+
+    def get(self, wid: int) -> Optional[Waypoint]:
+        return next((w for w in self.all() if w.id == wid), None)
+
     def delete(self, wid: int):
         with self._db() as db:
             db.execute("DELETE FROM waypoints WHERE id=?", (wid,))

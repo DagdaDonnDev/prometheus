@@ -261,9 +261,37 @@ def wants_app(text: str) -> bool:
     return bool(_APP_WORDS.search(text or ""))
 
 
+# A complaint about the app just made ("there's no apples", "it doesn't grow", "can't turn")
+_COMPLAINT = re.compile(
+    r"\b(?:there'?s no|there is no|there are no|theres no|no way to|doesn'?t|does not|don'?t|can'?t|cannot|"
+    r"won'?t|isn'?t|is not|aren'?t|not working|nothing happens|missing|broken|stuck|crash(?:es|ed)?|"
+    r"never|should|wrong|bug|instead of)\b", re.I)
+_APP_NOUNS = re.compile(r"\b(?:game|app|tool|board|screen|button|buttons|snake|player|score|table|list)\b", re.I)
+
+
+def _names_last(text: str, last: Dict) -> bool:
+    """The message names the app just made: a word of its title, or game/app/board…"""
+    words = {w.lower() for w in re.findall(r"[A-Za-z]{3,}", (last or {}).get("title", ""))} - {"the", "app", "game"}
+    said = {w.lower() for w in re.findall(r"[A-Za-z]{3,}", text or "")}
+    return bool(words & said) or bool(_APP_NOUNS.search(text or ""))
+
+
 def wants_change(text: str, last: Optional[Dict]) -> bool:
-    """A short message about the app just made ("make it faster")."""
-    return bool(last) and len((text or "").split()) <= 25 and bool(_CHANGE.search(text or ""))
+    """
+    A message about the app just made: a change ("make it faster", ≤25 words), or a
+    complaint about it ("there's no apples in the snake game", ≤40 words) — that one's a
+    fix. A complaint has to name the app (or say "it" in a short message), so "what
+    should I do if I can't find water?" after making an app is still a question.
+    """
+    text = text or ""
+    if not last:
+        return False
+    n = len(text.split())
+    if n <= 25 and _CHANGE.search(text):
+        return True
+    if n <= 40 and _COMPLAINT.search(text):
+        return _names_last(text, last) or (n <= 12 and bool(re.search(r"\bit\b", text, re.I)))
+    return False
 
 
 def about_last(text: str) -> bool:
@@ -690,6 +718,45 @@ if _TESTING:
                                      "loop\n")
                     sys.exit(1)
     _shape()
+    # A game starts at its beginning: not "You win" / "Game over" the moment it opens, and on a board
+    # the main action (space / enter / a click) changes something (a minesweeper opened fully
+    # revealed and passed every other check: only R, which deals a new board, changed it)
+    def _words(v):
+        return v if isinstance(v, str) else " ".join(_words(r) for r in v) if isinstance(v, list) else str(v)
+    _opening = " ".join(_words(_shown(app, w["kind"], app._values.get(w["id"])))
+                        for w in app._widgets if w["kind"] not in ("input", "number", "button"))
+    import re as _re
+    _done_words = _re.search(r"(?i)\b(?:you win|you won|you lose|you lost|game over|congratulations|"
+                            r"well done)\b", _opening)
+    if _STRICT and _done_words:
+        sys.stderr.write(f"it says {_done_words.group(0)!r} as soon as it opens — start(app) must begin a new "
+                         "game (nothing won or lost yet); show that only when it really happens\n")
+        sys.exit(1)
+    _acted = False                               # the main action changed the board just after opening
+    if _STRICT and _cursors and not app.tick:
+        def _boards():
+            return [tuple(_shown(app, "screen", app._values.get(w["id"]))) for w in app._widgets if w.get("cursor")]
+        bid = next(iter(_cursors))
+        bw, bh = _board_size(bid)
+        start_board, acted = _boards(), False
+        for cell in ((bw // 2, bh // 2), (0, 0), (bw - 1, bh - 1)):
+            for key in ("space", "enter", "click"):
+                _event("key", {"key": "click", "x": cell[0], "y": cell[1]} if key == "click"
+                       else {"key": key})
+                _flush(app)
+                if _boards() != start_board:
+                    acted = True
+                    break
+            if acted:
+                break
+            _event("key", {"key": "click", "x": cell[0], "y": cell[1]})   # (moves the cursor there)
+            _flush(app)
+        _acted = acted
+        if not acted:
+            sys.stderr.write("the board starts finished: right after it opens, space, enter or clicking a cell "
+                             "changes nothing on it — start(app) must set up a NEW game (cells hidden, nothing "
+                             "revealed or won yet), and space/enter/click must play the cell under the cursor\n")
+            sys.exit(1)
     # What a person would type: a date where it asks for a date, a number where it asks for one
     def _typed(w):
         words = (str(w.get("label", "")) + " " + w["id"]).lower()
@@ -838,7 +905,7 @@ if _TESTING:
         _flush(app)
         if _cursors and _screens() != boards_before:
             break                                    # something answered on the board: enough
-    if _STRICT and _cursors and _screens() == boards_before and not app.tick:
+    if _STRICT and _cursors and _screens() == boards_before and not app.tick and not _acted:
         sys.stderr.write("no key changes anything on the board — on a key (values[\"key\"] is \"space\", "
                          "\"enter\" or a letter, values[\"x\"], values[\"y\"] the cursor's cell) change that cell "
                          "and draw the board again\n")
@@ -1218,8 +1285,9 @@ PLAN_SYSTEM = (
     "You plan a small app before it's written. List what it must do as short lines: FIRST the core — "
     "the smallest version that already works and can be tried (for a game: the board or screen, moving, "
     "and its main action; for a tool: entering things and showing them) — then each extra feature on a "
-    "line of its own, in the order to add them. At most 6 lines, each under 15 words, each starting with "
-    "\"- \". Nothing else.")
+    "line of its own, in the order to add them. Include what anyone would expect from that kind of app even "
+    "if they didn't say it (a snake game: food appears, eating it makes the snake longer, hitting a wall or "
+    "itself ends the game). At most 6 lines, each under 15 words, each starting with \"- \". Nothing else.")
 STAGE_NOTE = ("Build ONLY this first, the core, so it works and can be tried — nothing else yet:\n- {core}\n"
               "(The rest comes later: {later}.)")
 ADD_NOTE = ("Here is the app so far — it works:\n```python\n{code}\n```\n"
@@ -1354,6 +1422,8 @@ def plan(asked: str, write: Callable[[str, str], str]) -> List[str]:
         reply = write(PLAN_SYSTEM, f"The app they asked for: {asked}") or ""
     except Exception:
         return []
+    if "```" in reply or "def " in reply:          # code came back, not a list
+        return []
     lines = [re.sub(r"^\s*(?:[-•*]|\d+[.)])\s*", "", ln).strip() for ln in reply.splitlines()]
     lines = [ln.strip("*` ") for ln in lines if ln and len(ln.split()) >= 2][:6]
     return lines if len(lines) >= 2 else []
@@ -1409,20 +1479,29 @@ def make(asked: str, write: Callable[[str, str], str], check: Optional[Callable[
     features = []
     if staged is None:
         staged = not earlier and len(asked.split()) > BIG_ASK
-    if staged and not earlier:
+    checklist = ""
+    if earlier:
+        # A change or a fix: what they said is the checklist the review reads it against
+        made.plan = [asked]
+    else:
+        # Every new app gets its list of what it must do (a short "make a simple snake game"
+        # came back with no food and nothing growing — nothing said a snake game needs them)
         say("Planning it")
-        features = plan(asked, write)
-        made.plan = features
-        made.steps.append("plan: " + " | ".join(features) if features else "plan: in one go")
+        made.plan = plan(asked, write)
+        made.steps.append("plan: " + " | ".join(made.plan) if made.plan else "plan: none came back")
+        if staged:
+            features = made.plan
+        elif made.plan:
+            checklist = "\n\nIt must do ALL of these:\n" + "\n".join(f"- {f}" for f in made.plan)
     if not features:
         # In one go (a short request, a change to an earlier app, or no plan came back)
-        prompt = asked if not earlier else CHANGE_NOTE.format(code=earlier) + f"\n\nWhat they want: {asked}"
+        prompt = (asked + checklist) if not earlier else CHANGE_NOTE.format(code=earlier) + f"\n\nWhat they want: {asked}"
         shape = "" if earlier else skeleton_for(asked)
         if shape:
             prompt += "\n\n" + SKELETON_NOTE.format(code=SKELETONS[shape])
             made.steps.append(f"skeleton: {shape}")
         title, how_to, code, error = _build(prompt, write, tries, how, moving, say, "Writing it", made.steps, inputs)
-        made.attempts = len(made.steps)
+        made.attempts = sum(", try " in st for st in made.steps)
         made.title, made.how, made.code = title or "App", how_to, code
         if error:
             made.problem = error
@@ -1440,7 +1519,7 @@ def make(asked: str, write: Callable[[str, str], str], check: Optional[Callable[
                                             strict=False)
         if error:
             made.title, made.how, made.code, made.problem = title or "App", how_to, code, error
-            made.attempts = len(made.steps)
+            made.attempts = sum(", try " in st for st in made.steps)
             return made
         made.title, made.how, made.code = title or "App", how_to, code
         # Then one feature at a time; a failed one is left out and the last working version kept
@@ -1463,10 +1542,10 @@ def make(asked: str, write: Callable[[str, str], str], check: Optional[Callable[
                                   start_code=made.code)
             if err:
                 made.title, made.problem = made.title or t, err
-                made.attempts = len(made.steps)
+                made.attempts = sum(", try " in st for st in made.steps)
                 return made
             made.code, made.title, made.how = c, t or made.title, h or made.how
-        made.attempts = len(made.steps)
+        made.attempts = sum(", try " in st for st in made.steps)
     # Step 3b: the logic review — the checker reads it against what was asked; named bugs go back
     # for fixing, and a fix is kept only if it still passes every test (a 4B model's minesweeper passed
     # every test with wrong numbers, reveals that opened mines, and "You win!" from the start)

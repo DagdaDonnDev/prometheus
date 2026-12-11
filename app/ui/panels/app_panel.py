@@ -9,7 +9,7 @@ Step 3: clicks, keys and picks go back to it with what's typed in its boxes;
         its changes ({"set": …}) update the widgets in place
 Step 4: if it crashes or stops answering, only this panel says so — Restart
         starts it again; Prometheus carries on
-The head: its name, Restart, Code (what it runs), Install as tool, Close.
+The head: its name, Restart, Code (what it runs), Close; Install as tool under the how-to line.
 """
 
 from PySide6.QtCore import QObject, Qt, QThread, Signal
@@ -55,10 +55,32 @@ class _Screen(QPlainTextEdit):
         self.setTextInteractionFlags(Qt.NoTextInteraction)
         font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
         self.setFont(font)
-        fm = self.fontMetrics()
-        w = max(4, min(width, 120))
-        h = max(2, min(height, 60))
-        self.setFixedSize(fm.horizontalAdvance("M") * w + 24, fm.lineSpacing() * h + 20)
+        self.cols = max(4, min(width, 120))
+        self.rows = max(2, min(height, 60))
+        self._fit()
+
+    def _fit(self):
+        """
+        Exactly cols × rows characters, measured with the font the style sheet gives it
+        (the theme's font and size replace the one set above — measured before that, a
+        10-row minesweeper showed 9½ rows) plus the frame, padding and document margins.
+        """
+        from PySide6.QtGui import QFontMetricsF
+        self.ensurePolished()
+        fm = QFontMetricsF(self.font())
+        m = self.contentsMargins()
+        doc = self.document().documentMargin()
+        extra_w = m.left() + m.right() + 2 * doc + 6
+        extra_h = m.top() + m.bottom() + 2 * doc + 6
+        self.setFixedSize(int(fm.horizontalAdvance("M" * self.cols) + extra_w + 0.999),
+                          int(fm.lineSpacing() * self.rows + extra_h + 0.999))
+
+    def changeEvent(self, e):
+        # A theme or text-size change gives it a new font: measure again
+        from PySide6.QtCore import QEvent
+        if e.type() in (QEvent.FontChange, QEvent.StyleChange) and hasattr(self, "rows"):
+            self._fit()
+        super().changeEvent(e)
 
     def show_lines(self, lines):
         text = "\n".join(lines) if isinstance(lines, list) else str(lines or "")
@@ -156,7 +178,6 @@ class AppPanel(QFrame):
             theme.fix_square(b, "row")
             head.addWidget(b)
         theme.fix_height(self._install, "row")
-        head.addWidget(self._install)
         self._close = QPushButton()
         icons.put(self._close, "x", tip="Close the app")
         theme.fix_square(self._close, "row")
@@ -169,6 +190,11 @@ class AppPanel(QFrame):
         self._how.setObjectName("hint")
         self._how.setWordWrap(True)
         outer.addWidget(self._how)
+        # Install on a row of its own (in the head it was cut to "Install as" at the bar's width)
+        row = QHBoxLayout()
+        row.addWidget(self._install)
+        row.addStretch()
+        outer.addLayout(row)
 
         # Its screen
         scroll = QScrollArea()

@@ -9,7 +9,8 @@ The toolbar's switches: grid, wireframe (both views), and each layer —
 heights, rivers, lakes, borders, ice, place names — remembered in config.
 """
 
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QDialog,
+                               QFormLayout, QLineEdit, QPlainTextEdit)
 from PySide6.QtCore import Qt, Signal
 
 from core.app.map_engine import MapEngine
@@ -33,6 +34,45 @@ def _short_date(created) -> str:
     return f"{d.day} {d.strftime('%b')}"
 
 
+class EditWaypointDialog(QDialog):
+    """A waypoint's name and note."""
+
+    def __init__(self, name: str, note: str = "", parent=None):
+        super().__init__(parent)
+        from ui.layout_helpers import size_dialog
+        self.setWindowTitle("Edit waypoint")
+        size_dialog(self, 340, 260, 400, 300)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 16, 16, 12)
+        lay.setSpacing(theme.GAP * 2)
+        lay.addWidget(icons.heading("Edit waypoint", "flag"))
+        form = QFormLayout()
+        form.setSpacing(theme.GAP * 2)
+        self.name = QLineEdit(name)
+        self.note = QPlainTextEdit(note)
+        self.note.setPlaceholderText("Anything to remember about it")
+        form.addRow("Name", self.name)
+        form.addRow("Note", self.note)
+        lay.addLayout(form, 1)
+        row = QHBoxLayout()
+        row.addStretch()
+        cancel = QPushButton("Cancel")
+        cancel.setObjectName("quietBtn")
+        cancel.clicked.connect(self.reject)
+        save = QPushButton("Save")
+        save.setObjectName("primaryBtn")
+        save.setDefault(True)
+        save.clicked.connect(self.accept)
+        for b in (cancel, save):
+            theme.fix_height(b, "action")
+            row.addWidget(b)
+        lay.addLayout(row)
+        theme.fit_controls(self)
+
+    def values(self):
+        return self.name.text().strip() or "Waypoint", self.note.toPlainText().strip()
+
+
 class LocationInfoPanel(QFrame):
     """
     What's at the spot you tap, top to bottom:
@@ -46,6 +86,7 @@ class LocationInfoPanel(QFrame):
     navigate_to_tab = Signal(str, str)        # tab_id, pre-filled query
     location_set = Signal(float, float, str)  # "This is where I am": lat, lon, name
     said = Signal(str)                        # a short message for the map's status line
+    waypoint_picked = Signal(object)          # the waypoint at the spot shown: its id, or None
     waypoints_changed = Signal()              # saved, renamed or deleted a waypoint
 
     def __init__(self, engine: MapEngine, parent=None):
@@ -193,7 +234,7 @@ class LocationInfoPanel(QFrame):
         action("Report weather here", "cloud-sun", self._report_weather)
         action("This is where I am", "map-pin", self._set_mine)
         self._save_btn = action("Save as a waypoint", "flag", self._save_waypoint)
-        self._rename_btn = action("Rename waypoint", "pencil", self._rename_waypoint)
+        self._rename_btn = action("Edit waypoint", "pencil", self._edit_waypoint)
         self._delete_btn = action("Delete waypoint", "trash-2", self._delete_waypoint)
         action("Survive here", "flame", self._ask_survival)
         action("Find resources", "package", self._ask_resources)
@@ -298,7 +339,9 @@ class LocationInfoPanel(QFrame):
         self._here_waypoint = w
         self._waypoint_row.setVisible(w is not None)
         if w:
-            self._waypoint_row.words.setText(f"Waypoint: {w.name}")
+            self._waypoint_row.words.setText(f"Waypoint: {w.name}" + (f"\n{w.note}" if w.note else "")
+                                             + "\nDrag its flag to move it.")
+        self.waypoint_picked.emit(w.id if w else None)
         self._save_btn.setVisible(w is None)
         self._rename_btn.setVisible(w is not None)
         self._delete_btn.setVisible(w is not None)
@@ -313,16 +356,24 @@ class LocationInfoPanel(QFrame):
             self.waypoints_changed.emit()
             self.said.emit(f"✓ Saved waypoint {name.strip() or 'Waypoint'}")
 
-    def _rename_waypoint(self):
-        from PySide6.QtWidgets import QInputDialog
+    def _edit_waypoint(self):
+        """Its name and a note ("spring, runs dry in August")."""
         w = self._here_waypoint
         if not w:
             return
-        name, ok = QInputDialog.getText(self.window(), "Rename waypoint", "New name:", text=w.name)
-        if ok:
-            self.store.rename(w.id, name)
+        dialog = EditWaypointDialog(w.name, w.note, self.window())
+        if dialog.exec():
+            name, note = dialog.values()
+            self.store.edit(w.id, name, note)
             self._show_waypoint()
             self.waypoints_changed.emit()
+            self.said.emit(f"✓ Saved waypoint {name.strip() or 'Waypoint'}")
+
+    def show_waypoint(self, wid: int):
+        """Show a waypoint picked on the map (its own spot, so the panel finds it)."""
+        w = self.store.get(wid)
+        if w:
+            self.update_location(w.lat, w.lon)
 
     def _delete_waypoint(self):
         from ui.layout_helpers import confirm_danger
@@ -427,6 +478,8 @@ class MapWidget(QWidget):
         self.canvas.layers_shown = dict(self._show)
         self.canvas.restyle()
         self.canvas.location_clicked.connect(self._on_location_clicked)
+        self.canvas.waypoint_clicked.connect(self._on_waypoint_clicked)
+        self.canvas.waypoint_moved.connect(self._on_waypoint_moved)
         self.canvas.hovered.connect(self._on_hover)
 
         # Step 2: toolbar
@@ -456,6 +509,7 @@ class MapWidget(QWidget):
         self.info_panel.location_set.connect(self.location_set)
         self.info_panel.said.connect(self._say)
         self.info_panel.waypoints_changed.connect(self.refresh_overlays)
+        self.info_panel.waypoint_picked.connect(self._waypoint_picked)
         content.addWidget(self.info_panel)
 
         layout.addLayout(content)
@@ -596,6 +650,27 @@ class MapWidget(QWidget):
         self.globe.set_marker(lat, lon)
         self.info_panel.update_location(lat, lon)
 
+    def _on_waypoint_clicked(self, wid: int):
+        """A flag clicked: that waypoint, picked (its name, Edit, Delete; drag the flag to move it)."""
+        w = self.info_panel.store.get(wid)
+        if w:
+            self.canvas.set_marker(w.lat, w.lon)
+            self.globe.set_marker(w.lat, w.lon)
+            self.info_panel.show_waypoint(wid)
+
+    def _on_waypoint_moved(self, wid: int, lat: float, lon: float):
+        w = self.info_panel.store.get(wid)
+        if not w:
+            return
+        self.info_panel.store.move(wid, lat, lon)
+        self.refresh_overlays()
+        self._on_waypoint_clicked(wid)
+        self._say(f"✓ Moved waypoint {w.name}")
+
+    def _waypoint_picked(self, wid):
+        self.canvas.picked_waypoint = wid
+        self.canvas.update()
+
     def _on_globe_clicked(self, lat: float, lon: float):
         """A spot clicked on the globe: the same panel, and the flat map marks it too."""
         self.canvas.set_marker(lat, lon)
@@ -700,7 +775,7 @@ class MapWidget(QWidget):
         """You, your trail and your waypoints onto the flat map."""
         store = self.info_panel.store
         self.canvas.me = self.info_panel.where()
-        self.canvas.waypoints = [(w.lat, w.lon, w.name) for w in store.all()]
+        self.canvas.waypoints = [(w.lat, w.lon, w.name, w.id) for w in store.all()]
         self.canvas.trail = [(la, lo) for la, lo, _ in store.trail()]
         try:                                     # journal entries written somewhere: pins
             from core.you.journal import Journal

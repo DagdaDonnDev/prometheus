@@ -654,10 +654,13 @@ until then:
   the map's heights every 100 m along the way; rough ground and loads take
   longer). A dashed line on the map joins you to the spot, labelled with the
   distance and bearing.
-- **Waypoints**: *Save as a waypoint* on any spot (named; *Rename* / *Delete*
-  when you tap it again). They show as small flags with their names. The
-  left bar's *Waypoints* lists them nearest first with distance and bearing —
-  pick one to go there.
+- **Waypoints**: *Save as a waypoint* on any spot. They show as small flags with
+  their names. **Click a flag to pick it** (a ring round its foot): the panel shows
+  its name and note, with *Edit waypoint* (name and a note — "stream 50 m north")
+  and *Delete waypoint*. **Drag a picked flag to move it**; dragging a flag that
+  isn't picked moves the map, so nothing moves by accident. The left bar's
+  *Waypoints* lists them nearest first with distance and bearing — pick one to go
+  there (that picks it too).
 - **Your trail**: every time you set *This is where I am*, that spot joins a
   dotted trail on the map (a PC has no GPS — this is the honest version).
   *Waypoints › Clear your trail* starts it again.
@@ -1383,7 +1386,25 @@ appears on the Tools page under *Your tools* — full size there), and close. An
 app that showed an error while running can't be installed until a fixed version
 works — the Tools page runs exactly the same app, so it wouldn't work there either.
 "Make it faster" or "add a score" right after changes the same app instead of
-starting a new one. Apps never installed: the newest 20 are kept.
+starting a new one — and so does a complaint about it ("there's no apples in the
+snake game", "it doesn't move"): that's a fix, and the logic review checks the fix
+against what you said. Apps never installed: the newest 20 are kept.
+
+Every new app gets a short list of what it must do first, including what anyone
+expects of that kind of app even if you didn't say it (a snake game: food appears,
+eating it makes the snake longer, hitting a wall or itself ends it). A short
+request is still written in one go, but told to do everything on the list, and the
+logic review reads it against that list. (Before, "make a simple snake game" came
+back with no food — nothing said a snake game needs it.)
+
+A game must start at its beginning: the test run refuses one that says "You win"
+or "Game over" as soon as it opens, and a board where space, enter or a click right
+after opening changes nothing (a minesweeper opened fully revealed).
+
+Closed the bar by accident? Every reply that made an app has an **Open \<name\>**
+button under it (after a restart too). The board is sized from the theme's own
+font, so every row shows (with a bigger text size the last row was cut off), and
+*Install as tool* sits on its own line under the how-to so it isn't cut short.
 
 Tried with the real model (qwen3:4b-instruct on 4 processor cores): *make a
 very simple snake game* and *a tool to track our food inventory* both ran,

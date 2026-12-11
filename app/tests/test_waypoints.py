@@ -119,5 +119,92 @@ class TestOnTheMap(unittest.TestCase):
         self.assertEqual((img.width(), img.height()), (500, 400))
 
 
+class TestPickEditDelete(unittest.TestCase):
+    """Owner, 2026-12-11: "on map need to be able to select and edit and delete waypoints" — a click
+    found a waypoint only within 30 m (under a pixel at most zooms), so flags couldn't be picked."""
+
+    def setUp(self):
+        from PySide6.QtWidgets import QApplication
+        self.app = QApplication.instance() or QApplication([])
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
+
+    def test_store_move_edit_get(self):
+        s = wp.Waypoints(self.tmp / "w.sqlite")
+        a = s.add("Camp", 53.07, -4.08)
+        s.edit(a, "Base camp", "stream 50 m north")
+        s.move(a, 53.1, -4.1)
+        w = s.get(a)
+        self.assertEqual((w.name, w.note, w.lat, w.lon), ("Base camp", "stream 50 m north", 53.1, -4.1))
+        self.assertIsNone(s.get(999))
+
+    def _press(self, m, x, y, to=None):
+        from PySide6.QtCore import QPointF, Qt, QEvent
+        from PySide6.QtGui import QMouseEvent
+
+        def ev(kind, pt):
+            return QMouseEvent(kind, QPointF(*pt), QPointF(*pt), Qt.LeftButton,
+                               Qt.LeftButton if kind != QEvent.MouseButtonRelease else Qt.NoButton, Qt.NoModifier)
+        m.mousePressEvent(ev(QEvent.MouseButtonPress, (x, y)))
+        if to:
+            m.mouseMoveEvent(ev(QEvent.MouseMove, ((x + to[0]) / 2, (y + to[1]) / 2)))
+            m.mouseMoveEvent(ev(QEvent.MouseMove, to))
+        m.mouseReleaseEvent(ev(QEvent.MouseButtonRelease, to or (x, y)))
+
+    def test_click_picks_drag_moves_only_the_picked_one(self):
+        from ui.dialogs.flat_map import FlatMap
+        m = FlatMap()
+        m.resize(500, 400)
+        m.go_to(53.07, -4.08, zoom=8)
+        m.waypoints = [(53.07, -4.08, "Camp", 7)]
+        clicked, moved, spots = [], [], []
+        m.waypoint_clicked.connect(clicked.append)
+        m.waypoint_moved.connect(lambda *a: moved.append(a))
+        m.location_clicked.connect(lambda *a: spots.append(a))
+        sx, sy = m._near(*m._world(53.07, -4.08))[0]
+        self._press(m, sx + 5, sy - 12)                       # on the flag
+        self.assertEqual((clicked, spots), ([7], []))
+        centre = (m.cx, m.cy)
+        self._press(m, sx + 5, sy - 12, to=(sx + 65, sy - 12))  # not picked yet: the map pans
+        self.assertEqual(moved, [])
+        self.assertNotEqual((m.cx, m.cy), centre)
+        m.go_to(53.07, -4.08, zoom=8)
+        m.picked_waypoint = 7
+        sx, sy = m._near(*m._world(53.07, -4.08))[0]
+        self._press(m, sx + 5, sy - 12, to=(sx + 65, sy + 28))  # picked: the flag moves
+        self.assertEqual(len(moved), 1)
+        self.assertEqual(moved[0][0], 7)
+        self.assertGreater(moved[0][2], -4.08)                 # east
+        self.assertLess(moved[0][1], 53.07)                    # south
+        self._press(m, 30, 30)                                 # elsewhere: an ordinary spot
+        self.assertEqual(len(spots), 1)
+
+    def test_panel_edit_and_delete(self):
+        from unittest import mock
+        from ui.dialogs import map_view
+        from core.app.map_engine import MapEngine
+        widget = map_view.MapWidget(MapEngine())
+        widget.info_panel.store = wp.Waypoints(self.tmp / "w.sqlite")
+        wid = widget.info_panel.store.add("Camp", 53.07, -4.08)
+        widget.refresh_overlays()
+        widget._on_waypoint_clicked(wid)
+        self.assertEqual(widget.canvas.picked_waypoint, wid)
+        self.assertTrue(widget.info_panel._rename_btn.isVisibleTo(widget.info_panel))
+        self.assertIn("Camp", widget.info_panel._waypoint_row.words.text())
+        with mock.patch.object(map_view.EditWaypointDialog, "exec", return_value=True), \
+             mock.patch.object(map_view.EditWaypointDialog, "values", return_value=("Spring", "dry in August")):
+            widget.info_panel._edit_waypoint()
+        self.assertEqual(widget.info_panel.store.get(wid).note, "dry in August")
+        self.assertIn("Spring", widget.info_panel._waypoint_row.words.text())
+        widget._on_waypoint_moved(wid, 53.2, -4.2)
+        self.assertEqual(widget.info_panel.store.get(wid).lat, 53.2)
+        self.assertEqual(widget.canvas.waypoints[0][:2], (53.2, -4.2))
+        with mock.patch("ui.layout_helpers.confirm_danger", return_value=True):
+            widget.info_panel._delete_waypoint()
+        self.assertEqual(widget.info_panel.store.all(), [])
+        self.assertIsNone(widget.canvas.picked_waypoint)
+        self.assertEqual(widget.canvas.waypoints, [])
+
+
 if __name__ == "__main__":
     unittest.main()

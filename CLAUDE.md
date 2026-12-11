@@ -1339,6 +1339,26 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   Real reviewer found the mine-count / status bugs in 48 s, missed the neighbour count. Last minesweeper run with the
   review stopped before finishing (owner: "send it, it'll be faster on my machine").
 
+## Owner's tries, 2026-12-11 (snake with no apples, a complaint answered from the library, minesweeper
+## opened finished, last board row cut off, closed app bar couldn't be reopened, waypoints)
+- apps.make: every new app → `plan()` (PLAN_SYSTEM now says "include what anyone would expect… a snake game:
+  food…"; a reply with ``` / "def " = no plan); short asks one go + "It must do ALL of these:" list, `made.plan`;
+  a change → `made.plan = [asked]` (logic review reads the fix against the complaint). `made.attempts` counts
+  ", try " steps.
+- `wants_change`: ≤25 words + _CHANGE, or ≤40 words + `_COMPLAINT` (there's no / doesn't / can't / missing /
+  should …) naming the app (`_names_last`: a title word or _APP_NOUNS) or "it" in ≤12 words.
+- Test mode (strict, right after start): `_done_words` (you win / game over / well done … in what's shown) →
+  error; a board (no tick) where space/enter/click at the centre, (0,0), the far corner changes nothing → "the
+  board starts finished" (`_acted` then skips the later "no key changes anything" check).
+- `_Screen._fit()` measures with the style sheet's font (ensurePolished, QFontMetricsF, contents margins +
+  document margins), again on FontChange/StyleChange. Install as tool on its own row.
+- `ui/chat/app_row.AppRow` "Open <title>" under app replies (ChatView `_place_sources` + `add_app_row`,
+  `app_clicked`) → `MainWindow._open_app_slug`.
+- Waypoints: `Waypoints.move/edit/get`; FlatMap `waypoints` 4-tuples (id), `_waypoint_at` (flag ±px),
+  `waypoint_clicked` / `waypoint_moved` (drag only the `picked_waypoint`; an unpicked flag pans), picked ring;
+  LocationInfoPanel `waypoint_picked` (from `_show_waypoint`), `show_waypoint(id)`, `EditWaypointDialog` (name +
+  note), note in the waypoint row. tests/test_waypoints.py TestPickEditDelete, test_apps TestFromTheOwnersTries.
+
 ## Conventions (owner's standing preferences)
 - Colour never on text — use left bars, borders, small bar widgets. No pills/badges.
 - Selected / checked / chosen = `@raised` fill + amber icon (owner's option 4 of 4, 2026-12-03), never
