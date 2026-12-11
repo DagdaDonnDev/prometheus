@@ -114,7 +114,7 @@ class Config:
     auto_update_check: bool = True
     # Each page's left bar: folded to icons or not (the fold button), by page name
     bar_folded: Dict[str, bool] = field(default_factory=dict)
-    scanlines: bool = True              # retro themes: scan lines over the window (optional)
+    scanlines: bool = True              # scan lines over the window, any theme (on by default)
     info_open: Optional[bool] = None    # the Info panel: None = open once there's something in it
     show_day_counter: bool = True
 

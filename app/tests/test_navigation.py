@@ -158,17 +158,24 @@ class TestPanelAndThemes(unittest.TestCase):
             finally:
                 os.chdir(old)
 
-    def test_scan_lines_only_on_the_retro_themes_and_switchable(self):
+    def test_scan_lines_on_every_theme_and_switchable(self):
         from ui import theme
+        from core.app.config import Config
+        self.assertTrue(Config().scanlines)                                 # on by default
         theme.state.scanlines = True
         for name, info in theme.THEME_INFO.items():
             theme.state.name = name
-            self.assertEqual(theme.scanlines(), bool(info.get("retro")), name)
+            self.assertTrue(theme.scanlines(), name)
             self.assertTrue(info["label"] and info["font"])
         theme.state.name = "crt"
         theme.state.scanlines = False
         self.assertFalse(theme.scanlines())
         theme.state.name, theme.state.scanlines = "dark", True
+
+    def test_teletype_is_gone_and_its_users_get_cassette(self):
+        from ui import theme
+        self.assertNotIn("teletype", theme.THEMES)
+        self.assertEqual(theme.resolve("teletype"), "cassette")
 
 
 class TestGlobe(unittest.TestCase):

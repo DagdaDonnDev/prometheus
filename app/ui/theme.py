@@ -111,13 +111,14 @@ THEMES = {
     },
     # CRT: amber phosphor on a dark tube, with scan lines over the window
     "crt": {
-        "bg": "#0d0700", "surface": "#140b02", "card": "#1c1003", "raised": "#2a1905",
-        "line": "#3d2608", "line_strong": "#c27c10",
-        "text": "#ffb000", "text_muted": "#f0a400", "text_faint": "#d99400",
-        "accent": "#ffe2a8", "accent_fill": "#ffb000", "accent_hover": "#ffc840", "on_accent": "#0d0700",
-        "confirm": "#c6e85a", "warning": "#ff7a1a", "danger": "#ff5a48",
-        "danger_fill": "#4a1000", "on_danger": "#ffe0c0", "danger_tint": "#2a0d05", "accent_tint": "#2a1a05",
-        "selection": "#ffb000", "on_selection": "#0d0700", "shadow": "#070400",
+        # Toned down (owner, 2026-12-11: "just very orange"): a paler, softer amber on a near-neutral tube
+        "bg": "#0c0a07", "surface": "#12100c", "card": "#1a1611", "raised": "#262019",
+        "line": "#3a3226", "line_strong": "#a8874f",
+        "text": "#f0cb8a", "text_muted": "#dcb67a", "text_faint": "#c9a56e",
+        "accent": "#ffe4b5", "accent_fill": "#e9bd72", "accent_hover": "#f2cb88", "on_accent": "#0c0a07",
+        "confirm": "#c2dc7a", "warning": "#f0975a", "danger": "#ff6a5a",
+        "danger_fill": "#4a1408", "on_danger": "#ffe4d0", "danger_tint": "#2a110a", "accent_tint": "#2a2210",
+        "selection": "#e9bd72", "on_selection": "#0c0a07", "shadow": "#060504",
     },
     # Night: dim red on black — keeps your eyes used to the dark and doesn't
     # light you up (owner, 2026-12-04). The map and book pages go red too.
@@ -150,15 +151,57 @@ THEMES = {
         "danger_fill": "#3d0a0a", "on_danger": "#ffe0e0", "danger_tint": "#1a0508", "accent_tint": "#04263a",
         "selection": "#59d0ff", "on_selection": "#00050a", "shadow": "#000000",
     },
-    # Teletype: dark ink on old paper, the typewriter letters — the light retro one
-    "teletype": {
-        "bg": "#efe6cf", "surface": "#f6eed9", "card": "#fbf5e4", "raised": "#e6dbbd",
-        "line": "#d3c5a0", "line_strong": "#8a7a55",
-        "text": "#2b2418", "text_muted": "#4d4330", "text_faint": "#5c5240",
-        "accent": "#7a4800", "accent_fill": "#7a4800", "accent_hover": "#8f5a10", "on_accent": "#fff8e8",
-        "confirm": "#2f6b2a", "warning": "#8a4b00", "danger": "#a3241a",
-        "danger_fill": "#a3241a", "on_danger": "#fff2ee", "danger_tint": "#f3dcd4", "accent_tint": "#eadcb8",
-        "selection": "#2b2418", "on_selection": "#fbf5e4", "shadow": "#00000033",
+    # ── 80s science fiction (owner, 2026-12-11: "more ui themes think 80s scifi") ──
+    # Synthwave: a neon sunset over a laser grid — hot pink, sunset orange and cyan on near-black
+    # (no purple: owner, 2026-12-11, "not a fan of the purple")
+    "synthwave": {
+        "bg": "#09090d", "surface": "#0e0e14", "card": "#15151d", "raised": "#22212b",
+        "line": "#2e2c38", "line_strong": "#e0508f",
+        "text": "#f3eff1", "text_muted": "#cfc8cc", "text_faint": "#b5adb2",
+        "accent": "#ff3ea5", "accent_fill": "#ff3ea5", "accent_hover": "#ff6cbd", "on_accent": "#09090d",
+        "confirm": "#3df5d0", "warning": "#ff9e3d", "danger": "#ff5470",
+        "danger_fill": "#5a0a20", "on_danger": "#ffe0ea", "danger_tint": "#26080f", "accent_tint": "#2e0a1e",
+        "selection": "#ff3ea5", "on_selection": "#09090d", "shadow": "#050507",
+    },
+    # Neon city: a rain-soaked city at night — cool grey-blue, electric cyan signs
+    "neon_city": {
+        "bg": "#07090f", "surface": "#0c1018", "card": "#121823", "raised": "#1c2433",
+        "line": "#253043", "line_strong": "#2fb8d0",
+        "text": "#e4e8ee", "text_muted": "#b9c2cf", "text_faint": "#9ea8b8",
+        "accent": "#00e5ff", "accent_fill": "#00e5ff", "accent_hover": "#66f0ff", "on_accent": "#06080d",
+        "confirm": "#6cf08c", "warning": "#ffb000", "danger": "#ff4f8b",
+        "danger_fill": "#4d0a24", "on_danger": "#ffe0ec", "danger_tint": "#22070f", "accent_tint": "#06262d",
+        "selection": "#00e5ff", "on_selection": "#06080d", "shadow": "#030407",
+    },
+    # Mainframe: the computer room of a deep-space freighter — warm white on charcoal, red-orange lamps
+    "mainframe": {
+        "bg": "#0e0d0c", "surface": "#151311", "card": "#1d1a17", "raised": "#2b2621",
+        "line": "#3a332c", "line_strong": "#c7652e",
+        "text": "#f1e7d8", "text_muted": "#d3c6b2", "text_faint": "#b8aa95",
+        "accent": "#ff6a1f", "accent_fill": "#ff6a1f", "accent_hover": "#ff8a4a", "on_accent": "#0e0d0c",
+        "confirm": "#52d68a", "warning": "#ffc23d", "danger": "#ff4a3d",
+        "danger_fill": "#5a0f0a", "on_danger": "#ffe2dc", "danger_tint": "#2a0c08", "accent_tint": "#2e1608",
+        "selection": "#ff6a1f", "on_selection": "#0e0d0c", "shadow": "#070606",
+    },
+    # Ship's console: a starship bridge — slate panels, teal edges, amber read-outs
+    "ships_console": {
+        "bg": "#0b1216", "surface": "#0f181d", "card": "#142027", "raised": "#1e2f38",
+        "line": "#24404a", "line_strong": "#3fb0a6",
+        "text": "#e3f2f1", "text_muted": "#b8d0cf", "text_faint": "#9bb7b6",
+        "accent": "#ffb02e", "accent_fill": "#ffb02e", "accent_hover": "#ffc35c", "on_accent": "#0b1216",
+        "confirm": "#5be3a0", "warning": "#ff8c42", "danger": "#ff5c5c",
+        "danger_fill": "#4f1414", "on_danger": "#ffe2e2", "danger_tint": "#241010", "accent_tint": "#2a2210",
+        "selection": "#ffb02e", "on_selection": "#0b1216", "shadow": "#060a0c",
+    },
+    # Cassette futurism: chunky putty-coloured hardware, brown labels, an orange button — the light one
+    "cassette": {
+        "bg": "#d8d0bc", "surface": "#e1dac8", "card": "#ece6d6", "raised": "#c9c0a9",
+        "line": "#b3a98f", "line_strong": "#6e6450",
+        "text": "#1f1b14", "text_muted": "#3d362a", "text_faint": "#4d4535",
+        "accent": "#a33a00", "accent_fill": "#e0621a", "accent_hover": "#ec7a36", "on_accent": "#1a0e05",
+        "confirm": "#2b6a2a", "warning": "#8a4300", "danger": "#a11d1d",
+        "danger_fill": "#a11d1d", "on_danger": "#fff2ee", "danger_tint": "#ecd2c8", "accent_tint": "#e8d3b8",
+        "selection": "#e0621a", "on_selection": "#1a0e05", "shadow": "#00000033",
     },
 }
 
@@ -170,11 +213,15 @@ BRANCHES = {
     "contrast_dark":  ["#ffd000", "#3dff7a", "#6cc4ff", "#e0a0ff", "#ff9e3d", "#4dffe6", "#ffffff", "#ff8ac0"],
     "contrast_light": ["#7a4f00", "#006b1f", "#00489c", "#6a1fa8", "#9e3800", "#005f55", "#000000", "#9a0f50"],
     "terminal":       ["#33ff66", "#b6ffca", "#c8ff3d", "#2bbf55", "#7dff9e", "#9dffb8", "#5cff85", "#d6ffe0"],
-    "crt":            ["#ffb000", "#ffe2a8", "#ffc840", "#e09a00", "#ffd27a", "#c6e85a", "#ff9a3a", "#fff0d0"],
+    "crt":            ["#e9bd72", "#ffe4b5", "#c2dc7a", "#d9a560", "#f2cb88", "#9fd0c0", "#f0a070", "#fff0d8"],
     "night":          ["#ff4a36", "#ff8a70", "#e8603a", "#ffa088", "#e04a3a", "#ff6a48", "#ffb8a0", "#f07058"],
     "white_phosphor": ["#ffffff", "#c8d4e0", "#a8f0c0", "#ffe08a", "#9ad0ff", "#f0b0d0", "#d0d0d0", "#b8c8ff"],
     "blue_phosphor":  ["#59d0ff", "#b8ecff", "#8affc1", "#3fa9f0", "#8fe0ff", "#c0a8ff", "#5af0e0", "#e0f6ff"],
-    "teletype":       ["#6b3f00", "#2f6b2a", "#1d4f8a", "#7a2f6a", "#9a3a10", "#0f5f55", "#5f5200", "#8a2245"],
+    "synthwave":      ["#ff3ea5", "#3df5d0", "#ff9e3d", "#5ab8ff", "#f6e84a", "#ff6cbd", "#7af59a", "#ffd0e4"],
+    "neon_city":      ["#00e5ff", "#ff4f8b", "#6cf08c", "#ffb000", "#b48cff", "#66f0ff", "#ff8a3d", "#e4e8ee"],
+    "mainframe":      ["#ff6a1f", "#52d68a", "#ffc23d", "#5ab0e8", "#e86ab0", "#f1e7d8", "#c7a0ff", "#ff9a6a"],
+    "ships_console":  ["#ffb02e", "#3fb0a6", "#5be3a0", "#7ab8ff", "#ff8c42", "#e3f2f1", "#d49cff", "#ff7a9a"],
+    "cassette":       ["#a33a00", "#2b6a2a", "#1d4f8a", "#7a2f6a", "#6e5200", "#0f5f55", "#8a2245", "#4a3fa0"],
 }
 
 
@@ -193,12 +240,16 @@ THEME_INFO = {
     "light":          {"label": "Light",               "base": "light", "font": SANS},
     "contrast_dark":  {"label": "High contrast dark",  "base": "dark",  "font": SANS},
     "contrast_light": {"label": "High contrast light", "base": "light", "font": SANS},
-    "terminal":       {"label": "Green terminal",      "base": "dark",  "font": MONO, "retro": True},
-    "crt":            {"label": "CRT",                 "base": "dark",  "font": MONO, "retro": True},
+    "terminal":       {"label": "Green terminal",      "base": "dark",  "font": MONO},
+    "crt":            {"label": "CRT",                 "base": "dark",  "font": MONO},
     "night":          {"label": "Night (red)",         "base": "dark",  "font": MONO, "map": "night"},
-    "white_phosphor": {"label": "White phosphor",      "base": "dark",  "font": MONO, "retro": True},
-    "blue_phosphor":  {"label": "Blue phosphor",       "base": "dark",  "font": MONO, "retro": True},
-    "teletype":       {"label": "Teletype",            "base": "light", "font": MONO},
+    "white_phosphor": {"label": "White phosphor",      "base": "dark",  "font": MONO},
+    "blue_phosphor":  {"label": "Blue phosphor",       "base": "dark",  "font": MONO},
+    "synthwave":      {"label": "Synthwave",           "base": "dark",  "font": MONO},
+    "neon_city":      {"label": "Neon city",           "base": "dark",  "font": MONO},
+    "mainframe":      {"label": "Mainframe",           "base": "dark",  "font": MONO},
+    "ships_console":  {"label": "Ship's console",      "base": "dark",  "font": MONO},
+    "cassette":       {"label": "Cassette futurism",   "base": "light", "font": MONO},
 }
 
 # The map's own colours (it's a picture, drawn with QPainter): the ground and
@@ -306,7 +357,7 @@ class _State(QObject):
         super().__init__()
         self.name = "dark"
         self.scale = 100
-        self.scanlines = True          # retro themes: scan lines (Settings can turn them off)
+        self.scanlines = True          # scan lines over the window, any theme (Settings can turn them off)
 
 
 state = _State()
@@ -380,8 +431,13 @@ def system_prefers() -> str:
     return "dark"
 
 
+# Themes taken out, and the one shown instead to anyone who had picked them
+REPLACED = {"teletype": "cassette"}       # (owner, 2026-12-11: "remove teletype")
+
+
 def resolve(choice: str) -> str:
-    """Settings' choice ('auto', 'dark', 'light') → the theme to show."""
+    """Settings' choice ('auto', 'dark', 'light', a theme) → the theme to show."""
+    choice = REPLACED.get(choice, choice)
     return choice if choice in THEMES else system_prefers()
 
 
@@ -485,6 +541,6 @@ def contrast(a: str, b: str) -> float:
 
 
 def scanlines() -> bool:
-    """Draw scan lines over the window? Retro themes (CRT, Green terminal) only, if switched on."""
-    return bool(THEME_INFO[state.name].get("retro")) and state.scanlines
+    """Draw scan lines over the window? Any theme, unless switched off in Settings (on by default)."""
+    return bool(state.scanlines)
 

@@ -662,7 +662,7 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
 
 ## Retro/night themes + Signalling (roadmap 3, owner: "love the crt and terminal, more in the same vein")
 - THEMES + BRANCHES + THEME_INFO: night (base dark, "map": "night" → MAP["night"] all-red map, category colours
-  red, PAPER_NIGHT reader pages), white_phosphor, blue_phosphor (retro scan lines), teletype (light, MONO).
+  red, PAPER_NIGHT reader pages), white_phosphor, blue_phosphor. (teletype removed 2026-12-11 → `theme.REPLACED` sends it to cassette.)
   `map_color` uses THEME_INFO "map" else base. `FLASH` = the whole-screen lamp colours.
 - `core/app/morse.py`: CODE/BACK, encode (SOS as one run), decode ("?" unknown), unit_ms (1200/wpm), timeline,
   seconds, SIGNALS. Tools › Signalling (`SignalPanel`): lamp frame, Whole screen (`_FullScreenFlash`), SOS, beep
@@ -1358,6 +1358,14 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   `waypoint_clicked` / `waypoint_moved` (drag only the `picked_waypoint`; an unpicked flag pans), picked ring;
   LocationInfoPanel `waypoint_picked` (from `_show_waypoint`), `show_waypoint(id)`, `EditWaypointDialog` (name +
   note), note in the waypoint row. tests/test_waypoints.py TestPickEditDelete, test_apps TestFromTheOwnersTries.
+
+- Themes (owner, same day: "more ui themes think 80s scifi", "crt … very orange, tone it down"; synthwave then lost its violet — "not a fan of the purple" — now near-black #09090d, pink + orange + cyan): THEMES/BRANCHES/
+  THEME_INFO += synthwave, neon_city, mainframe, ships_console (dark, MONO, retro scan lines), cassette (light,
+  MONO). CRT now paler amber (text #f0cb8a, fill #e9bd72) on a near-neutral tube. Screens: scratchpad/themes/
+  shoot.py (MainWindow from a scratch app copy, theme.apply per name).
+- Owner: "remove teletype … scanlines work for all, and be on by default": `scanlines()` = state.scanlines (no
+  "retro" flag any more), config default True, Settings checkbox always enabled ("Scan lines (like an old
+  screen)"); CrtOverlay LINE/CORNER_ALPHA_LIGHT 26/60 on light bases. `resolve` maps REPLACED; Settings combo too.
 
 ## Conventions (owner's standing preferences)
 - Colour never on text — use left bars, borders, small bar widgets. No pills/badges.

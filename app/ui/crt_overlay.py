@@ -1,6 +1,6 @@
 """
-The retro themes' scan lines (CRT, Green terminal; Settings → Appearance can
-switch them off): thin dark lines every few pixels and darker corners, like
+Scan lines over any theme (on by default; Settings → Appearance can switch
+them off): thin dark lines every few pixels and darker corners, like
 the glass of an old tube. A see-through layer over the window — clicks and
 typing pass straight through it.
 """
@@ -14,6 +14,8 @@ from ui import theme
 LINE_EVERY = 3          # px between scan lines
 LINE_ALPHA = 64         # how dark each line is (0–255)
 CORNER_ALPHA = 110      # how dark the corners get
+LINE_ALPHA_LIGHT = 26   # the same on a light theme
+CORNER_ALPHA_LIGHT = 60
 
 
 class CrtOverlay(QWidget):
@@ -27,7 +29,7 @@ class CrtOverlay(QWidget):
         self.follow_theme()
 
     def follow_theme(self):
-        """Shown only while a retro theme has its scan lines switched on."""
+        """Shown while scan lines are switched on."""
         self.setVisible(theme.scanlines())
         if not self.isHidden():                 # (isVisible is False until the window is shown)
             self.setGeometry(self.parentWidget().rect())
@@ -44,13 +46,14 @@ class CrtOverlay(QWidget):
         p = QPainter(self)
         w, h = self.width(), self.height()
         if theme.scanlines():
-            # Step 1: scan lines
-            p.setPen(QColor(0, 0, 0, LINE_ALPHA))
+            # Step 1: scan lines (fainter on a light theme: dark lines on white show far more)
+            light = theme.THEME_INFO.get(theme.state.name, {}).get("base") == "light"
+            p.setPen(QColor(0, 0, 0, LINE_ALPHA_LIGHT if light else LINE_ALPHA))
             for y in range(0, h, LINE_EVERY):
                 p.drawLine(0, y, w, y)
             # Step 2: darker corners
             glow = QRadialGradient(QPointF(w / 2, h / 2), max(w, h) * 0.75)
             glow.setColorAt(0.6, QColor(0, 0, 0, 0))
-            glow.setColorAt(1.0, QColor(0, 0, 0, CORNER_ALPHA))
+            glow.setColorAt(1.0, QColor(0, 0, 0, CORNER_ALPHA_LIGHT if light else CORNER_ALPHA))
             p.fillRect(self.rect(), glow)
         p.end()

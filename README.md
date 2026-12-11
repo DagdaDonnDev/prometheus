@@ -1555,12 +1555,19 @@ message's menu button also appears when you point at it.
 **Settings → Appearance** — it changes straight away, no restart:
 - **Theme:** *Match this device* (dark or light; the default for new
   installs), *Dark*, *Light*, *High contrast dark*, *High contrast light*,
-  *Green terminal* (green on black, typewriter letters), *CRT* (amber
-  phosphor), *White phosphor* (an old monochrome monitor), *Blue phosphor*
-  (a radar screen), *Teletype* (dark ink on old paper — the light retro one) or
-  *Night (red)* — dim red on black so your eyes stay used to the dark and the
-  screen doesn't light you up; the map and book pages go red too.
-- **Scan lines** — for the phosphor themes, optional (on by default).
+  *Green terminal* (green on black, typewriter letters), *CRT* (a soft amber
+  phosphor — toned down from the old bright orange), *White phosphor* (an old
+  monochrome monitor), *Blue phosphor* (a radar screen), *Night (red)* — dim red on black so your eyes
+  stay used to the dark and the screen doesn't light you up; the map and book
+  pages go red too — or one of the **80s science-fiction** themes:
+  - *Synthwave* — hot pink, sunset orange and cyan on near-black, a neon sunset over a laser grid
+  - *Neon city* — electric cyan signs on a rainy blue-grey night
+  - *Mainframe* — warm white on charcoal with red-orange lamps, a freighter's computer room
+  - *Ship's console* — slate panels, teal edges and amber read-outs, a starship bridge
+  - *Cassette futurism* — putty-coloured hardware, brown labels and an orange button (light)
+- **Scan lines** — thin lines and darker corners like an old screen, over any
+  theme (fainter on the light ones). On by default; switch them off here.
+  (*Teletype* was taken out — if you'd picked it, you get *Cassette futurism*.)
 - **Text size:** *Normal*, *Larger* or *Largest*.
 
 How it's built (for anyone changing the look):

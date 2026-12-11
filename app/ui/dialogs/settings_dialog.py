@@ -755,22 +755,17 @@ class SettingsForms:
         self._theme.addItem("Match this device (dark or light)", "auto")
         for value, info in theme.THEME_INFO.items():
             self._theme.addItem(info["label"], value)
-        self._theme.setCurrentIndex(max(0, self._theme.findData(getattr(self.config, "theme", "auto"))))
+        chosen = getattr(self.config, "theme", "auto")
+        self._theme.setCurrentIndex(max(0, self._theme.findData(theme.REPLACED.get(chosen, chosen))))
         form.addRow("Theme:", self._theme)
         self._text_scale = QComboBox()
         for label, value in (("Normal", 100), ("Larger", 115), ("Largest", 130)):
             self._text_scale.addItem(label, value)
         self._text_scale.setCurrentIndex(max(0, self._text_scale.findData(getattr(self.config, "text_scale", 100))))
         form.addRow("Text size:", self._text_scale)
-        # Scan lines: the retro themes (CRT, Green terminal) only, and optional
-        self._scanlines = QCheckBox("Scan lines (CRT and Green terminal themes)")
+        # Scan lines: over any theme, on by default
+        self._scanlines = QCheckBox("Scan lines (like an old screen)")
         self._scanlines.setChecked(getattr(self.config, "scanlines", True))
-
-        def retro_only(_=None):
-            retro = bool(theme.THEME_INFO.get(self._theme.currentData() or "", {}).get("retro"))
-            self._scanlines.setEnabled(retro)
-        retro_only()
-        self._theme.currentIndexChanged.connect(retro_only)
         form.addRow(self._scanlines)
         # (The map's wireframe switch is on the Map screen itself.)
         return w
