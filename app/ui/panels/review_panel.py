@@ -122,18 +122,14 @@ class ReviewPanel(QWidget):
         body = QWidget()
         body.setObjectName("reviewBody")
         scroll.setWidget(body)
-        self._lay = QVBoxLayout(body)
-        m = 16 if PHONE_LAYOUT else 32
-        self._lay.setContentsMargins(m, 24, m, 24)
-        self._lay.setSpacing(12)
-
+        from ui import page_frame
+        self._lay = page_frame.body_layout(body)
+        if PHONE_LAYOUT:
+            self._lay.setContentsMargins(16, 24, 16, 24)
         # Same name as in the menu
-        self._lay.addWidget(icons.heading("Review", "list-checks", step="heading"))
-        intro = QLabel("Things to confirm: what you've said about yourself, waiting for you. "
-                       "Nothing here is used until you accept it.")
-        intro.setObjectName("reviewIntro")
-        intro.setWordWrap(True)
-        self._lay.addWidget(intro)
+        self._lay.addWidget(page_frame.PageHeader("Review", "list-checks", "Things to confirm: what you've said "
+                                                  "about yourself, waiting for you. Nothing here is used until "
+                                                  "you accept it."))
 
         self._cards = QVBoxLayout()
         self._cards.setSpacing(10)

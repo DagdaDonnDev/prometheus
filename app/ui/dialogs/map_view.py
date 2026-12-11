@@ -482,7 +482,18 @@ class MapWidget(QWidget):
         self.canvas.waypoint_moved.connect(self._on_waypoint_moved)
         self.canvas.hovered.connect(self._on_hover)
 
-        # Step 2: toolbar
+        # Step 2: in the window (compact), the shared page header first (ui/page_frame)
+        if self._compact:
+            from ui import page_frame
+            head_box = QWidget()
+            hb = page_frame.body_layout(head_box, (page_frame.MARGINS[0], page_frame.MARGINS[1],
+                                                   page_frame.MARGINS[2], 0))
+            self.header = page_frame.PageHeader(
+                "Map", "map", "Tap anywhere for what's there — height, weather, water nearby. Click a flag to "
+                "pick a waypoint; drag it to move it.")
+            hb.addWidget(self.header)
+            layout.addWidget(head_box)
+        # Step 2b: toolbar
         toolbar = self._build_toolbar()
         layout.addWidget(toolbar)
 
@@ -537,7 +548,8 @@ class MapWidget(QWidget):
         # Phone: search gets a row of its own under the switch and buttons
         # (in one row they needed 520 px — wider than the screen)
         outer = QVBoxLayout(bar)
-        outer.setContentsMargins(16 if not PHONE_LAYOUT else 8, 8, 16 if not PHONE_LAYOUT else 8, 8)
+        side = 8 if PHONE_LAYOUT else 32                # (the page's margins — ui/page_frame)
+        outer.setContentsMargins(side, 8, side, 8)
         outer.setSpacing(theme.GAP)
         layout = QHBoxLayout()
         layout.setSpacing(theme.GAP)

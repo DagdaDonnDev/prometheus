@@ -36,19 +36,13 @@ class JournalPage(QWidget):
         self._heard = _Heard()
         self._heard.text.connect(self._insert_heard)
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(24, 18, 24, 18)
-        outer.setSpacing(12)
-        top = QHBoxLayout()
-        top.addWidget(icons.heading("Journal", "notebook-pen", "heading"))
-        top.addStretch()
-        self._search = QLineEdit()
-        self._search.setPlaceholderText("Search the journal")
-        self._search.setClearButtonEnabled(True)
-        self._search.setMaximumWidth(320)
+        from ui import page_frame
+        outer = page_frame.body_layout(self)
+        header = page_frame.PageHeader("Journal", "notebook-pen", "What happened, typed or spoken. It stays on "
+                                       "this device; Prometheus can look back through it when you ask.")
+        self._search = header.search("Search the journal")
         self._search.textChanged.connect(lambda *_: self._later.start())
-        top.addWidget(self._search)
-        outer.addLayout(top)
+        outer.addWidget(header)
         self._later = QTimer(self)
         self._later.setSingleShot(True)
         self._later.setInterval(250)
@@ -133,8 +127,7 @@ class JournalPage(QWidget):
         entries = self.journal.all(query)
         if not entries:
             empty = QLabel("Nothing found." if query else
-                           "Nothing written yet. What you write stays on this device — Prometheus can look "
-                           "back through it when you ask (\"when did we last find water?\").")
+                           "Nothing written yet. Ask later \"when did we last find water?\" and it looks here.")
             empty.setObjectName("infoValue")
             empty.setWordWrap(True)
             self._lv.addWidget(empty)

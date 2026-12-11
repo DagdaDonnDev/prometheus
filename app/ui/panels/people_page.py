@@ -58,35 +58,24 @@ class PeoplePage(QWidget):
         self._later.setInterval(600)
         self._later.timeout.connect(self._save)
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(24, 18, 24, 18)
-        outer.setSpacing(12)
-        outer.addWidget(icons.heading("People", "contact", "heading"))
-        intro = QLabel("A card for each person in your group. Medical answers take allergies, conditions "
-                       "and medications into account; answers that name someone read their card.")
-        intro.setObjectName("infoValue")
-        intro.setWordWrap(True)
-        outer.addWidget(intro)
+        # The shared header (ui/page_frame): the search filters the list, Add person far right
+        from ui import page_frame
+        outer = page_frame.body_layout(self)
+        header = page_frame.PageHeader("People", "contact", "A card for each person in your group. Medical "
+                                       "answers take allergies, conditions and medications into account; answers "
+                                       "that name someone read their card.")
+        # Who knows X? — filters the list by name, skill, certification, language or tool
+        self._search = header.search("Find a skill, language… (e.g. Spanish)")
+        self._search.textChanged.connect(lambda *_: self.refresh())
+        self._add = header.action("Add person", "user-round", self._add_person, primary=True)
+        outer.addWidget(header)
 
         body = QHBoxLayout()
         body.setSpacing(16)
         outer.addLayout(body, 1)
 
-        # Step 1: the list and Add person
+        # Step 1: the list
         left = QVBoxLayout()
-        self._add = QPushButton("Add person")
-        self._add.setObjectName("primaryBtn")
-        icons.put(self._add, "user-round", "on_accent")
-        theme.fix_height(self._add, "action")
-        self._add.clicked.connect(self._add_person)
-        left.addWidget(self._add)
-        # Who knows X? — filters the list by name, skill, certification, language or tool
-        self._search = QLineEdit()
-        self._search.setPlaceholderText("Find a skill, language… (e.g. Spanish)")
-        self._search.setClearButtonEnabled(True)
-        self._search.addAction(icons.icon("search"), QLineEdit.LeadingPosition)
-        self._search.textChanged.connect(lambda *_: self.refresh())
-        left.addWidget(self._search)
         self._list = QListWidget()
         self._list.setMinimumWidth(200)
         self._list.setMaximumWidth(260)

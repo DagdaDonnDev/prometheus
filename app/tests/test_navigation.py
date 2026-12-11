@@ -347,7 +347,7 @@ class TestIconRail(unittest.TestCase):
         nav = NavPanel(tm, ChatsPanel())
         top = [nav._list_lay.itemAt(i).widget() for i in range(nav._list_lay.count())]
         ids = [w.tab_id for w in top if w is not None and getattr(w, "tab_id", "")]
-        self.assertEqual(ids[:2], ["prometheus", "survival"])
+        self.assertEqual(ids[:2], ["prometheus", "coding"])        # (owner: coding right under companion)
         self.assertNotIn("wikipedia", ids)
         self.assertEqual(nav._bottom_lay.count(), 0)
         self.assertNotIn("review", nav._items)

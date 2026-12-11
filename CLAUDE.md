@@ -1367,6 +1367,21 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   "retro" flag any more), config default True, Settings checkbox always enabled ("Scan lines (like an old
   screen)"); CrtOverlay LINE/CORNER_ALPHA_LIGHT 26/60 on light bases. `resolve` maps REPLACED; Settings combo too.
 
+## One frame for every page (owner, 2026-12-11: "each page seems to have different style rules for order of
+## things, and functions, can we get more congruency between tabs"; "the right bar can be different")
+- `ui/page_frame.py`: rules in its docstring; MARGINS (32,24,32,24), SPACING 12, READ_WIDTH 760; `PageHeader(title,
+  icon, intro)` (heading + intro line; right side: `side` status label → `search()` → `action(…, primary)` main
+  last), `set_title/set_icon/set_intro/set_side`; `body_layout(widget, margins)`; `page(title, icon, intro, scroll,
+  width)`. icons.heading rows now carry `icon_label`.
+- Used by: tools_page `_page` (+ INTROS per tool, calculator header across both columns), SettingsPage.add_section
+  (INTROS per section + "Changes are kept…"; Reset's note became its intro), Status (clock = header.side), Journal
+  (search in header), People (search + Add person in header), Rota, Review, Study, Situation check / Skills (count
+  = side), Personal documents (Remove selected + Add files in header, Remove all at the bottom, help moved up),
+  LibraryPanel (HEADS per view, hidden while a book is open), MapWidget compact (header above the toolbar).
+  Toolbars/search under the header use the same 32 px sides. Map's left-bar view group lost its "View" heading.
+  Right-hand panels deliberately differ per page. Coding section moved right under Companion (DEFAULT_TABS order).
+  tests/test_page_frame.py (3). Before/after sheets: scratchpad/pages/sheet_*.png / after_*.png.
+
 ## Conventions (owner's standing preferences)
 - Colour never on text — use left bars, borders, small bar widgets. No pills/badges.
 - Selected / checked / chosen = `@raised` fill + amber icon (owner's option 4 of 4, 2026-12-03), never

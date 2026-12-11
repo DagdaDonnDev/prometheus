@@ -404,17 +404,17 @@ class DocumentContextWidget(QWidget):
         self._load_doc_list()
 
     def _setup_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-
-        # Header
-        header = QFrame()
-        header.setObjectName("assessmentHeader")
-        hl = QHBoxLayout(header)
-        hl.setContentsMargins(20, 12, 20, 12)
-        hl.addWidget(icons.heading("Personal documents", "paperclip"))
-        hl.addStretch()
+        # The shared page header (ui/page_frame): what this is for on top, Add files far right
+        from ui import page_frame
+        layout = page_frame.body_layout(self)
+        header = page_frame.PageHeader(
+            "Personal documents", "paperclip",
+            "Your own files — medical records, notes, local maps — searched alongside the library. "
+            "PDF, TXT, MD, DOCX, HTML, CSV, JSON, and PNG/JPG (needs tesseract to read the words).")
+        # Select several in the list, then one action
+        self._remove_btn = header.action("Remove selected", "trash-2", self._remove_selected)
+        self._remove_btn.setEnabled(False)
+        header.action("Add files", "plus", self._pick_files, primary=True)
         layout.addWidget(header)
 
         # Drop zone (a computer only: a phone can't drag files in)
@@ -422,37 +422,6 @@ class DocumentContextWidget(QWidget):
         self._drop_zone.files_dropped.connect(self._on_files_dropped)
         layout.addWidget(self._drop_zone)
         self._drop_zone.setVisible(not PHONE_LAYOUT)
-
-        # Buttons
-        btn_row = QHBoxLayout()
-        btn_row.setContentsMargins(12, 8, 12, 8)
-        btn_row.setSpacing(8)
-
-        add_btn = QPushButton("Add files")
-        add_btn.setObjectName("primaryBtn")
-        icons.put(add_btn, "plus", "on_accent")
-        theme.fix_height(add_btn, "action")
-        add_btn.clicked.connect(self._pick_files)
-
-        # Select several in the list, then one action
-        self._remove_btn = QPushButton("Remove selected")
-        self._remove_btn.setObjectName("dangerBtn")
-        icons.put(self._remove_btn, "trash-2", "danger")
-        theme.fix_height(self._remove_btn, "action")
-        self._remove_btn.clicked.connect(self._remove_selected)
-        self._remove_btn.setEnabled(False)
-
-        clear_btn = QPushButton("Remove all")
-        clear_btn.setObjectName("dangerBtn")
-        icons.put(clear_btn, "trash-2", "danger")
-        theme.fix_height(clear_btn, "action")
-        clear_btn.clicked.connect(self._clear_all)
-
-        btn_row.addWidget(add_btn)
-        btn_row.addWidget(self._remove_btn)
-        btn_row.addStretch()
-        btn_row.addWidget(clear_btn)
-        layout.addLayout(btn_row)
 
         # Progress bar (hidden until indexing)
         self._progress = QProgressBar()
@@ -466,7 +435,6 @@ class DocumentContextWidget(QWidget):
         # Status label
         self._status = QLabel("")
         self._status.setObjectName("infoLabel")
-        self._status.setContentsMargins(12, 0, 12, 4)
         layout.addWidget(self._status)
 
         # Document list
@@ -478,26 +446,15 @@ class DocumentContextWidget(QWidget):
         self._list.itemSelectionChanged.connect(
             lambda: self._remove_btn.setEnabled(len(self._list.selectedItems()) > 0)
         )
-        layout.addWidget(self._list)
+        layout.addWidget(self._list, 1)
 
-        # Info footer
-        footer = QLabel(
-            "Documents are indexed and searched alongside the knowledge base. "
-            "Add medical records, personal notes, local maps, or any relevant files."
-        )
-        footer.setObjectName("noteLabel")
-        footer.setWordWrap(True)
-        footer.setContentsMargins(12, 8, 12, 8)
-        layout.addWidget(footer)
-
-        # Supported formats info
-        formats_label = QLabel(
-            "Supported: PDF, TXT, MD, DOCX, HTML, CSV, JSON"
-            + (" · PNG/JPG (requires tesseract for OCR)" if True else "")
-        )
-        formats_label.setObjectName("infoLabel")
-        formats_label.setContentsMargins(12, 0, 12, 8)
-        layout.addWidget(formats_label)
+        # Deleting everything: at the bottom, on its own (page_frame rule 5)
+        clear_btn = QPushButton("Remove all")
+        clear_btn.setObjectName("dangerBtn")
+        icons.put(clear_btn, "trash-2", "danger")
+        theme.fix_height(clear_btn, "action")
+        clear_btn.clicked.connect(self._clear_all)
+        layout.addWidget(clear_btn, 0, Qt.AlignLeft)
 
     def _load_doc_list(self):
         """Populate list from index."""

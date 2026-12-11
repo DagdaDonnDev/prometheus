@@ -36,17 +36,25 @@ def _big(label: QLabel, times: float = 1.6):
     label.setStyleSheet(f"font-size: {int(theme.font_px('heading') * times)}px; font-weight: 700;")
 
 
-def _page(title: str, icon: str) -> tuple:
-    """A scrolling page with a heading → (outer widget, its layout)."""
-    outer = QScrollArea()
-    outer.setWidgetResizable(True)
-    outer.setFrameShape(QScrollArea.NoFrame)
-    body = QWidget()
-    outer.setWidget(body)
-    v = QVBoxLayout(body)
-    v.setContentsMargins(32, 24, 32, 24)
-    v.setSpacing(12)
-    v.addWidget(icons.heading(title, icon, "heading"))
+# What each tool is for — the one intro line under its name (ui/page_frame rule 1)
+INTROS = {
+    "Calculator": "Sums, percentages and powers. Click a sum in the history to use it again.",
+    "Water": "How much water you need, how long it lasts, and how to make it safe.",
+    "Food energy": "Roughly how much food a person needs a day for the work they're doing.",
+    "Solar and battery": "What you run each day, and the panel and battery it takes here.",
+    "Walking": "How long a walk takes, counting the climb (Naismith's rule).",
+    "Units": "Convert lengths, weights, volumes, temperatures and more.",
+    "Signalling": "Morse by light or sound, SOS in one press, and the signals rescuers look for.",
+    "Planting": "What to sow or plant this month where you are, from the usual weather here.",
+    "Night sky": "The bright stars and planets up now, and how to find north or south by them.",
+}
+
+
+def _page(title: str, icon: str, intro: str = None) -> tuple:
+    """A scrolling page with the shared header (ui/page_frame) → (outer widget, its layout)."""
+    from ui import page_frame
+    outer, header, v = page_frame.page(title, icon, INTROS.get(title, "") if intro is None else intro)
+    outer.header = header
     return outer, v
 
 
@@ -106,12 +114,14 @@ class CalculatorPanel(QWidget):
         super().__init__(parent)
         self.calc = calc.Calculator()
         self._load()
-        outer = QHBoxLayout(self)
-        outer.setContentsMargins(32, 24, 32, 24)
+        from ui import page_frame
+        page = page_frame.body_layout(self)
+        page.addWidget(page_frame.PageHeader("Calculator", "calculator", INTROS["Calculator"]))
+        outer = QHBoxLayout()
         outer.setSpacing(24)
+        page.addLayout(outer, 1)
         left = QVBoxLayout()
         left.setSpacing(10)
-        left.addWidget(icons.heading("Calculator", "calculator", "heading"))
         self.entry = QLineEdit()
         self.entry.setPlaceholderText("Type a sum, or use the buttons — e.g. 2 × (3 + 4)²")
         theme.fix_height(self.entry, "search")
@@ -203,9 +213,6 @@ class CalculatorPanel(QWidget):
         self.history = QListWidget()
         self.history.itemClicked.connect(lambda it: self._reuse(it))
         right.addWidget(self.history, 1)
-        hint = QLabel("Click a sum to use it again.")
-        hint.setObjectName("infoLabel")
-        right.addWidget(hint)
         outer.addLayout(right, 2)
         self._fill_history()
 

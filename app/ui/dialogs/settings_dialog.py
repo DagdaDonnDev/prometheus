@@ -226,7 +226,7 @@ class SettingsForms:
         lay.addLayout(sync_row)
 
         about = QLabel(
-            "Adds a Prometheus folder to your vault. Open Graph view in Obsidian to see the map.\n\n"
+            "Open Graph view in Obsidian to see the map.\n\n"
             "Me: what it knows about you. Change the properties there and it picks the change up.\n\n"
             "One note per section, linking that section's chats and the topics in them.\n\n"
             "Your own notes are never changed. With the box ticked, the knowledge sections can use "
@@ -312,7 +312,6 @@ class SettingsForms:
         self._voice_combo.currentTextChanged.connect(self._swap_profile)
 
         note = QLabel(
-            "Each voice keeps its own name and personality.\n"
             "The name shows in the header and on the chat tab. Personality shapes\n"
             "how it talks to you; library answers stay factual."
         )
@@ -1015,21 +1014,33 @@ class SettingsPage(SettingsForms, QWidget):
     def sections(self):
         return [(key, self._names[key][0], self._names[key][1]) for key in self._names]
 
+    # The intro line under each section's name (ui/page_frame rule 1)
+    INTROS = {
+        "_build_user_tab": "What Prometheus knows about you — it uses this when it answers.",
+        "_build_assistant_tab": "Its voice, name and personality. Each voice keeps its own name and personality.",
+        "_build_model_tab": "Which AI models answer, how hard they think, and what they're allowed to do.",
+        "_build_voice_tab": "Reading replies aloud and listening to you.",
+        "_build_appearance_tab": "Theme, text size and scan lines — it changes straight away.",
+        "_build_obsidian_tab": "Keep a Prometheus folder in your Obsidian vault, and use your own notes as a source.",
+        "developer": "What happened behind each answer, the patterns it saw, and the checks.",
+        "reset": "These can't be undone. A backup is saved first.",
+        "updates": "Get the newest version, and see what this copy has and what it's missing.",
+        "_build_about_tab": "",
+    }
+
     def add_section(self, key: str, words: str, icon: str, widget: QWidget, note: bool = None):
-        """A section: heading, the saving note (forms only), the widget, scrolling inside."""
+        """A section: the shared page header (ui/page_frame), the widget, scrolling inside."""
+        from ui import page_frame
         page = QWidget()
-        v = QVBoxLayout(page)
-        v.setContentsMargins(32, 24, 32, 16)
-        v.setSpacing(10)
-        v.addWidget(icons.heading(words, icon, "heading"))
+        v = page_frame.body_layout(page)
+        intro = self.INTROS.get(key, "")
         if note if note is not None else key.startswith("_build_") and key != "_build_about_tab":
-            hint = QLabel("Changes are kept as you make them.")
-            hint.setObjectName("infoLabel")
-            v.addWidget(hint)
+            intro = (intro + " " if intro else "") + "Changes are kept as you make them."
+        v.addWidget(page_frame.PageHeader(words, icon, intro))
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)
-        widget.setMaximumWidth(760)
+        widget.setMaximumWidth(page_frame.READ_WIDTH)
         scroll.setWidget(widget)
         v.addWidget(scroll, 1)
         self._sections[key] = self.stack.addWidget(page)

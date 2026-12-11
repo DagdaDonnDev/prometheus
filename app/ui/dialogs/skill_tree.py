@@ -224,16 +224,16 @@ class SkillTreeWidget(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
 
         # Step 1: heading (same name as the header button) and the total
-        header = QFrame()
-        header.setObjectName("assessmentHeader")
-        hl = QHBoxLayout(header)
-        hl.setContentsMargins(20, 12, 20, 12)
-        hl.addWidget(icons.heading("Skills", "layers"))
-        hl.addStretch()
-        self._stats_label = QLabel("")
-        self._stats_label.setObjectName("assessmentProgress")
-        hl.addWidget(self._stats_label)
-        layout.addWidget(header)
+        # (the shared page header — ui/page_frame — with the total on its right)
+        from ui import page_frame
+        top = QWidget()
+        tl = page_frame.body_layout(top, (page_frame.MARGINS[0], page_frame.MARGINS[1], page_frame.MARGINS[2], 0))
+        header = page_frame.PageHeader("Skills", "layers", "What to learn, stage by stage — tick a skill off "
+                                       "when you can do it. Locked ones open once the skills before them are done.")
+        self._stats_label = header.side
+        self._stats_label.show()
+        tl.addWidget(header)
+        layout.addWidget(top)
 
         # Step 2: the stages
         scroll = QScrollArea()
@@ -241,7 +241,7 @@ class SkillTreeWidget(QWidget):
         scroll.setObjectName("chatScroll")
         content = QWidget()
         self._content_layout = QVBoxLayout(content)
-        self._content_layout.setContentsMargins(16, 16, 16, 16)
+        self._content_layout.setContentsMargins(page_frame.MARGINS[0], 12, page_frame.MARGINS[2], 24)
         self._content_layout.setSpacing(12)
         for stage_data in SKILL_TREE:
             self._content_layout.addWidget(self._make_stage(stage_data))

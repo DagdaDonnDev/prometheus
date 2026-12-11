@@ -173,18 +173,14 @@ class StudyPage(QWidget):
         self._minutes = 30
         self._elapsed = 0
         self._notes = 0
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(24, 18, 24, 18)
-        outer.setSpacing(12)
-        outer.addWidget(icons.heading("Study a topic", "graduation-cap", "heading"))
-        about = QLabel("While this computer is online, Prometheus teaches itself a subject: it reads free "
-                       "textbooks (Wikibooks, LibreTexts, All About Circuits, the Python documentation, any site "
-                       "you add), Wikipedia and Wikiversity, and writes notes for itself in its own words — concepts, the theory behind them, formulas, worked examples, "
-                       "mistakes to avoid — keeping only what the pages say, linked to each other. Every "
-                       "section uses them from then on, offline, and so does the code it writes.")
-        about.setObjectName("hint")
-        about.setWordWrap(True)
-        outer.addWidget(about)
+        from ui import page_frame
+        outer = page_frame.body_layout(self)
+        outer.addWidget(page_frame.PageHeader(
+            "Study a topic", "graduation-cap",
+            "While this computer is online, Prometheus teaches itself a subject: it reads free textbooks "
+            "(Wikibooks, LibreTexts, All About Circuits, the Python documentation, any site you add), Wikipedia "
+            "and Wikiversity, and writes notes in its own words — keeping only what the pages say. Every "
+            "section uses them from then on, offline, and so does the code it writes."))
 
         # Step 1
         card = QFrame()

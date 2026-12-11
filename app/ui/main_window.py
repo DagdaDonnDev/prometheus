@@ -220,7 +220,7 @@ class MainWindow(QMainWindow):
         elif page == "Map":
             from ui.dialogs.flat_map import LAYERS
             shown = self.config.map_layers or {}
-            bar.add_group("View", [("flat", "Flat map", "map"), ("globe", "Globe", "earth")], "one")
+            bar.add_group("", [("flat", "Flat map", "map"), ("globe", "Globe", "earth")], "one")
             bar.set_checked("flat")
             bar.add_group("Show", [("wire", "Wireframe", "spline", self.config.globe_style == "wireframe")]
                           + [(k, w, i, shown.get(k, True)) for k, w, i in LAYERS]
@@ -524,9 +524,6 @@ class MainWindow(QMainWindow):
         r = QWidget()
         rv = QVBoxLayout(r)
         rv.setSpacing(theme.GAP)
-        note = QLabel("These can't be undone. A backup is saved first.")
-        note.setObjectName("noteLabel")
-        rv.addWidget(note)
         for text, icon, slot in (("Clear the open chat", "trash-2", self._reset_tab),
                                  ("Clear all chats in every section", "trash-2", self._reset_all_tabs),
                                  ("Reset what it knows about you", "brain", self._reset_memory),

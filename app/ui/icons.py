@@ -147,8 +147,10 @@ def heading(text: str, name: str = None, step: str = "title"):
     lay = QHBoxLayout(row)
     lay.setContentsMargins(0, 0, 0, 0)
     lay.setSpacing(theme.GAP)
+    row.icon_label = None
     if name:
-        lay.addWidget(label(QLabel(), name, "text_muted", "button"), 0, Qt.AlignVCenter)
+        row.icon_label = label(QLabel(), name, "text_muted", "button")
+        lay.addWidget(row.icon_label, 0, Qt.AlignVCenter)
     text_label = QLabel(text)
     text_label.setObjectName("headingText" if step == "title" else "screenHeading")
     lay.addWidget(text_label, 0, Qt.AlignVCenter)

@@ -70,16 +70,13 @@ class StatusPage(QWidget):
         outer.addWidget(scroll)
         body = QWidget()
         scroll.setWidget(body)
-        v = QVBoxLayout(body)
-        v.setContentsMargins(32, 24, 32, 24)
-        v.setSpacing(12)
-        head = QHBoxLayout()
-        head.addWidget(icons.heading("Status", "gauge", "heading"))
-        head.addStretch()
-        self.clock = QLabel()
-        self.clock.setObjectName("infoLabel")
-        head.addWidget(self.clock)
-        v.addLayout(head)
+        from ui import page_frame
+        v = page_frame.body_layout(body)
+        header = page_frame.PageHeader("Status", "gauge", "Where you are, the light, the weather, water and "
+                                       "what to do first — at a glance.")
+        self.clock = header.side                   # the day and time, on the header's right
+        self.clock.show()
+        v.addWidget(header)
 
         # Step 1: alerts
         self.alert = QLabel()

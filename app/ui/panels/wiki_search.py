@@ -117,7 +117,7 @@ class WikiSearchWidget(QWidget):
         self._current_domain = ""
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(12, 12, 12, 8)
+        outer.setContentsMargins(32, 4, 32, 24)        # (the page's margins — ui/page_frame)
         outer.setSpacing(8)
 
         # Step 1: search box

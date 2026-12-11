@@ -316,16 +316,16 @@ class AssessmentWidget(QWidget):
         layout.setSpacing(0)
 
         # Step 1: header — the name (same as the header button) and how far along
-        header = QFrame()
-        header.setObjectName("assessmentHeader")
-        header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(20, 12, 20, 12)
-        header_layout.addWidget(icons.heading("Situation check", "clipboard-check"))
-        header_layout.addStretch()
-        self._progress = QLabel("Question 1 of 5")
-        self._progress.setObjectName("assessmentProgress")
-        header_layout.addWidget(self._progress)
-        layout.addWidget(header)
+        # (the shared page header — ui/page_frame — with how far along on its right)
+        from ui import page_frame
+        top = QWidget()
+        tl = page_frame.body_layout(top, (page_frame.MARGINS[0], page_frame.MARGINS[1], page_frame.MARGINS[2], 12))
+        header = page_frame.PageHeader("Situation check", "clipboard-check", "Five quick questions about where "
+                                       "you are and what you have — you get a list of what to do first.")
+        self._progress = header.side
+        header.set_side("Question 1 of 5")
+        tl.addWidget(header)
+        layout.addWidget(top)
 
         # Step 2: a thin progress bar (follows the window's width)
         self._progress_bar = QProgressBar()
@@ -343,7 +343,7 @@ class AssessmentWidget(QWidget):
         self._content = QWidget()
         self._content_layout = QVBoxLayout(self._content)
         from core.app.platform_info import PHONE_LAYOUT
-        side = 16 if PHONE_LAYOUT else 40
+        side = 16 if PHONE_LAYOUT else page_frame.MARGINS[0]
         self._content_layout.setContentsMargins(side, 24, side, 24)
         self._content_layout.setSpacing(theme.GAP * 2)
 
@@ -354,7 +354,7 @@ class AssessmentWidget(QWidget):
         nav = QFrame()
         nav.setObjectName("assessmentNav")
         nav_layout = QHBoxLayout(nav)
-        nav_layout.setContentsMargins(20, 10, 20, 10)
+        nav_layout.setContentsMargins(page_frame.MARGINS[0], 10, page_frame.MARGINS[2], 10)
 
         self._back_btn = QPushButton("Back")
         self._back_btn.setObjectName("quietBtn")

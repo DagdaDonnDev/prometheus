@@ -1551,6 +1551,25 @@ no Save button.
 chat (Rename, Delete). On a phone, press and hold instead. On a computer the
 message's menu button also appears when you point at it.
 
+### Every page the same way
+Each page (and each part of a page picked in its left bar) is laid out by the same
+rules, so things are where you expect them:
+- **The top:** the page's icon and name, and one line under it saying what the page
+  is for. Help is up there, not at the bottom.
+- **The top right:** a count or status ("Question 1 of 5"), a search box when the page
+  has something to search, then the page's buttons — the main (amber) one last, at
+  the far right. One main button a page at most.
+- **Under that:** the page's own toolbar if it has one (the map's search and zoom,
+  the mind map's find).
+- **The same margins everywhere**; forms and text are kept to a readable width.
+- **Deleting for good** sits at the bottom of the page, on its own (*Remove all*
+  under Personal documents, the Reset page).
+- **Left bars:** the page's views first (no heading), then switches and actions under
+  short headings — actions last.
+- The right-hand panel is allowed to differ by page — it does different jobs (your
+  situation on Chat and You, what's at the tapped spot on Map, a running app beside
+  the chat).
+
 ### Look: themes, text size, globe
 **Settings → Appearance** — it changes straight away, no restart:
 - **Theme:** *Match this device* (dark or light; the default for new

@@ -21,6 +21,12 @@ class LibraryPanel(QWidget):
     ask_in = Signal(str, str)
     open_chat = Signal(str, str)
 
+    # Each view's name, icon and intro line (page_frame rule 1)
+    HEADS = [("Search", "search", "Your books, notes and Wikipedia at once — each result says where it's "
+              "from. Click one to read it here."),
+             ("Mind map", "network", "Everything in your library as a map. Click a card to see what it is and "
+              "where it's been used; drag cards to arrange them, or onto the Trash.")]
+
     def __init__(self, knowledge, map_loader=None, chapter_loader=None, used_loader=None, vault=None):
         super().__init__()
         self.setObjectName("wikiPanel")
@@ -34,6 +40,14 @@ class LibraryPanel(QWidget):
         self.views.addTab(icons.icon("search"), "Search")
         self.views.addTab(icons.icon("network"), "Mind map")
         lay.addWidget(self.views)
+        # Step 1a: the shared page header (ui/page_frame) — its name and intro follow the view
+        from ui import page_frame
+        self._head_box = QWidget()
+        hb = page_frame.body_layout(self._head_box, (page_frame.MARGINS[0], page_frame.MARGINS[1],
+                                                     page_frame.MARGINS[2], 4))
+        self.header = page_frame.PageHeader(*self.HEADS[0])
+        hb.addWidget(self.header)
+        lay.addWidget(self._head_box)
         # Step 1b: adding books — drop them on the page, or Add books (roadmap item 10)
         from ui.panels.import_bar import ImportBar
         self.importer = ImportBar()
@@ -47,6 +61,7 @@ class LibraryPanel(QWidget):
         self.stack.addWidget(self.mind_map)
         lay.addWidget(self.stack, 1)
         self.views.currentChanged.connect(self.stack.setCurrentIndex)
+        self.views.currentChanged.connect(self._show_head)
         # Step 3: what the views ask the window to do
         self.search.ask_about.connect(self.ask_about)
         self.search.ask_in.connect(self.ask_in)
@@ -79,6 +94,7 @@ class LibraryPanel(QWidget):
             self.close_book()
         self.views.setCurrentIndex(i)
         self.stack.setCurrentIndex(i)
+        self._show_head(i)
         if i == 0:
             self.search.focus_search()
 
@@ -98,6 +114,7 @@ class LibraryPanel(QWidget):
         self.stack.addWidget(self.reader)
         self.stack.setCurrentWidget(self.reader)
         self.views.hide()
+        self._head_box.hide()                   # (the reader has its own head: the book's name, ‹ Library)
         self.reader.view.setFocus()
         return True
 
@@ -110,6 +127,14 @@ class LibraryPanel(QWidget):
             self.reader = None
         self.views.setVisible(not self._outside)
         self.stack.setCurrentIndex(self.views.currentIndex())
+        self._show_head(self.views.currentIndex())
+
+    def _show_head(self, i: int):
+        title, icon, intro = self.HEADS[max(0, min(i, len(self.HEADS) - 1))]
+        self.header.set_title(title)
+        self.header.set_icon(icon)
+        self.header.set_intro(intro)
+        self._head_box.show()
 
     def _read(self, node_id: str, title: str):
         """

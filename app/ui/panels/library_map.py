@@ -698,7 +698,7 @@ class LibraryMapPanel(QWidget):
         bar = QFrame()
         bar.setObjectName("assessmentHeader")
         bl = QHBoxLayout(bar)
-        bl.setContentsMargins(12, 8, 12, 8)
+        bl.setContentsMargins(32, 8, 32, 8)            # (the page's margins — ui/page_frame)
         bl.setSpacing(theme.GAP)
         self._find = QLineEdit()
         self._find.setPlaceholderText("Find in the map")

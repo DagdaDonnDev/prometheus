@@ -43,13 +43,10 @@ class RotaPage(QWidget):
         body = QWidget()
         scroll.setWidget(body)
         outer.addWidget(scroll)
-        v = QVBoxLayout(body)
-        v.setContentsMargins(24, 18, 24, 18)
-        v.setSpacing(12)
-        v.addWidget(icons.heading("Rota", "calendar-days", "heading"))
-        intro = QLabel("Turns move on one place each day, so nobody always gets the worst one.")
-        intro.setObjectName("infoValue")
-        v.addWidget(intro)
+        from ui import page_frame
+        v = page_frame.body_layout(body)
+        v.addWidget(page_frame.PageHeader("Rota", "calendar-days", "Night watch, the day's chores and who's out. "
+                                          "Turns move on one place each day, so nobody always gets the worst one."))
 
         grid = QGridLayout()
         grid.setSpacing(12)
