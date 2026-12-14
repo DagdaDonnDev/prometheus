@@ -53,7 +53,7 @@ class HubClient:
                 detail = json.loads(e.read().decode("utf-8")).get("detail", "")
             except Exception:
                 detail = ""
-            kind = {401: "auth", 503: "ai_off", 409: "busy"}.get(e.code, "error")
+            kind = {401: "auth", 429: "auth", 503: "ai_off", 409: "busy"}.get(e.code, "error")
             raise HubError(kind, detail or WORDS.get(kind, f"The Hub said {e.code}."))
         except (urllib.error.URLError, OSError, ValueError) as e:
             raise HubError("offline", WORDS["offline"]) from e

@@ -877,16 +877,18 @@ class SettingsForms:
 
     def _build_hub_tab(self) -> QWidget:
         """
-        This computer as the Hub: a phone on the same WiFi asks it (the same answers, the
-        same chats — they show up here too) and the two can text with the AI off.
-        Step 1: the switches  Step 2: the port and the token  Step 3: what to type on the phone
+        This computer as the Hub: a phone asks it (the same answers, the same chats — they
+        show up here too) and the two can text with the AI off. Same WiFi, or over the
+        internet through Tailscale.
+        Step 1: the switches  Step 2: the port and the token  Step 3: the QR code the phone
+        scans (every address, the port and the token), and the same in words
         """
         from PySide6.QtWidgets import QSpinBox
         from core.hub import net
         w = QWidget()
         form = QFormLayout(w)
         form.setSpacing(12)
-        self._hub_on = QCheckBox("Let a phone on this WiFi use this computer (be the Hub)")
+        self._hub_on = QCheckBox("Let a phone use this computer (be the Hub)")
         self._hub_on.setChecked(bool(getattr(self.config, "hub_on", False)))
         form.addRow(self._hub_on)
         self._hub_ai = QCheckBox("Answer the phone's questions with the AI (off: walkie-talkie only)")
@@ -912,18 +914,26 @@ class SettingsForms:
         again.clicked.connect(self._new_hub_token)
         row.addWidget(again)
         form.addRow("Token:", row)
+        # The code the phone scans: every address, the port and the token in one go
+        from ui.qr_view import QrView
+        code_row = QHBoxLayout()
+        code_row.setSpacing(16)
+        self._hub_code = QrView(220)
+        code_row.addWidget(self._hub_code, 0, Qt.AlignTop)
         self._hub_where = QLabel()
         self._hub_where.setObjectName("infoValue")
         self._hub_where.setWordWrap(True)
         self._hub_where.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        form.addRow(self._hub_where)
+        self._hub_where.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        code_row.addWidget(self._hub_where, 1)
+        form.addRow(code_row)
         self.hub_status = QLabel("")                 # set by the window: running, or why not
         self.hub_status.setObjectName("infoLabel")
         self.hub_status.setWordWrap(True)
         form.addRow(self.hub_status)
-        note = QLabel("The phone and this computer must be on the same WiFi. Anyone with the token can ask "
-                      "this computer, so only give it to people you trust. Without a screen (a Pi): "
-                      "python main.py --headless")
+        note = QLabel("Anyone with the token (or a photo of the code) can ask this computer, so only show it "
+                      "to people you trust; New token shuts out everyone who had the old one. Without a "
+                      "screen (a Pi): python main.py --headless prints the code in the console.")
         note.setObjectName("noteLabel")
         note.setWordWrap(True)
         form.addRow(note)
@@ -940,11 +950,31 @@ class SettingsForms:
         self._hub_token.editingFinished.emit()
 
     def _show_hub_where(self):
+        """
+        The QR code and the same in words. Step 1: which addresses (WiFi first, then
+        Tailscale for over the internet) Step 2: the code — only once there's a token.
+        """
+        from core.hub import net
         port = self._hub_port.value()
-        token = self._hub_token.text().strip() or "(made when the Hub starts)"
-        where = ", ".join(self._addresses) or "this computer isn't on a network"
-        self._hub_where.setText(f"On the phone, use: {where}" + (f"  · port {port}" if port != 8080 else "")
-                                + f"  · token {token}")
+        token = self._hub_token.text().strip()
+        wifi = [a for a in self._addresses if net.kind(a) != "internet"]
+        far = [a for a in self._addresses if net.kind(a) == "internet"]
+        lines = ["Scan this with the Prometheus phone app (Settings › Scan the Hub's code)."
+                 if token else "Turn the Hub on (or press New token) to make its code."]
+        lines.append("On this WiFi: " + (", ".join(wifi) if wifi else "this computer isn't on a network"))
+        if far:
+            lines.append("Over the internet (Tailscale): " + ", ".join(far))
+        else:
+            lines.append("Over the internet: install Tailscale (free) on this computer and the phone and "
+                         "sign in to the same account on both — its address shows here and goes in the code.")
+        if port != 8080:
+            lines.append(f"Port: {port}")
+        lines.append(f"Token: {token or '(made when the Hub starts)'}")
+        self._hub_where.setText("\n".join(lines))
+        name = getattr(self.config, "assistant_name", "") or "Prometheus"
+        self._hub_code.set_text(net.hub_link(self._addresses, port, token, name)
+                                if token and self._addresses else "")
+        self._hub_code.setVisible(bool(token and self._addresses))
 
     def _build_about_tab(self) -> QWidget:
         w = QWidget()
@@ -1234,7 +1264,7 @@ class SettingsPage(SettingsForms, QWidget):
         "_build_voice_tab": "Reading replies aloud and listening to you.",
         "_build_appearance_tab": "Theme, text size and scan lines — it changes straight away.",
         "_build_obsidian_tab": "Keep a Prometheus folder in your Obsidian vault, and use your own notes as a source.",
-        "_build_hub_tab": "Let a phone on the same WiFi ask this computer, and text between the two.",
+        "_build_hub_tab": "Let a phone ask this computer — on the same WiFi, or over the internet with Tailscale — and text between the two.",
         "developer": "What happened behind each answer, the patterns it saw, and the checks.",
         "reset": "These can't be undone. A backup is saved first.",
         "updates": "Get the newest version, and see what this copy has and what it's missing.",

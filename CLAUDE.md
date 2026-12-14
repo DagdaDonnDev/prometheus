@@ -1857,3 +1857,31 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   manifest aliases on its AndroidManifest template (11 = default + 10, one enabled, idempotent); the spec writer
   on our spec; the staged copy running alone (`python -I main.py`, 14 files, 144 KB); bridge against a real
   HubServer (tests/test_phone.py, 7). NOT checked: Gradle/Java compile, the APK on a phone.
+
+## Pairing by QR code + over the internet (owner, 2026-12-14: "add qr code to laptop, and ability to scan qr
+## codes on phone side"; "can we make it work over the internet")
+- `core/hub/qr.py` (stdlib only, runs on the phone): `encode(text, level)` (byte mode, best mask by penalty),
+  `decode_matrix(grid)` (format bits ≤3 off, unmask, de-interleave, `rs_correct` = Berlekamp-Massey + Chien +
+  Gaussian elimination for magnitudes, numeric/alnum/byte/ECI), `decode_gray(pixels, w, h, stride, thorough)`:
+  `_local_threshold` (block means, 5×5 neighbourhood, `bytes.translate` with DARK tables) → `_finders` (regex
+  runs 1:1:3:1:1, cross-check column + row, merged spots) → `_triples` (right angle, top-left by cross product) →
+  `_module_size` along the finder lines (rotation) → dim ≡ 1 mod 4, ±4 → `_alignment` (row candidates checked as
+  a 5×5 pattern at scales 1/0.8/1.25) → `homography` (4 points, 8×8 solve) → `_sample`. thorough adds Otsu and
+  light-on-dark. `to_text` (half blocks, headless console). BLOCKS table generated from segno (versions 1–40).
+  Checked: 300 segno codes incl. numeric/alnum, all 40 alignment tables; synthetic camera shots 88/100 (misses =
+  tiny + heavily blurred), ~40 ms here. segno is NOT a requirement (a test skips without it).
+- `core/hub/net.py`: `TAILSCALE_PROBE` 100.100.100.100 in local_addresses (WiFi first), `kind(ip)` wifi|internet
+  (100.64/10)|other, `hub_link`/`parse_hub_link` `prometheus://hub?a=a1,a2&p=&t=&n=`. Recommended route for the
+  internet = Tailscale (plain HTTP + token must not cross the internet; no port forwarding). Server: WRONG_TOKENS
+  10/min per address → 429 (client maps to "auth").
+- Laptop: `ui/qr_view.QrView` (black on white whatever the theme); Settings › Phone and Hub shows it beside the
+  addresses (WiFi / "Over the internet (Tailscale)" or how to get one) once there's a token; headless prints it.
+- Phone: bridge `useLink` (addresses saved; `linked` closes the scanner), `pasteLink` (clipboard), `scanFile`
+  (photo, thorough), `watchSink(QVideoSink)` → `_on_frame` (FRAME_GAP 0.3 s, one at a time, toImage → grey ≤800
+  wide → thread) — grabToImage of VideoOutput came back blank, so not used. `cameraAllowed/askCamera`
+  (QCameraPermission). Poll: offline on the current host → each other address (OTHER_TIMEOUT 2.5 s), the one
+  that answers becomes host; status "· over the internet". QML: `Scanner.qml` (QtMultimedia) and
+  `PhotoPicker.qml` (QtQuick.Dialogs) through Loaders, so a build without them still opens; overlay hides the tab
+  bar. Build: CAMERA permission, hook keeps libQt6Multimedia*/libav*, setup script OPTIONAL_JARS
+  Qt6AndroidMultimedia.jar, STAGE_FILES + net.py/qr.py. NOT checked: the camera on a real phone, the build with
+  multimedia. tests/test_qr_pairing.py (14; the camera page fed frames through its real video sink).

@@ -64,10 +64,38 @@ ApplicationWindow {
     }
     footer: TabBar {
         id: tabs
+        visible: !scanner.visible
         Material.background: col("surface", "#161922")
         PageTab { text: "Chat" }
         PageTab { text: "Walkie" }
         PageTab { text: "Settings" }
+    }
+
+    // ── The scanner: the whole screen over the pages ─────────────────────
+    function openScanner() {
+        var allowed = bridge.cameraAllowed()
+        if (allowed === "ask") { bridge.askCamera(); return }      // cameraAnswered opens it
+        if (allowed === "denied") {
+            scanner.cameraWords = "The camera isn't allowed for Prometheus (Android Settings › Apps). Use a photo or paste the link instead."
+        } else {
+            scanner.cameraWords = ""
+        }
+        scanner.visible = true
+        bridge.startScan()
+    }
+    Connections {
+        target: bridge
+        function onCameraAnswered(yes) {
+            scanner.cameraWords = yes ? "" : "Without the camera: use a photo of the code, or paste its link."
+            scanner.visible = true
+            bridge.startScan()
+        }
+        function onLinked() { scanner.visible = false; tabs.currentIndex = 2 }
+    }
+    Loader {
+        id: photoLoader
+        source: "PhotoPicker.qml"
+        onLoaded: item.bridge = Qt.binding(function () { return win.bridge })
     }
 
     StackLayout {
@@ -226,7 +254,46 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     color: col("text_muted", "#aab0bd")
-                    text: "On the laptop: Settings › Phone and Hub — it shows the address, port and token to type here. Both on the same WiFi."
+                    text: "On the laptop: Settings › Phone and Hub shows a QR code. Scan it — or type the address, port and token below."
+                }
+                Button {
+                    objectName: "scanButton"
+                    Layout.fillWidth: true
+                    text: "Scan the Hub's code"
+                    highlighted: true
+                    onClicked: win.openScanner()
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Button {
+                        Layout.fillWidth: true
+                        text: "From a photo"
+                        flat: true
+                        visible: photoLoader.status === Loader.Ready
+                        onClicked: photoLoader.item.open()
+                    }
+                    Button {
+                        objectName: "pasteButton"
+                        Layout.fillWidth: true
+                        text: "Paste its link"
+                        flat: true
+                        onClicked: bridge.pasteLink()
+                    }
+                }
+                Label {
+                    objectName: "scanWords"
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    visible: text !== "" && !scanner.visible
+                    text: bridge ? bridge.scanWords : ""
+                    color: col("text_muted", "#aab0bd")
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    visible: bridge && bridge.addresses.length > 1
+                    color: col("text_muted", "#aab0bd")
+                    text: bridge ? "Ways to reach it: " + bridge.addresses.join(", ") + " — the phone uses whichever answers." : ""
                 }
                 Label { text: "Address" }
                 TextField { id: hostBox; objectName: "hostBox"; Layout.fillWidth: true; text: bridge ? bridge.host : ""; placeholderText: "192.168.1.20"; inputMethodHints: Qt.ImhNoAutoUppercase }
@@ -242,12 +309,84 @@ ApplicationWindow {
                     highlighted: true
                     onClicked: bridge.save(hostBox.text, parseInt(portBox.text) || 8080, tokenBox.text, nameBox.text)
                 }
+                Label {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 8
+                    wrapMode: Text.Wrap
+                    color: col("text_muted", "#aab0bd")
+                    text: "Away from home: install Tailscale (free) on the laptop and this phone, signed in to the same account. The laptop's code then carries its Tailscale address too, and the phone switches to it when the WiFi one doesn't answer."
+                }
                 Label { text: "Theme"; font.pixelSize: 20; Layout.topMargin: 16 }
                 ComboBox {
                     Layout.fillWidth: true
                     model: bridge ? bridge.themeLabels : []
                     currentIndex: bridge ? bridge.themeKeys.indexOf(bridge.theme) : 0
                     onActivated: bridge.setTheme(bridge.themeKeys[currentIndex])
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        id: scanner
+        objectName: "scanner"
+        property string cameraWords: ""
+        anchors.fill: parent
+        visible: false
+        color: "black"
+        z: 10
+        Loader {
+            id: cameraLoader
+            objectName: "cameraLoader"
+            anchors.fill: parent
+            active: scanner.visible && scanner.cameraWords === ""
+            source: "Scanner.qml"
+            onLoaded: {
+                item.bridge = Qt.binding(function () { return win.bridge })
+                item.running = Qt.binding(function () { return scanner.visible })
+                bridge.watchSink(item.videoSink)
+            }
+            onActiveChanged: if (!active && bridge) bridge.stopScan()
+        }
+        // the words: what to do, or why the camera can't be used
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: scanCol.implicitHeight + 32
+            color: col("surface", "#161922")
+            ColumnLayout {
+                id: scanCol
+                x: 16; y: 16
+                width: parent.width - 32
+                spacing: 10
+                Label {
+                    objectName: "scannerWords"
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: col("text", "#eceef3")
+                    text: {
+                        if (scanner.cameraWords !== "") return scanner.cameraWords
+                        if (cameraLoader.status === Loader.Error)
+                            return "The camera can't be used in this copy of the app. Use a photo of the code, or paste its link."
+                        if (cameraLoader.item && !cameraLoader.item.hasCamera)
+                            return "This phone has no camera Prometheus can use. Use a photo of the code, or paste its link."
+                        if (cameraLoader.item && cameraLoader.item.problem !== "")
+                            return "Camera problem: " + cameraLoader.item.problem
+                        return bridge ? bridge.scanWords : ""
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Button {
+                        Layout.fillWidth: true
+                        text: "From a photo"
+                        flat: true
+                        visible: photoLoader.status === Loader.Ready
+                        onClicked: photoLoader.item.open()
+                    }
+                    Button { Layout.fillWidth: true; text: "Paste its link"; flat: true; onClicked: bridge.pasteLink() }
+                    Button { objectName: "scanClose"; Layout.fillWidth: true; text: "Close"; onClicked: scanner.visible = false }
                 }
             }
         }

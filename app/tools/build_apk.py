@@ -34,6 +34,7 @@ ANDROID = ROOT / "packaging" / "android"
 STAGE_FILES = [
     "core/__init__.py",
     "core/hub/__init__.py", "core/hub/client.py", "core/hub/spinners.py",
+    "core/hub/net.py", "core/hub/qr.py",
     "core/app/__init__.py", "core/app/calc.py",
     "core/ai/__init__.py", "core/ai/app_tools.py",
 ]

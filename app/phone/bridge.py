@@ -8,7 +8,13 @@ What the phone shows:
              the Hub's chat id per section and carries on the same chat.
   Walkie   — texting the person at the laptop, AI off: "[name]> text" lines,
              a turning | / - \\ while they type, their messages typed out.
-  Settings — the Hub's address, port and token, your name, the theme.
+  Settings — scan the Hub's QR code (camera, a photo, or its link copied from
+             another camera app), or type its address, port and token; your
+             name; the theme.
+
+The code carries every way to reach the Hub (its WiFi address, and its Tailscale
+address for over the internet — core/hub/net.py). The phone keeps them all and,
+when the one it was using stops answering, tries the others.
 
 Step 1: settings and chats are read from the phone's own folder
 Step 2: every POLL_MS a background thread asks the Hub how it is and for new
@@ -26,9 +32,10 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtCore import Property, QObject, QTimer, QUrl, Qt, Signal, Slot
+from PySide6.QtGui import QGuiApplication, QImage
 
-from core.hub import spinners
+from core.hub import net, qr, spinners
 from core.hub.client import HubClient, HubError
 
 POLL_MS = 3000             # how often the Hub is asked for news
@@ -36,6 +43,9 @@ CHAR_MS = 28               # the walkie-talkie's typewriter: a letter every 28 m
 TYPE_MAX_MS = 2500         # …but never longer than this for one message
 TYPING_FOR = 4.0           # their spinner stays this long after the last "typing" news
 KEEP_MESSAGES = 200        # per section, on the phone
+SCAN_WIDTH = 800           # camera frames are read at most this wide (pure Python decoding)
+FRAME_GAP = 0.3           # seconds between camera frames read
+OTHER_TIMEOUT = 2.5        # seconds each other address gets when the usual one is quiet
 HERE = Path(__file__).resolve().parent
 
 SECTIONS = [{"id": "prometheus", "name": "Companion"}, {"id": "survival", "name": "Survival"},
@@ -90,6 +100,9 @@ class PhoneBridge(QObject):
     _token = Signal(str, str)              # section, piece
     _answered = Signal(str, object)        # section, done event (or {"error": words})
     _sent = Signal(object)
+    _read = Signal(str, bool)              # decoded text ("" = no code), from a photo?
+    scanChanged = Signal()                 # the scanner's words
+    linked = Signal()                      # a Hub code was read and saved: close the scanner
 
     def __init__(self, folder: Path = None, parent=None):
         super().__init__(parent)
@@ -116,6 +129,9 @@ class PhoneBridge(QObject):
         self._token.connect(self._on_token)
         self._answered.connect(self._on_answered)
         self._sent.connect(self._on_sent)
+        self._read.connect(self._on_read)
+        self._reading = False              # a camera frame is being decoded
+        self._scan_words = ""
         self._type_timer = QTimer(self)
         self._type_timer.timeout.connect(self._type_tick)
         self._spin_timer = QTimer(self)
@@ -144,12 +160,19 @@ class PhoneBridge(QObject):
     token = Property(str, lambda self: self._get("token"), notify=changed)
     name = Property(str, lambda self: self._get("name", "phone") or "phone", notify=changed)
     theme = Property(str, lambda self: self._get("theme", "dark"), notify=changed)
+    addresses = Property("QVariantList", lambda self: self._get("addresses", []) or [], notify=changed)
+    hubName = Property(str, lambda self: self._get("hub_name", ""), notify=changed)
 
     @Slot(str, int, str, str)
     def save(self, host: str, port: int, token: str, name: str):
-        """Settings › Save: kept on the phone, then the Hub is asked straight away."""
-        self._settings.update(host=host.strip(), port=int(port or 8080), token=token.strip(),
-                              name=(name.strip() or "phone").lower())
+        """Settings › Save: kept on the phone, then the Hub is asked straight away.
+        A typed address that was one of the code's goes first; any other replaces them."""
+        host = host.strip()
+        others = [a for a in self._settings.get("addresses", []) if a != host]
+        keep = host in self._settings.get("addresses", [])
+        self._settings.update(host=host, port=int(port or 8080), token=token.strip(),
+                              name=(name.strip() or "phone").lower(),
+                              addresses=([host] + others) if keep else ([host] if host else []))
         self._save_settings()
         self.changed.emit()
         self.check()
@@ -214,15 +237,32 @@ class PhoneBridge(QObject):
         self._polling = True
         after = self._walkie_after
 
+        others = [a for a in self._get("addresses", []) or [] if a != client.host]
+        port, token = client.port, client.token
+
+        def ask(c):
+            news = {"address": c.address, "host": c.host}
+            news["status"] = c.status()
+            news["walkie"] = c.messages(after)
+            return news
+
         def work():
-            news = {"address": client.address}
             try:
-                news["status"] = client.status()
-                news["walkie"] = client.messages(after)
+                news = ask(client)
             except HubError as e:
-                news["error"], news["kind"] = e.words, e.kind
+                news = {"address": client.address, "error": e.words, "kind": e.kind}
+                # the usual address is quiet: the Hub's other ones (WiFi ↔ over the internet)
+                if e.kind == "offline":
+                    for other in others:
+                        try:
+                            news = ask(HubClient(other, port, token, timeout=OTHER_TIMEOUT))
+                            break
+                        except HubError:
+                            continue
+                        except Exception:
+                            continue
             except Exception as e:                 # never let the poll thread die
-                news["error"], news["kind"] = str(e), "error"
+                news = {"address": client.address, "error": str(e), "kind": "error"}
             try:
                 self._polled.emit(news)
             except RuntimeError:
@@ -238,13 +278,21 @@ class PhoneBridge(QObject):
         if "error" in news:
             words = ("Hub offline. Working locally." if news.get("kind") == "offline" else news["error"])
             self._set_status(False, words)
+            if self._scan_words.startswith("Found the Hub"):
+                self._say_scan("Found the Hub's code, but it doesn't answer yet. Is Settings › Phone and Hub "
+                               "switched on there, and is this phone on its WiFi (or Tailscale)?")
             return
+        if self._scan_words.startswith("Found the Hub"):
+            self._say_scan("")
+        if news.get("host") and news["host"] != self._get("host"):
+            self._settings["host"] = news["host"]           # answered on another of its addresses
         st = news["status"]
         self._hub_name, self._ai = st.get("name", ""), bool(st.get("ai", True))
         if st.get("sections"):
             self._sections = [{"id": s.get("id"), "name": s.get("name", s.get("id"))}
                               for s in st["sections"] if s.get("id")] or self._sections
-        self._set_status(True, f"Connected to Hub ({news['address']})" +
+        far = " · over the internet" if net.kind(news.get("host", "")) == "internet" else ""
+        self._set_status(True, f"Connected to Hub ({news['address']}{far})" +
                          ("" if self._ai else " — AI off, walkie-talkie only"))
         walkie = news.get("walkie") or {}
         for item in walkie.get("messages", []):
@@ -260,6 +308,157 @@ class PhoneBridge(QObject):
     def _set_status(self, ok: bool, words: str):
         self._connected, self._status = ok, words
         self.changed.emit()
+
+    # ── The Hub's QR code ───────────────────────────────────────────────────
+
+    scanWords = Property(str, lambda self: self._scan_words, notify=scanChanged)
+
+    def _say_scan(self, words: str):
+        if words != self._scan_words:
+            self._scan_words = words
+            self.scanChanged.emit()
+
+    @Slot(str, result=bool)
+    def useLink(self, text: str) -> bool:
+        """
+        A Hub link (from the code, or pasted): every address, the port, the token.
+        Saved, then the Hub is asked straight away. False if it isn't one.
+        """
+        found = net.parse_hub_link(text)
+        if not found:
+            return False
+        addresses = found["addresses"]
+        self._settings.update(host=addresses[0], addresses=addresses, port=found["port"],
+                              token=found["token"], hub_name=found.get("name", ""))
+        self._save_settings()
+        self.changed.emit()
+        self._say_scan("Found the Hub" + (f" ({found['name']})" if found.get("name") else "") + " — connecting…")
+        self.linked.emit()
+        self.check()
+        return True
+
+    @Slot(result=bool)
+    def pasteLink(self) -> bool:
+        """The link copied from another camera app (it shows the code's text)."""
+        text = QGuiApplication.clipboard().text() if QGuiApplication.instance() else ""
+        if self.useLink(text):
+            return True
+        self._say_scan("Nothing to paste — copy the code's text first (it starts prometheus://hub)."
+                       if not text.strip() else "What's copied isn't a Hub link (it starts prometheus://hub).")
+        return False
+
+    @Slot()
+    def startScan(self):
+        self._reading = False
+        self._say_scan("Point the camera at the code on the laptop: Settings › Phone and Hub.")
+
+    @Slot(QObject)
+    def watchSink(self, sink):
+        """The camera page's video sink: its frames come to _on_frame (on this thread)."""
+        self.stopScan()
+        try:
+            from PySide6.QtMultimedia import QVideoSink     # noqa: F401 (the frames' types)
+        except ImportError:
+            self._say_scan("This copy can't read the camera — use a photo of the code, or paste its link.")
+            return
+        if sink is None:
+            return
+        self._sink = sink
+        self._last_frame = 0.0
+        sink.videoFrameChanged.connect(self._on_frame)
+
+    @Slot()
+    def stopScan(self):
+        sink, self._sink = getattr(self, "_sink", None), None
+        if sink is not None:
+            try:
+                sink.videoFrameChanged.disconnect(self._on_frame)
+            except (RuntimeError, TypeError):
+                pass
+
+    def _on_frame(self, frame):
+        """
+        A viewfinder frame. One is read at a time, at most every FRAME_GAP s; the rest are
+        skipped — the next one comes soon enough.
+        """
+        now = time.time()
+        if self._reading or now - getattr(self, "_last_frame", 0.0) < FRAME_GAP:
+            return
+        self._last_frame = now
+        try:
+            image = frame.toImage()
+        except Exception:
+            return
+        if not image.isNull():
+            self._read_image(image, thorough=False)
+
+    @Slot(str)
+    def scanFile(self, url: str):
+        """A photo picked on the phone (a file or a content:// address)."""
+        q = QUrl(url)
+        path = q.toLocalFile() if q.isLocalFile() else url
+        image = QImage(path)
+        if image.isNull():
+            self._say_scan("Couldn't open that picture.")
+            return
+        self._say_scan("Looking for the code…")
+        self._read_image(image, thorough=True)
+
+    def _read_image(self, image: QImage, thorough: bool):
+        # Step 1: grey and not too big (on the UI thread: Qt does this in C++, quickly)
+        if image.width() > SCAN_WIDTH:
+            image = image.scaledToWidth(SCAN_WIDTH, Qt.SmoothTransformation)
+        grey = image.convertToFormat(QImage.Format_Grayscale8)
+        w, h, stride = grey.width(), grey.height(), grey.bytesPerLine()
+        pixels = bytes(grey.constBits())[:stride * h]
+        self._reading = True
+
+        # Step 2: find and read the code (pure Python, on a thread)
+        def work():
+            try:
+                text = qr.decode_gray(pixels, w, h, stride, thorough=thorough) or ""
+            except Exception as e:                     # a bad picture must not stop the scanner
+                print(f"[Prometheus] QR read failed: {e}", file=sys.stderr)
+                text = ""
+            try:
+                self._read.emit(text, thorough)
+            except RuntimeError:
+                pass
+        threading.Thread(target=work, daemon=True, name="qr-read").start()
+
+    def _on_read(self, text: str, from_photo: bool):
+        self._reading = False
+        if not text:
+            if from_photo:
+                self._say_scan("No code found in that picture — try a closer, sharper one.")
+            return
+        if not self.useLink(text):
+            self._say_scan("That's a QR code, but not the Hub's. On the laptop: Settings › Phone and Hub.")
+
+    @Slot(result=str)
+    def cameraAllowed(self) -> str:
+        """"granted", "denied" or "ask" — Android asks the person the first time."""
+        try:
+            from PySide6.QtCore import QCameraPermission, QCoreApplication
+            status = QCoreApplication.instance().checkPermission(QCameraPermission())
+            return {Qt.PermissionStatus.Granted: "granted",
+                    Qt.PermissionStatus.Denied: "denied"}.get(status, "ask")
+        except Exception:
+            return "granted"                   # no permission system here (a desktop try-out)
+
+    cameraAnswered = Signal(bool)
+
+    @Slot()
+    def askCamera(self):
+        """Android's "Allow Prometheus to take pictures?" → cameraAnswered(yes)."""
+        try:
+            from PySide6.QtCore import QCameraPermission, QCoreApplication
+            QCoreApplication.instance().requestPermission(
+                QCameraPermission(), self,
+                lambda p: self.cameraAnswered.emit(p.status() == Qt.PermissionStatus.Granted))
+        except Exception as e:
+            print(f"[Prometheus] camera permission: {e}", file=sys.stderr)
+            self.cameraAnswered.emit(True)
 
     # ── Chat ────────────────────────────────────────────────────────────────
 

@@ -21,7 +21,6 @@ from pythonforandroid.logger import info, warning
 
 
 BUNDLE_PRUNE_PATTERNS = [
-    "libav*.so",
     "libQt6Designer*.so",
     "libQt6Pdf*.so",
     "libQt6Charts*.so",
@@ -34,7 +33,6 @@ BUNDLE_PRUNE_PATTERNS = [
     "libQt6Positioning*.so",
     "libQt6Web*.so",
     "libQt6VirtualKeyboard*.so",
-    "libQt6Multimedia*.so",
     "libQt6SpatialAudio*.so",
     "libQt6Test*.so",
     "libQt6Sql*.so",
@@ -88,8 +86,8 @@ def _patch_blacklist(bl_path: Path) -> None:
 # are unused. Any library NOT on this list is kept unconditionally, so
 # the default is safe: unknown libraries stay.
 PRUNE_QT_PATTERNS = [
-    # FFmpeg stubs
-    "libav*.so",
+    # (FFmpeg's libav*.so and libQt6Multimedia*.so are KEPT: the camera that scans the
+    # Hub's QR code — Qt Multimedia's Android camera goes through its FFmpeg plugin)
     # Qt Designer
     "libQt6Designer*.so",
     # Qt PDF
@@ -109,8 +107,7 @@ PRUNE_QT_PATTERNS = [
     "libQt6Web*.so",
     # VirtualKeyboard
     "libQt6VirtualKeyboard*.so",
-    # Multimedia, SpatialAudio
-    "libQt6Multimedia*.so",
+    # SpatialAudio (Multimedia itself is kept, see above)
     "libQt6SpatialAudio*.so",
     # Misc unused
     "libQt6Test*.so",

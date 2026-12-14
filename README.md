@@ -142,13 +142,14 @@ prometheus/
 │   ├── you/      memory, what it knows about you, chats, backups
 │   ├── voice/    speaking (Piper) and listening (Whisper)
 │   ├── app/      settings, paths, phone/desktop, map, messages
+│   ├── hub/      the Hub (server, client, walkie-talkie), its addresses and QR code (qr.py)
 │   └── training/ working things out from first principles
 ├── ui/
 │   ├── chat/     the conversation, message box, menu, chats list
 │   ├── panels/   Info, Review, Search, Quick help
 │   ├── dialogs/  Settings, Situation check, Skills, Map, documents, developer panel
 │   └── main_window.py, style.qss (the whole look)
-├── phone/      the phone app (Qt Quick): main.py, bridge.py, qml/App.qml, themes.json, buildozer.spec
+├── phone/      the phone app (Qt Quick): main.py, bridge.py, qml/ (App, Scanner, PhotoPicker), themes.json, buildozer.spec
 ├── packaging/android/   the Android build kit (WSL scripts, p4a hook, recipes, launcher icons)
 ├── tests/
 └── assets/ knowledge_base/ memory/ models/ voices/   (+ ollama/ piper/ runtime/ once made portable)
@@ -417,9 +418,10 @@ signed): **More info → Run anyway**.
 
 ### The phone app (Android)
 The phone runs a small app of its own — **Chat**, **Walkie** and **Settings** — that
-uses the laptop (the Hub, see *Phone and Hub* below) over WiFi. The AI, the books and
-the chats stay on the laptop, so the phone needs no models and works on any Android
-phone from the last ten years (arm64). The APK is about 40 MB.
+uses the laptop (the Hub, see *Phone and Hub* below) over WiFi — or over the internet
+with Tailscale. The AI, the books and the chats stay on the laptop, so the phone needs
+no models and works on any Android phone from the last ten years (arm64). The APK is
+about 40 MB, plus Qt's camera and video libraries for the QR scanner.
 
 - **Chat:** pick a section, ask; the answer arrives as it's written. The chat is the
   Hub's own — it shows up on the laptop too — and the phone carries on the same chat
@@ -427,11 +429,19 @@ phone from the last ten years (arm64). The APK is about 40 MB.
 - **Walkie:** the same terminal as the laptop's — `[name]> text`, the spinner while
   the laptop is typing, their messages typed out. A message sent while the Hub is
   away waits on the phone ("waiting to send") and goes as soon as it's back.
-- **Settings:** the Hub's address, port and token (Settings › Phone and Hub on the
-  laptop shows them), your name, and the theme — the same themes as the laptop. The
-  launcher icon follows the theme (it switches when you leave the app).
-- **The top line:** a dot and "Connected to Hub (192.168.1.20:8080)", or "Hub
-  offline. Working locally." — sums still work on the phone then.
+- **Settings › Scan the Hub's code:** point the camera at the QR code on the laptop
+  (Settings › Phone and Hub) and it fills in everything — every address, the port and
+  the token — and connects. Android asks once whether Prometheus may use the camera.
+  No camera, or it isn't allowed? *From a photo* reads the code from a picture or a
+  screenshot, and *Paste its link* takes the code's text copied from any other camera
+  app (it starts `prometheus://hub`). Or type the address, port and token by hand.
+  Also your name, and the theme — the same themes as the laptop. The launcher icon
+  follows the theme (it switches when you leave the app).
+- **The top line:** a dot and "Connected to Hub (192.168.1.20:8080)" (or "… · over the
+  internet"), or "Hub offline. Working locally." — sums still work on the phone then.
+- **Home and away:** the phone keeps every address from the code. When the one it was
+  using stops answering, it tries the others and stays on the one that answers — WiFi
+  at home, Tailscale when you're out.
 
 **Building it** (on the build computer, Windows with WSL — the whole kit is in
 `app/packaging/android/`, step by step in `app/docs/android_build.md`):
@@ -965,20 +975,34 @@ Every section keeps its own chats, listed beside the rail, grouped
 Anything about suicide or self-harm, in any tab, switches to a calm, direct
 crisis response that asks whether you're safe and points you to a real person.
 
-### Phone and Hub (a phone uses this computer over WiFi)
+### Phone and Hub (a phone uses this computer)
 Run Prometheus on a laptop or a Raspberry Pi (the **Hub**) and use it from a phone on
-the same WiFi. The phone asks; the Hub does the work (library, gates, Training Path, the
-models) and sends the answer back as it's written. Both have Prometheus open and both
-see the conversation. The phone app is in *The phone app (Android)* above.
+the same WiFi — or anywhere, over the internet, with Tailscale. The phone asks; the Hub
+does the work (library, gates, Training Path, the models) and sends the answer back as
+it's written. Both have Prometheus open and both see the conversation. The phone app is
+in *The phone app (Android)* above.
 
-- **Turn it on:** Settings › **Phone and Hub** › *Let a phone on this WiFi use this
-  computer*. The page shows what to type on the phone: this computer's address, the port
-  (8080 unless you change it) and the **token** — a shared secret the phone sends with
-  every request. Anyone with the token can ask this computer, so keep it to your group;
-  *New token* makes another one (the phone then needs the new one).
-- **No screen (a Pi):** `python main.py --headless` — it prints the address and the
-  token, answers the phone, and anything you type in the console goes to the phone as a
-  walkie-talkie message. `--port 8080`, `--host 0.0.0.0`, `--token TOKEN` and `--no-ai`
+- **Turn it on:** Settings › **Phone and Hub** › *Let a phone use this computer*. The page
+  shows a **QR code**: scan it with the phone app (Settings › *Scan the Hub's code*) and
+  the phone has everything. Next to it, the same in words: this computer's address, the
+  port (8080 unless you change it) and the **token** — a shared secret the phone sends
+  with every request. Anyone with the token (or a photo of the code) can ask this
+  computer, so keep it to your group; *New token* makes another one and shuts out
+  everyone who had the old one (scan again).
+- **Over the internet:** install [Tailscale](https://tailscale.com) (free) on the laptop
+  and on the phone, and sign in to the same account on both. That joins them into one
+  private, encrypted network wherever they are — nothing to open on your router, and
+  nobody else can reach the Hub. The Phone and Hub page then shows a second address
+  ("Over the internet (Tailscale): 100.x.y.z") and puts it in the QR code; scan again
+  once. The phone uses the WiFi address at home and switches to the Tailscale one by
+  itself when that doesn't answer. Tailscale needs the internet; at home on the WiFi
+  nothing does. (Not recommended: opening port 8080 on your router instead — the Hub
+  talks plain HTTP, so the token would cross the internet readable.)
+- **Wrong tokens:** an address that gets the token wrong 10 times in a minute is
+  refused for a minute ("Too many wrong tokens. Wait a minute.").
+- **No screen (a Pi):** `python main.py --headless` — it prints the addresses, the token
+  and the QR code (drawn in the console), answers the phone, and anything you type in the
+  console goes to the phone as a walkie-talkie message. `--port 8080`, `--host 0.0.0.0`, `--token TOKEN` and `--no-ai`
   (walkie-talkie only) as needed. Ctrl+C stops it.
 - **The phone's questions** go into the section it asked in, as an ordinary chat in that
   section's list. If that chat is the one open on the laptop, the question and answer show
@@ -1004,7 +1028,7 @@ see the conversation. The phone app is in *The phone app (Android)* above.
 - **What's kept:** every question, answer, message, connect and disconnect in
   `memory/hub_logs.json`; walkie-talkie messages in `memory/walkie.json`.
 - **A wrong token** gets "Auth failed. Check the token in Settings." The phone going quiet
-  is logged ("disconnected") — nothing is queued for it (one phone, one Hub, WiFi only).
+  is logged ("disconnected") — nothing is queued for it (one phone, one Hub).
 
 ### Settings → Assistant
 Pick a **voice**, then give that voice its own **name** (header, chat tab,

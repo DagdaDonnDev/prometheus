@@ -21,12 +21,15 @@ import queue
 import secrets
 import threading
 import time
-from typing import Callable, Optional
+from typing import Callable, Dict, Optional
 
 from core.hub.store import HubLog, Walkie
 
 PHONE_GONE_AFTER = 20          # seconds without a request → "Spoke disconnected"
 TYPING_FOR = 4                 # seconds "typing" lasts after the last key
+
+
+WRONG_TOKENS = 10                       # per address per minute, then it waits
 
 
 def new_token() -> str:
@@ -53,6 +56,20 @@ class HubState:
         self.hub_typing_at = 0.0                 # the Hub's person pressed a key (the phone sees it)
         self.hub_name = "hub"
         self._lock = threading.Lock()
+        self._wrong: Dict[str, list] = {}       # address → times of wrong tokens (last minute)
+
+    def too_many_wrong(self, address: str) -> bool:
+        """WRONG_TOKENS wrong tokens from one address within a minute → it waits a minute.
+        (Guessing a 16-character token is hopeless anyway; this keeps the log quiet.)"""
+        now = time.time()
+        with self._lock:
+            times = [t for t in self._wrong.get(address, []) if now - t < 60]
+            self._wrong[address] = times
+            return len(times) >= WRONG_TOKENS
+
+    def wrong_token(self, address: str):
+        with self._lock:
+            self._wrong.setdefault(address, []).append(time.time())
 
     def seen(self, address: str):
         with self._lock:
@@ -83,13 +100,18 @@ def make_app(state: HubState):
     app = FastAPI(title="Prometheus Hub", docs_url=None, redoc_url=None, openapi_url=None)
 
     def authorised(request: Request):
-        # Step 1: the shared token, compared in constant time
+        # Step 1: an address that kept getting the token wrong waits a minute
+        address = request.client.host if request.client else ""
+        if state.too_many_wrong(address):
+            raise HTTPException(status_code=429, detail="Too many wrong tokens. Wait a minute.")
+        # Step 2: the shared token, compared in constant time
         given = request.headers.get("authorization", "")
         given = given[7:] if given.lower().startswith("bearer ") else ""
         if not state.token or not hmac.compare_digest(given.encode(), state.token.encode()):
-            state.log.add("refused", address=request.client.host if request.client else "", why="wrong token")
+            state.wrong_token(address)
+            state.log.add("refused", address=address, why="wrong token")
             raise HTTPException(status_code=401, detail="Auth failed. Check the token in Settings.")
-        state.seen(request.client.host if request.client else "")
+        state.seen(address)
         return True
 
     @app.get("/ping")

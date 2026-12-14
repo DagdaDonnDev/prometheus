@@ -33,8 +33,9 @@ android.ndk_path = /home/eobrien/.pyside6_android_deploy/android-ndk/android-ndk
 android.archs = arm64-v8a
 android.allow_backup = True
 
-# The Hub over WiFi only: no storage, no location, no camera
-android.permissions = android.permission.INTERNET,android.permission.ACCESS_NETWORK_STATE
+# The Hub over the network; the camera only to scan the Hub's QR code (asked the first time).
+# No storage (a photo comes through Android's own picker), no location.
+android.permissions = android.permission.INTERNET,android.permission.ACCESS_NETWORK_STATE,android.permission.CAMERA
 
 # NOT quoted: quotes make invalid manifest XML and Gradle fails at processDebugMainManifest
 android.apptheme = @android:style/Theme.NoTitleBar
@@ -62,7 +63,7 @@ p4a.hook = /mnt/c/Users/OBRIET/Dev/Projects/Extra/SURVIVAL/prometheus/app/packag
 
 # (machine) all three, each once: missing either of the first two fails the Java compile,
 # missing Qt6AndroidQuick.jar fails only at run time (JNI_ERR), a duplicate breaks Gradle
-android.add_jars = /mnt/c/Users/OBRIET/Dev/Projects/Extra/SURVIVAL/prometheus/app/packaging/android/jars/Qt6Android.jar,/mnt/c/Users/OBRIET/Dev/Projects/Extra/SURVIVAL/prometheus/app/packaging/android/jars/Qt6AndroidBindings.jar,/mnt/c/Users/OBRIET/Dev/Projects/Extra/SURVIVAL/prometheus/app/packaging/android/jars/Qt6AndroidQuick.jar
+android.add_jars = /mnt/c/Users/OBRIET/Dev/Projects/Extra/SURVIVAL/prometheus/app/packaging/android/jars/Qt6Android.jar,/mnt/c/Users/OBRIET/Dev/Projects/Extra/SURVIVAL/prometheus/app/packaging/android/jars/Qt6AndroidBindings.jar,/mnt/c/Users/OBRIET/Dev/Projects/Extra/SURVIVAL/prometheus/app/packaging/android/jars/Qt6AndroidQuick.jar,/mnt/c/Users/OBRIET/Dev/Projects/Extra/SURVIVAL/prometheus/app/packaging/android/jars/Qt6AndroidMultimedia.jar
 
 # --private: the staged phone app (tools/build_apk.py --stage); --icon matches android.icon
 p4a.extra_args = --private=/tmp/prometheus-phone-staging --load-local-libs=plugins_platforms_qtforandroid --qt-libs=Quick,Core,Qml,Gui,QuickControls2,OpenGL,Network --icon=/mnt/c/Users/OBRIET/Dev/Projects/Extra/SURVIVAL/prometheus/app/packaging/android/icon.png

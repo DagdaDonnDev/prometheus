@@ -27,6 +27,10 @@ SHIB_WHL="shiboken6-$PYSIDE_VER-$PYSIDE_VER-$WHEEL_TAG.whl"
 PYSIDE_URL="https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-$PYSIDE_VER-$PYSIDE_VER-$WHEEL_TAG.whl"
 SHIB_URL="https://download.qt.io/official_releases/QtForPython/shiboken6/shiboken6-$PYSIDE_VER-$PYSIDE_VER-$WHEEL_TAG.whl"
 JARS=(Qt6Android.jar Qt6AndroidBindings.jar Qt6AndroidQuick.jar)
+# The camera (Settings › Scan the Hub's code) needs Qt Multimedia's Java side too. Taken
+# from the wheel when it has it; without it the build still works, only the camera page
+# says it can't be used (a photo or a pasted link still do the job).
+OPTIONAL_JARS=(Qt6AndroidMultimedia.jar)
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 spec_value() {
@@ -102,13 +106,15 @@ for NAME in PySide6 shiboken6; do
     echo "  found recipes/$NAME"
 done
 
-echo "[4/6] Qt Android jars (${JARS[*]})"
-if has_jars "$JAR_DIR"; then
+echo "[4/6] Qt Android jars (${JARS[*]} ${OPTIONAL_JARS[*]})"
+missing_optional=0
+for j in "${OPTIONAL_JARS[@]}"; do [ -f "$JAR_DIR/$j" ] || missing_optional=1; done
+if has_jars "$JAR_DIR" && [ "$missing_optional" = 0 ]; then
     echo "  found them"
 else
     echo "  taking them out of the PySide6 wheel"
     mkdir -p "$JAR_DIR"
-    "$PY" - "$WHEELS/$PYSIDE_WHL" "$JAR_DIR" "${JARS[@]}" <<'EOF'
+    "$PY" - "$WHEELS/$PYSIDE_WHL" "$JAR_DIR" "${JARS[@]}" "${OPTIONAL_JARS[@]}" <<'EOF'
 import sys, zipfile
 from pathlib import Path
 whl, out, wanted = sys.argv[1], Path(sys.argv[2]), set(sys.argv[3:])
@@ -119,12 +125,20 @@ with zipfile.ZipFile(whl) as z:
 EOF
     has_jars "$JAR_DIR" || die "the wheel didn't contain all of ${JARS[*]}"
 fi
+USE_JARS=("${JARS[@]}")
+for j in "${OPTIONAL_JARS[@]}"; do
+    if [ -f "$JAR_DIR/$j" ]; then
+        USE_JARS+=("$j")
+    else
+        echo "  NOTE: $j isn't in the wheel -- the phone's camera scanner won't work (photo/paste still do)"
+    fi
+done
 echo "  $JAR_DIR"
 
 echo "[5/6] Updating buildozer.spec"
 BACKUP="$SPEC.bak.$(date +%s)"
 cp "$SPEC" "$BACKUP"
-"$PY" - "$SPEC" "$ROOT" "$SDK" "$NDK" "$JAR_DIR" "${JARS[@]}" <<'EOF'
+"$PY" - "$SPEC" "$ROOT" "$SDK" "$NDK" "$JAR_DIR" "${USE_JARS[@]}" <<'EOF'
 import re, sys
 spec, root, sdk, ndk, jar_dir, *jars = sys.argv[1:]
 text = open(spec, encoding="utf-8", newline="").read()

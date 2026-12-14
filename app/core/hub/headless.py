@@ -68,9 +68,20 @@ def main(argv) -> int:
         return 1
     say("")
     say("Prometheus Hub is running" + (" (walkie-talkie only — the AI is off)" if args.no_ai else ""))
-    for ip in net.local_addresses() or ["127.0.0.1"]:
-        say(f"  On the phone, connect to: {ip}" + (f"  port {port}" if port != 8080 else ""))
+    addresses = net.local_addresses()
+    for ip in addresses or ["127.0.0.1"]:
+        how = " (over the internet, Tailscale)" if net.kind(ip) == "internet" else ""
+        say(f"  On the phone, connect to: {ip}{how}" + (f"  port {port}" if port != 8080 else ""))
     say(f"  Token: {config.hub_token}")
+    if addresses:
+        # the same as the QR code in Settings › Phone and Hub: Settings › Scan on the phone
+        from core.hub import qr
+        try:
+            say("")
+            say(qr.to_text(qr.encode(net.hub_link(addresses, port, config.hub_token,
+                                                  config.assistant_name or "Prometheus"), "M")))
+        except UnicodeEncodeError:              # a console that can't draw blocks
+            pass
     say("  Type a message and press Enter to send it to the phone. Ctrl+C stops the Hub.\n")
 
     # Step 4: watch for the phone going quiet; send what's typed here (as "[name]>")
