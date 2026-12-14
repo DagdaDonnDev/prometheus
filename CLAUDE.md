@@ -1440,13 +1440,9 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
 - PHONE PAUSED (owner, 2026-12-03: "forget the phone side, this app will not be suitable for phone any time
   soon"): design and test desktop only; don't build phone branches or phone mockups. Existing PHONE_LAYOUT code
   stays as it is (not removed). The notes below are kept for when it comes back.
-- Desktop and Android are one app: the APK is the same PySide6 code built with
-  `pyside6-android-deploy` (shiboken6) via `tools/build_apk.py`. Phone differences go through
-  `core/platform_info.PHONE_LAYOUT` (preview: `PROMETHEUS_PHONE_LAYOUT=1`) and
-  `ui/layout_helpers.size_dialog`. Never hard-code a minimum width above ~400px without a phone branch.
-- Android build: owner has the PySide6/shiboken6 Android wheels locally. `tools/build_apk.py` wraps the
-  deploy tool's `BuildozerConfig` to add .md/.qss/.json files, requests/sqlite3, network permissions,
-  and to exclude memory/. Can't be built in the cloud sandbox (download.qt.io and NDK blocked).
+- The phone is its own small app now (owner, 2026-12-11 "Hub & Spoke"): `app/phone/` (QML) talks to the
+  Hub over WiFi — the desktop app is NOT packaged for Android any more. The old `PHONE_LAYOUT` code stays
+  untouched. Build: `app/packaging/android/` (see "The phone app" below) — never `pyside6-android-deploy`.
 - Deliver as a commit plus a zip of changed files; the owner pushes.
 
 ## Owner's local layout (Windows, listed 2026-11-05)
@@ -1771,7 +1767,7 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
 ## Known gaps
 - Voice (Piper, Faster-Whisper) is desktop-only; Android shows no voice.
 - Whisper transcription untested here (model download blocked); tools/setup_voice.py's round trip checks it on the owner's PC.
-- APK build not yet run end to end (needs the owner's wheels + NDK).
+- APK build not yet run end to end (needs WSL, the wheels and the NDK on the owner's computer).
 
 ## Owner, 2026-12-11: Settings flashed windows, map froze on USB, PDA looped
 - Settings: `PageHeader` showed its intro QLabel (`setVisible(True)`) before it had a parent → each one opened as a
@@ -1817,3 +1813,47 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   SPELLED or vowel-less; sentence start keeps its capital) with `_SPELL_HERE` context rules (IT + crowd/department/
   support…, "in IT", "the US" → "I T" / "U S"); `shout_level(text)` (caps share + "!") → polish `loud` = +SHOUT_DB 5
   × level on the LUFS target and `shout()` resample 5 % higher/quicker. Checked with Piper + Whisper.
+
+## Owner, 2026-12-11 (later): characters reverted, capitals, "what?"
+- Screenshot: Cave Johnson in capitals start to finish, "NOW, WHAT DO YOU THINK?", "what?" → an invented "SHEEP OF
+  FURY"; Jarvis copying its new example line + "100% efficiency". Owner: "its just bullshit, id say revert it back",
+  "dont let jarvis ignore his advice". REVERTED to b222194~1: PERSONAS + STEP_BACK, COMPANION_PERSONALITY (no
+  {manner}), tone.TONES only, no character_reminder/cue use. Kept: DELIVERY (sound), voice setup buttons, polish speed,
+  capitals-as-words/shout, say "…". `EARLIER`/`EARLIER_STEP_BACK` now hold that day's wordings → today's (morning)
+  ones. Jarvis: no "safety briefing they'll ignore", no "figures and percentages", "no sensors on them".
+- `reply_format.tame_caps(text, min_words)` (mostly-caps reply → sentence case, ≤3-word "!" shouts and SPELLED kept)
+  in `_on_response_done`, Hub Brain, and per TTS piece (min_words 1) before `shout_level`. `_STOCK_ENDING` prefix
+  now/well/okay/right/then. `pipeline.wants_clarify` + `clarify_note(last reply)` (knowledge Step 7f, companion 4e).
+- Owner, then: "But the personalities did mostly work" → the rework is BACK (f62d94a's PERSONAS/STEP_BACK/manner split/
+  IN_CHARACTER/character_reminder), with: no "The tone, for example" lines in any persona (copied verbatim), Cave
+  "normal sentence case, CAPITALS on two or three big words", Jarvis no "status reports, systems checks", "no
+  sensors", STEP_BACK without the example sentence, `personas.NO_MAKING_UP` appended to `character_reminder` (the
+  line next to the message). Real model (scratchpad/persona_ab/convo.py, seeds 7 + 11): invented figures 6 → 0, all
+  three in character; "what?" repeats. EARLIER = every wording from p_old/b222194/4251bbd/f62d94a/7f77927 (16) +
+  EARLIER_STEP_BACK (2); 50 saved wordings checked to move.
+
+## The phone app (owner's APK guide, 2026-12-11; built 2026-12-14) — app/docs/android_build.md
+- `app/phone/`: `main.py` (Material style before the app, Qt message handler, rootObjects check, bridge set as a
+  property AFTER load), `bridge.py` `PhoneBridge(folder)` (QtCore only: settings.json/chats.json in ANDROID_PRIVATE /
+  PROMETHEUS_PHONE_DATA / ~/.prometheus_phone; `check()` poll every 3 s on a thread → `_polled` (status + walkie
+  messages after id; `_again` re-checks when settings change mid-poll); `ask` → client.chat on a thread, tokens via
+  `_token`, chat_id per section carried; offline → `app_tools.calculate` sums, else "Hub offline. Working locally";
+  walkie `send` → `_outbox` (saved) → `_flush_outbox` on a thread, waits while offline, flushes on the next good
+  poll; own lines de-duplicated; typewriter CHAR_MS 28 / TYPE_MAX_MS 2500; spinner from core/hub/spinners;
+  `_remember_icon` → ANDROID_PRIVATE/launcher_icon.txt = theme key (themes.json "icon") or "default"),
+  `qml/App.qml` (status dot + words, Chat/Walkie/Settings; `PageTab` labels in the text colour, accent only as the
+  bar), `themes.json` (`tools/build_apk.py --themes` from ui/theme), `buildozer.spec` (committed with
+  /set/by/setup_buildozer_spec.sh placeholders; .gitignore `!phone/buildozer.spec`).
+- `app/packaging/android/` = MIMIC's kit (DagdaDonn/DND5EAPP packaging/android) renamed: ROOT = app/, SPEC =
+  phone/buildozer.spec, STAGE /tmp/prometheus-phone-staging, dist dists/prometheus, PROMETHEUS_THEME_ICONS,
+  `prometheusLauncherIcon`; staging step = `tools/build_apk.py --stage`; the deployment/ migration and
+  icon_data steps removed; `first_time_setup.bat` (WSL install + first_time_setup.sh; CRLF) replaces MIMIC's
+  setup_new_computer.bat. Hook `_install_adaptive_icon` reads beside itself. Recipes unchanged (6.11.2).
+- `tools/build_apk.py` (rewritten): `--stage DIR` (STAGE_FILES: phone/ + core/hub/client, spinners, core/app/calc,
+  core/ai/app_tools + package __init__s; MAIN_PY wrapper; stdlib only), `--themes`, `--icons` (icon.png 192,
+  adaptive fg/bg 432 with the art at ART 0.82 — the arm runs out of the mask; theme_icons/<key>/ for every
+  non-PLAIN_ICONS theme via app_icon.wire_image with the frame hidden), `--check`.
+- Checked here: the build's pre-flight against real p4a v2024.01.21's PythonActivity.java (cloned from GitHub);
+  manifest aliases on its AndroidManifest template (11 = default + 10, one enabled, idempotent); the spec writer
+  on our spec; the staged copy running alone (`python -I main.py`, 14 files, 144 KB); bridge against a real
+  HubServer (tests/test_phone.py, 7). NOT checked: Gradle/Java compile, the APK on a phone.

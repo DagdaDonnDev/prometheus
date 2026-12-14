@@ -148,6 +148,8 @@ prometheus/
 │   ├── panels/   Info, Review, Search, Quick help
 │   ├── dialogs/  Settings, Situation check, Skills, Map, documents, developer panel
 │   └── main_window.py, style.qss (the whole look)
+├── phone/      the phone app (Qt Quick): main.py, bridge.py, qml/App.qml, themes.json, buildozer.spec
+├── packaging/android/   the Android build kit (WSL scripts, p4a hook, recipes, launcher icons)
 ├── tests/
 └── assets/ knowledge_base/ memory/ models/ voices/   (+ ollama/ piper/ runtime/ once made portable)
 ```
@@ -413,40 +415,34 @@ it doesn't work at all). The launcher starts the app in place instead.
 Windows may show "Windows protected your PC" the first time (the exe isn't
 signed): **More info → Run anyway**.
 
-### Android APK — same app, built with Qt for Python (shiboken6)
-The phone runs the same `main.py`, `core/` and `ui/` as desktop, so every
-feature and fix lands on both. On a phone the layout switches automatically:
-the header and tabs scroll sideways, ◀ Info swaps the chat for the situation
-panel, dialogs open full screen, and the verdict buttons sit in a 2×2 grid.
-Preview it on desktop with `PROMETHEUS_PHONE_LAYOUT=1 python main.py`.
+### The phone app (Android)
+The phone runs a small app of its own — **Chat**, **Walkie** and **Settings** — that
+uses the laptop (the Hub, see *Phone and Hub* below) over WiFi. The AI, the books and
+the chats stay on the laptop, so the phone needs no models and works on any Android
+phone from the last ten years (arm64). The APK is about 40 MB.
 
-You need the PySide6 and shiboken6 **Android wheels** (e.g.
-`PySide6-6.x.y-…-android_aarch64.whl`), the same version as the PySide6
-installed on the build computer, plus JDK 17. The Android NDK/SDK are
-fetched by the deploy tool if you don't give them.
+- **Chat:** pick a section, ask; the answer arrives as it's written. The chat is the
+  Hub's own — it shows up on the laptop too — and the phone carries on the same chat
+  until *New chat*.
+- **Walkie:** the same terminal as the laptop's — `[name]> text`, the spinner while
+  the laptop is typing, their messages typed out. A message sent while the Hub is
+  away waits on the phone ("waiting to send") and goes as soon as it's back.
+- **Settings:** the Hub's address, port and token (Settings › Phone and Hub on the
+  laptop shows them), your name, and the theme — the same themes as the laptop. The
+  launcher icon follows the theme (it switches when you leave the app).
+- **The top line:** a dot and "Connected to Hub (192.168.1.20:8080)", or "Hub
+  offline. Working locally." — sums still work on the phone then.
 
-```bash
-# Linux or macOS (on Windows use WSL2)
-python tools/build_apk.py --setup                        # first time only
-python tools/build_apk.py --debug --wheels ~/qtwheels    # folder with both wheels
-python tools/build_apk.py --install                      # push to a phone via ADB
+**Building it** (on the build computer, Windows with WSL — the whole kit is in
+`app/packaging/android/`, step by step in `app/docs/android_build.md`):
+1. once: double-click `app\packaging\android\first_time_setup.bat` (WSL, Python
+   3.11, Java 17, the Android SDK and NDK, the PySide6 Android wheels, the Qt jars)
+2. each time: double-click `app\packaging\android\clean_build_android.bat` —
+   about 20–40 minutes the first time, a few minutes after that.
+   It ends with `app\dist\Prometheus.apk`: copy it to the phone and tap it.
 
-# Emulator instead of a real phone:
-python tools/build_apk.py --debug --wheels ~/qtwheels --arch x86_64
-
-# Build on GitHub instead (free):
-python tools/build_apk.py --github   # writes .github/workflows/build_apk.yml
-```
-Without `--wheels`, it looks in `./wheels`, `~/wheels`, `~/qtwheels`,
-`~/Downloads` and `~/.pyside6_android_deploy`.
-
-The APK includes the knowledge base text and the stylesheet. It never includes
-`memory/`, so your conversations and personal documents stay off the build.
-
-**On the phone:** run Ollama on a laptop or Pi on the same WiFi and set
-Settings → Model → Ollama address (e.g. `http://192.168.1.100:11434`). Start Ollama
-with `OLLAMA_HOST=0.0.0.0 ollama serve` so the phone can reach it.
-Voice (Piper, Faster-Whisper) is desktop-only for now.
+Keep `~/.android/debug.keystore` (in WSL) safe: a phone only updates the app from
+an APK signed with the same key.
 
 ---
 
@@ -973,7 +969,7 @@ crisis response that asks whether you're safe and points you to a real person.
 Run Prometheus on a laptop or a Raspberry Pi (the **Hub**) and use it from a phone on
 the same WiFi. The phone asks; the Hub does the work (library, gates, Training Path, the
 models) and sends the answer back as it's written. Both have Prometheus open and both
-see the conversation. (The phone app itself is still to come; this is the Hub side.)
+see the conversation. The phone app is in *The phone app (Android)* above.
 
 - **Turn it on:** Settings › **Phone and Hub** › *Let a phone on this WiFi use this
   computer*. The page shows what to type on the phone: this computer's address, the port
@@ -1056,26 +1052,35 @@ chat:
 - Updating set aside, once, the names and personalities saved for these voices
   before. They're still in `memory/config.json` under `voice_profiles_before`.
 - A voice not in the table keeps whatever you give it.
-- **They stay in character.** The character's words, rhythm and quirks are
-  kept up in every reply — a line next to each message says "Stay in character
-  as Cave Johnson: LOUD, fast, CAPITALS…". The plain voice's own rules (no
-  exclamation marks, keep it short, "plain and relaxed") used to apply to the
-  characters too and talked every one of them back down to plain.
+- **They stay in character.** Next to each message a line says "Stay in
+  character as Cave Johnson: loud and fast…" — together with the rule against
+  making things up: no number, reading, percentage, time, weather, place or
+  event it wasn't told, and practical advice stays plain and correct (a joke
+  never replaces it). The plain voice's own rules (no exclamation marks, "plain
+  and relaxed") no longer apply to characters — they talked every one of them
+  back down to plain. Not in an emergency, or when you sound low: the act drops.
+- Cave Johnson, the PDA, Scorch, Optimus Prime, Data, GLaDOS and Jarvis use the
+  owner's character notes (2026-12-11) with no example lines — a small model
+  repeated them word for word (Jarvis opened with his every time). A profile
+  saved with any earlier wording picks the current one up; your own words are
+  never touched. Jarvis never says you'll ignore his advice.
+- Measured with the 4B model (2026-12-14, Cave "tell me something interesting
+  about sheep" then "what?", Jarvis "hello jarvis" / "how are you", GLaDOS
+  "hey" / purifying water, two seeds): all in character; made-up figures went
+  from 6 (Jarvis "98%", "14°C", "99.8% efficiency"; GLaDOS "pulse 58") to 0 once
+  the rule sat next to the message.
 - **They sound their own way** (Settings › Voice › *Characters speak their own
   way*, on): Cave Johnson fast with barely a breath, Optimus Prime slow with
   weight and longer pauses, the PDA level and even with a pause before
   "Warning:", Data and GLaDOS level and unhurried, Jarvis smooth with
   comfortable pauses. Your speed setting still applies on top. Measured with
   Piper on the same sentence: Cave 6.5 s, no character 7.1 s, Prime 8.3 s.
-- Cave Johnson, the PDA, Scorch, Optimus Prime, Data, GLaDOS and Jarvis use the
-  owner's own character notes (2026-12-11), each with a new example line in
-  their voice — a small model repeats an example word for word. A profile
-  saved with a character's earlier wording picks the new one up by itself;
-  your own words are never touched.
-- Measured with the 4B model, three questions each (2026-12-11), replies in
-  character before → now: Cave Johnson 0 → 3 of 3, Jarvis 1 → 3, GLaDOS 1 → 3,
-  PDA 3 → 3. GLaDOS then opened every reply with its example line and claimed
-  to read their vitals — it has no example line now and "no sensors on them".
+- A reply written in capitals from start to finish goes back to normal case;
+  short shouts keep theirs ("SCIENCE!", "GET MAD!"). "Now, what do you think?"
+  at the end is dropped like the other stock endings.
+- **"what?"** ("huh?", "what do you mean?", "I don't get it"): it says its last
+  reply again, simpler, adding nothing new — it used to answer with something
+  new and made up.
 - **Shouting:** words in capitals are said as words ("THE LAB BOYS" → "the lab
   boys"; it used to spell IT and LAB letter by letter), while abbreviations
   stay spelled (GPS, CPR, DNA). What's around it decides: "the IT Crowd", "the
@@ -2573,7 +2578,7 @@ prometheus/
 ├── tools/bench.py                   # real questions through the real models → logs/bench_*.md
 ├── tools/launcher/                  # the launcher's C source and icon/file details
 ├── tools/move_into_app.py           # one-time move from the old layout
-├── tools/build_apk.py               # APK builder (Android, pyside6-android-deploy)
+├── tools/build_apk.py               # the phone app's staging, themes and icons (packaging/android builds it)
 ├── requirements.txt
 ├── README.md
 ├── CLAUDE.md                  # Working notes for AI-assisted development

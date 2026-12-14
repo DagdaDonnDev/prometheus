@@ -274,5 +274,6 @@ class Brain:
             return Answer(reply, tab.chat_id, tab.id, "error", [], notes)
         reply = final[0] if final and final[0] else "".join(out)
         from core.ai.llm_bounds import drop_stock_ending
-        reply = drop_stock_ending(reply)          # as on the laptop: no "What do you think?"
+        from core.ai.reply_format import tame_caps
+        reply = drop_stock_ending(tame_caps(reply))   # as on the laptop: no "What do you think?", no all-caps
         return Answer(reply, tab.chat_id, tab.id, "knowledge", list(prepared.sources or []), notes)

@@ -67,7 +67,7 @@ CHARACTER_MANNER = ("- Stay in character in every reply, start to finish: the ch
 # "what do you think?" and "go on" it adds at every prompt'). Cut before the
 # reply is saved, so the model doesn't learn the habit from its own history.
 _STOCK_ENDING = re.compile(
-    r"(?:^|(?<=[.!?…—–])\s+|\n+)\s*(?:so,?\s+|anyway,?\s+)?(?:what do you think|what are your thoughts|thoughts|"
+    r"(?:^|(?<=[.!?…—–])\s+|\n+)\s*(?:(?:so|anyway|now|well|okay|ok|right|then),?\s+)?(?:what do you think|what are your thoughts|thoughts|"
     r"your thoughts|go on|what'?s on your mind(?: (?:right )?now| today)?|anything else(?: on your mind)?|"
     r"what about you|how about you|what else|want to talk about it|wanna talk about it|"
     r"what would you like to (?:talk about|do|know)(?: next| about)?|what can i (?:help|do) (?:you )?with|"

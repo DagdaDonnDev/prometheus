@@ -1,7 +1,7 @@
 """
 Platform detection — one place that knows whether we're on a phone.
 
-IS_ANDROID     running inside the Android APK (pyside6-android-deploy build)
+IS_ANDROID     running on Android (the phone app is phone/ now; this is the older layout code)
 PHONE_LAYOUT   use the narrow-screen layout. True on Android; can be forced
                on desktop with PROMETHEUS_PHONE_LAYOUT=1 to preview it.
 """

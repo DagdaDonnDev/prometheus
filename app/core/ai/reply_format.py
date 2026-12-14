@@ -147,3 +147,43 @@ def last_code_lines(text: str, n: int = 4) -> str:
 
 def writes_code(text: str) -> bool:
     return bool(_ASKS_CODE.search(text or ""))
+
+
+# ── A reply shouted from start to finish ─────────────────────────────────────
+#
+# Owner, 2026-12-11 (a screenshot of Cave Johnson writing everything in capitals):
+# a small model told "CAPITALS on the big words" capitalises whole replies. Short
+# shouts keep them ("SCIENCE!", "GET MAD!", "ALRIGHT, LISTEN UP!"); everything else
+# goes back to normal sentence case. Abbreviations (GPS, CPR) stay as they are.
+
+SHOUT_WORDS = 3          # a sentence this short ending in "!" stays in capitals
+
+
+def _mostly_caps(text: str, min_words: int = 6) -> bool:
+    words = re.findall(r"[A-Za-z]{2,}", text)
+    return len(words) >= min_words and sum(1 for w in words if w.isupper()) / len(words) > 0.5
+
+
+def tame_caps(text: str, min_words: int = 6) -> str:
+    """Normal case for a reply mostly in capitals, short shouts kept (see above).
+    min_words: how long it must be to count (the voice passes 1 — it gets a sentence at a time)."""
+    if not text or not _mostly_caps(text, min_words):
+        return text
+    from core.voice.polish import SPELLED
+    out = []
+    # sentences with what ends them, line breaks kept
+    for part in re.split(r"((?<=[.!?])\s+|\n)", text):
+        if not part or part.isspace() or part == "\n":
+            out.append(part)
+            continue
+        words = re.findall(r"[A-Za-z']+", part)
+        if part.rstrip().endswith("!") and len(words) <= SHOUT_WORDS:
+            out.append(part)                       # a short shout: keep it
+            continue
+        lowered = re.sub(r"[A-Za-z']+", lambda m: m.group(0) if m.group(0).upper() in SPELLED
+                         else m.group(0).lower(), part)
+        # a capital again at the start, and for "I"
+        lowered = re.sub(r"^(\W*)([a-z])", lambda m: m.group(1) + m.group(2).upper(), lowered)
+        lowered = re.sub(r"\bi\b", "I", lowered)
+        out.append(lowered)
+    return "".join(out)

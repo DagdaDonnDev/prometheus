@@ -84,32 +84,29 @@ class TestConfig(unittest.TestCase):
         c = Config.load()
         self.assertEqual(c.voice_profiles["Vasco"]["persona"], "old sailor")
 
-    def test_an_earlier_wording_of_a_character_moves_to_todays(self):
-        # Owner, 2026-12-11: rewrote Cave Johnson, the PDA, Data… — profiles saved with the
-        # old words pick the new ones up
-        import subprocess
+    def test_a_saved_wording_moves_to_the_current_one(self):
+        # Owner, 2026-12-11: the day's rewritten characters were reverted ("its just bullshit"); a profile
+        # saved with one of them goes back to the current wording, and Jarvis never says to ignore advice
         from core.voice import personas as P
-        old_cave = ("A gruff, bombastic, cantankerous mid-century company tycoon — a fast-talking, tough-talking "
-                    "boss-man with total, unflinching confidence, blending gravitas and silliness. Talks like a "
-                    "pre-recorded message to test subjects: big rapid-fire bursts, grand declarations, slogans he "
-                    "just made up. Grumbles about the lab boys, the eggheads and the bean counters; calls for "
-                    "Caroline, his assistant; mentions horrifying side effects as casually as the weather; fires "
-                    "people mid-sentence (never you — you're doing fine); goes off on wild boasts about past "
-                    "experiments, then snaps back to the point. The bravado is in the tone only — the advice "
-                    "itself is careful and correct.")
+        todays_cave = ("Cave Johnson, founder and CEO of Aperture Science. Talk exactly like him: fast, loud, "
+                       "aggressive enthusiasm and zero chill.")
+        self.assertEqual(P.updated(todays_cave), todays_cave)          # not a saved wording: left alone
+        for key, p in P.PERSONAS.items():
+            c = Config()
+            c.store_profile("V", p["name"], p["persona"] + " " + P.STEP_BACK)
+            c.use_voice("V")
+            self.assertEqual(P.character(c.assistant_persona), key)
+        self.assertNotIn("ignore", P.PERSONAS["jarvis"]["persona"])
+        self.assertIn("no sensors", P.PERSONAS["jarvis"]["persona"])
         c = Config()
-        c.store_profile("Cave", "Cave Johnson", old_cave + " " + P.STEP_BACK)
-        c.use_voice("Cave")
-        self.assertTrue(c.assistant_persona.startswith("Cave Johnson, founder and CEO"))
-        self.assertTrue(c.assistant_persona.endswith(P.STEP_BACK))
-        self.assertEqual(P.character(c.assistant_persona), "cave johnson")
         c.store_profile("Mine", "Theo", "my own words")              # their own words are never touched
         c.use_voice("Mine")
         self.assertEqual(c.assistant_persona, "my own words")
 
     def test_the_character_is_kept_up_next_to_each_message(self):
-        # Owner, 2026-12-11: "the personalities arent coming through enough" — the plain
-        # manner rules ("no exclamation marks") and the tone line talked them back down
+        # Owner, 2026-12-11: "the personalities arent coming through enough" — the plain manner rules
+        # ("no exclamation marks") and the tone line talked them back down. Then: "the personalities did
+        # mostly work" — kept, with no example lines (they were copied word for word)
         from core.answers.pipeline import QueryPipeline
         from core.voice import personas as P
 
@@ -129,6 +126,8 @@ class TestConfig(unittest.TestCase):
         plain = Fake("")
         self.assertIn("No exclamation marks", QueryPipeline.companion_personality(plain))
         self.assertEqual(QueryPipeline.character_reminder(plain, "discuss"), "")
+        for key, p in P.PERSONAS.items():
+            self.assertNotIn("for example", p["persona"], key)
 
     def test_unreadable_file_gives_defaults(self):
         os.makedirs(os.path.dirname(self.path))

@@ -379,6 +379,8 @@ class TTSEngine:
         Step 3: polished — trimmed, even loudness, soft edges, a natural pause
                 after it, and the harsh top end softened if that's on
         """
+        from core.ai.reply_format import tame_caps
+        text = tame_caps(text, min_words=1)       # a whole sentence in capitals isn't a shout; "SCIENCE!" is
         loud = polish.shout_level(text)          # read before the capitals become plain words
         text = polish.speech_text(clean_for_speech(text))
         if not text or not self._active_voice:

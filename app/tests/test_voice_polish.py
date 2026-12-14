@@ -288,3 +288,31 @@ class TestShouting(unittest.TestCase):
         loud = polish.polish(x, rate, sound="plain", ends="none", loud=1.0)
         self.assertGreater(polish.loudness(loud, rate) - polish.loudness(calm, rate), 3.0)
         self.assertLess(len(loud), len(calm))                    # a little quicker too
+
+
+class TestRepliesNotShoutedThroughout(unittest.TestCase):
+    """Owner, 2026-12-11: Cave Johnson wrote whole replies in capitals, ended "NOW, WHAT DO YOU THINK?",
+    and answered "what?" with something new."""
+
+    def test_long_sentences_back_to_normal_case_short_shouts_kept(self):
+        from core.ai.reply_format import tame_caps
+        t = ("ALRIGHT, LISTEN UP! SCIENCE! THE MEAT OF A SHEEP IS CALLED MUTTON WHEN IT'S OLDER. "
+             "USE THE GPS. GET MAD!")
+        self.assertEqual(tame_caps(t), "ALRIGHT, LISTEN UP! SCIENCE! The meat of a sheep is called mutton when "
+                                       "it's older. Use the GPS. GET MAD!")
+        self.assertEqual(tame_caps("Boil it for one minute. That is SCIENCE!"),
+                         "Boil it for one minute. That is SCIENCE!")            # a normal reply is left alone
+
+    def test_a_stock_ending_after_now_is_dropped(self):
+        from core.ai.llm_bounds import drop_stock_ending
+        self.assertEqual(drop_stock_ending("Get mad! Now, what do you think?"), "Get mad!")
+
+    def test_what_asks_for_the_same_again_simpler(self):
+        from core.answers.pipeline import wants_clarify, clarify_note
+        for text in ("what?", "huh", "what do you mean?", "I don't get it", "wait what"):
+            self.assertTrue(wants_clarify(text), text)
+        for text in ("what is a sheep?", "what should I pack", "whatever"):
+            self.assertFalse(wants_clarify(text), text)
+        note = clarify_note("The meat of a sheep is mutton.")
+        self.assertIn("The meat of a sheep is mutton.", note)
+        self.assertIn("nothing new", note)

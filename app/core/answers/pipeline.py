@@ -3,8 +3,8 @@ Query Pipeline — the decision layers in one place
 =================================================
 Everything that decides HOW to answer lives here, with no UI code.
 The window (ui/main_window.py) only handles threads, widgets and the
-voice. Desktop and Android run this same code (the APK is the same
-PySide6 app, built with pyside6-android-deploy).
+voice. The phone app (phone/) doesn't run this: it asks a Hub that does
+(core/hub/brain.py), over WiFi.
 
 Flow for every query:
     route()                    Step 1: intent + domain tiers + Training Path flag
@@ -76,6 +76,27 @@ _RECALL = re.compile(r"\b(what (did|was it) (you|i) (say|said|tell|told|mention)
 RECALL_NOTE = ("They're asking about something said earlier in THIS chat. Answer from the conversation "
                "— what you or they said, as it was said — not from the library. If it isn't in the "
                "conversation, say you don't see it in this chat.")
+
+
+# "what?", "huh?", "I don't get it" — they didn't follow the last reply (owner, 2026-12-11: Cave Johnson
+# answered "what?" with a brand-new "SHEEP OF FURY" instead of saying it again plainly)
+_CLARIFY = re.compile(r"^\s*(?:wait,?\s*)?(?:what|wha|huh|eh|sorry|pardon|come again|say (?:that|it) again|"
+                      r"what\?+\s*what|what do you mean|what does that mean|what are you (?:on about|talking about|"
+                      r"saying)|i don'?t (?:get it|understand|follow)|you lost me|that makes no sense|"
+                      r"that doesn'?t make sense|meaning what)\s*[?!.]*\s*$", re.I)
+
+
+def wants_clarify(text: str) -> bool:
+    return bool(_CLARIFY.match(text or ""))
+
+
+def clarify_note(reply: str) -> str:
+    """Say the last reply again, simpler — nothing new."""
+    text = " ".join((reply or "").split())
+    start = text if len(text) <= 240 else text[:240] + "…"
+    return ("They didn't follow your last reply" + (f" (it began: \"{start}\")" if start else "") +
+            ". Say the same thing again, simpler and clearer, in a few short sentences — in character, but add "
+            "nothing new and make nothing up. If it was a joke, say plainly what you meant.")
 
 
 def wants_recall(text: str) -> bool:
@@ -740,6 +761,8 @@ class QueryPipeline:
         if continuing:
             # last, right before their "go on" — what a small model reads most
             knowledge_context = ((knowledge_context or "") + "\n\n" + continue_note(last_reply(tab))).strip()
+        elif wants_clarify(user_input) and last_reply(tab):
+            knowledge_context = ((knowledge_context or "") + "\n\n" + clarify_note(last_reply(tab))).strip()
         elif wants_recall(user_input):
             # "what did you tell me about the iodine?" — the chat, not the books
             knowledge_context = ((knowledge_context or "") + "\n\n" + RECALL_NOTE).strip()
@@ -936,9 +959,13 @@ class QueryPipeline:
         persona = (getattr(self.config, "assistant_persona", "") or "").strip()
         if not persona or tone == "low" or intent in ("emergency", "crisis"):
             return ""
-        from core.voice.personas import cue
+        from core.voice.personas import cue, NO_MAKING_UP
         how = cue(persona)
-        return f"Stay in character as {self.assistant_name()}" + (f": {how}." if how else ".")
+        # the character AND the rule against making things up, side by side next to their message:
+        # with the character pushed and the rule only far up, a small model invented readings,
+        # weather and "99.8% efficiency" to stay in role (real-model check, 2026-12-14)
+        return (f"Stay in character as {self.assistant_name()}" + (f": {how}." if how else ".") +
+                " " + NO_MAKING_UP)
 
     def _tab_system(self, tab) -> str:
         """Tab prompt with the assistant's chosen name."""
@@ -1127,6 +1154,8 @@ class QueryPipeline:
         # "what did I tell you about…" — from the chat
         if wants_continue(user_input) and tab is not None and previous_question(tab, user_input):
             parts.append(continue_note(last_reply(tab)))
+        elif wants_clarify(user_input) and tab is not None and last_reply(tab):
+            parts.append(clarify_note(last_reply(tab)))
         elif wants_recall(user_input):
             parts.append(RECALL_NOTE)
 

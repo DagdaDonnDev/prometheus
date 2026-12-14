@@ -2655,7 +2655,8 @@ class MainWindow(QMainWindow):
     def _on_response_done(self, tab: Tab, full_response: str):
         # No stock closing line ("What do you think?", "Go on.") — shown or saved
         from core.ai.llm_bounds import drop_stock_ending
-        full_response = drop_stock_ending(full_response)
+        from core.ai.reply_format import tame_caps
+        full_response = drop_stock_ending(tame_caps(full_response))    # (and not shouted start to finish)
         self.tts.flush()
         trace = tracer.get_current()
         if trace and self.llm.last_stats:

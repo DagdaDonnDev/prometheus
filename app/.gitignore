@@ -20,14 +20,22 @@ venv/
 .DS_Store
 Thumbs.db
 
-# Android build (pyside6-android-deploy)
+# Android build (packaging/android, app/docs/android_build.md)
 *.apk
 *.aab
 buildozer.spec
+!phone/buildozer.spec
+buildozer.spec.bak.*
 pysidedeploy.spec
 .buildozer/
 deployment/
 wheels/
+packaging/android/jars/
+phone/bin/
+dist/
+# never commit a signing key
+*.keystore
+*.jks
 .pyside6_android_deploy/
 
 # debug_run.bat output
