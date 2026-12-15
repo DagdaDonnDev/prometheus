@@ -108,6 +108,8 @@ class MainWindow(QMainWindow):
         self._hub = None
         self._hub_live = None                 # (section, chat id) the window is showing live
         QTimer.singleShot(0, self._apply_hub)
+        # A new copy (the small download): the setup screen first (ui/panels/setup_page.py)
+        QTimer.singleShot(0, self._maybe_setup)
 
         # First launch: no popup. Each empty tab shows a welcome panel
         # (Survival offers the situation check). The cursor starts in the
@@ -558,6 +560,11 @@ class MainWindow(QMainWindow):
         bv.setContentsMargins(0, 0, 0, 0)
         bv.setSpacing(16)
         bv.addWidget(self._updates_panel)
+        setup_btn = QPushButton("Open setup")
+        icons.put(setup_btn, "package", tip="The first-launch checklist: get what this copy hasn't got")
+        theme.fix_height(setup_btn, "action")
+        setup_btn.clicked.connect(self._show_setup)
+        bv.addWidget(setup_btn, 0, Qt.AlignLeft)
         bv.addSpacing(8)
         bv.addWidget(icons.heading("This copy", "package", "title"))
         bv.addWidget(self._this_copy)
@@ -622,12 +629,65 @@ class MainWindow(QMainWindow):
             self._page_btns["Settings"].update()
             self._say(f"💡 {c.commits} update{'s' if c.commits != 1 else ''} waiting — Settings › Updates", 10000)
 
+    # ── First-launch setup (ui/panels/setup_page.py) ──────────────────────
+
+    def _maybe_setup(self):
+        """A copy that hasn't been set up opens on the setup screen; one already in use
+        only hears about a library zip found beside it."""
+        if not self.config.setup_seen:
+            self._show_setup()
+            return
+        from core.app import packs
+        from core.app.paths import PROJECT_DIR
+        try:
+            waiting = packs.waiting(PROJECT_DIR)
+        except Exception:
+            waiting = []
+        if waiting:
+            self._say(f"💡 {waiting[0].words()} is beside this copy — Settings › Updates › Open setup brings it in",
+                      12000)
+
+    def _show_setup(self):
+        """The setup screen over the pages (no page button: it isn't a place to come back to)."""
+        if getattr(self, "_setup_page", None) is None:
+            from ui.panels.setup_page import SetupPage
+            self._setup_page = SetupPage(where=self._my_point, whisper_size=self.config.stt_model or "tiny")
+            self._setup_page.skipped.connect(self._setup_closed)
+            self._setup_page.finished.connect(lambda restart: self._setup_closed())
+            self._setup_page.restart_requested.connect(self._setup_restart)
+            self._pages.addWidget(self._setup_page)
+        elif not self._setup_page.busy():
+            self._setup_page.look()
+        if getattr(self, "_page", None) == "Settings":
+            self._settings_page.flush()
+        self._page = "Setup"
+        for b in self._page_btns.values():
+            b.setChecked(False)
+        for bar in self._bars.values():
+            bar.setVisible(False)
+        self.sidebar.setVisible(False)
+        self.app_panel.setVisible(False)
+        self._pages.setCurrentWidget(self._setup_page)
+        self.setWindowTitle(f"{self.config.assistant_name or 'Prometheus'} — Set up")
+
+    def _setup_closed(self):
+        if not self.config.setup_seen:
+            self._remember_map("setup_seen", True)
+        if getattr(self, "_setup_page", None) is not None and self._setup_page.busy():
+            return
+        self._reopen_index()                       # a library brought in: search it now
+        self._show_page("Chat")
+
+    def _setup_restart(self):
+        self._remember_map("setup_seen", True)
+        self._restart_app()
+
     def _restart_app(self):
         """Close and open again (after Settings › This copy fetched something the
         running app only sees at start). A helper waits for this window to close
         — Ollama stopped, everything saved — then opens Prometheus."""
         from core.app import updater
-        if getattr(self, "_this_copy", None) is not None and self._this_copy.busy():
+        if any(getattr(self, n, None) is not None and getattr(self, n).busy() for n in ("_this_copy", "_setup_page")):
             self._say("⚠ Wait for the download to finish (or stop it) first", 6000)
             return
         if updater.start(restart_only=True):

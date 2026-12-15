@@ -277,3 +277,142 @@ def make_private(alias: str) -> str:
     except (OSError, subprocess.SubprocessError) as e:
         return str(e)
     return (done.stderr or "").strip().splitlines()[-1] if done.returncode else ""
+
+
+# ── The Hub saying where it is ───────────────────────────────────────────────────────
+#
+# The phone can't always list its own networks (Android, especially while it hosts the
+# hotspot the laptop joined), so looking address by address finds nothing. Instead the Hub
+# says where it is: every ANNOUNCE_EVERY seconds a small UDP broadcast on each of its
+# networks — {"app": "prometheus", "name": …, "port": …}, no token in it — and the phone
+# listens for it. The phone still checks the token over the normal connection, so hearing
+# an announcement only says where to knock.
+
+ANNOUNCE_PORT = 47811
+ANNOUNCE_EVERY = 2.0
+HEARD_FOR = 15.0            # seconds an announcement counts
+
+
+def announcement(name: str, port: int) -> bytes:
+    import json
+    return json.dumps({"app": "prometheus", "name": name, "port": int(port)}).encode("utf-8")
+
+
+def read_announcement(data: bytes) -> Optional[Dict]:
+    import json
+    try:
+        got = json.loads(data.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(got, dict) or got.get("app") != "prometheus" or not isinstance(got.get("port"), int):
+        return None
+    return {"name": str(got.get("name", ""))[:80], "port": got["port"]}
+
+
+def broadcast_targets(addresses: List[str]) -> List[tuple]:
+    """(send from, send to) for each network: its /24's broadcast address from that
+    network's own address (Windows sends a plain 255.255.255.255 on one network only),
+    then 255.255.255.255 once more for luck. Not over Tailscale (no broadcasts there)."""
+    out = []
+    for ip in addresses:
+        if kind(ip) != "wifi":
+            continue
+        net = ipaddress.ip_network(f"{ip}/24", strict=False)
+        out.append((ip, str(net.broadcast_address)))
+    out.append(("", "255.255.255.255"))
+    return out
+
+
+class Announcer:
+    """The Hub's side: a thread that announces until stopped."""
+
+    def __init__(self, name: str, port: int, targets=None, every: float = ANNOUNCE_EVERY, to: int = None):
+        import threading
+        self.name, self.port, self.every = name, port, every
+        self.to = to or ANNOUNCE_PORT
+        self._targets = targets                 # tests: [(from, to), …] — else worked out each time
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="hub-announce")
+        self.sent = 0
+
+    def start(self):
+        self._thread.start()
+        return self
+
+    def stop(self):
+        self._stop.set()
+
+    def _run(self):
+        packet = announcement(self.name, self.port)
+        while not self._stop.is_set():
+            targets = self._targets if self._targets is not None else broadcast_targets(local_addresses())
+            for source, dest in targets:
+                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                try:
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                    if source:
+                        s.bind((source, 0))
+                    s.sendto(packet, (dest, self.to))
+                    self.sent += 1
+                except OSError:
+                    pass
+                finally:
+                    s.close()
+            self._stop.wait(self.every)
+
+
+class Listener:
+    """The phone's side: hears announcements; `heard()` = the Hubs heard lately."""
+
+    def __init__(self, port: int = None):
+        import threading
+        self.port = port or ANNOUNCE_PORT
+        self._heard: Dict[str, tuple] = {}         # address → (when, name, port)
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self.error = ""
+        self._thread = threading.Thread(target=self._run, daemon=True, name="hub-listen")
+
+    def start(self):
+        self._thread.start()
+        return self
+
+    def stop(self):
+        self._stop.set()
+
+    def _run(self):
+        import time
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if hasattr(socket, "SO_REUSEPORT"):
+                try:
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+                except OSError:
+                    pass
+            s.bind(("", self.port))
+            s.settimeout(1.0)
+        except OSError as e:
+            self.error = str(e)
+            s.close()
+            return
+        while not self._stop.is_set():
+            try:
+                data, (ip, _p) = s.recvfrom(2048)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            got = read_announcement(data)
+            if got:
+                with self._lock:
+                    self._heard[ip] = (time.time(), got["name"], got["port"])
+        s.close()
+
+    def heard(self, within: float = HEARD_FOR) -> List[tuple]:
+        """[(address, port, name)], newest first."""
+        import time
+        now = time.time()
+        with self._lock:
+            fresh = [(t, ip, port, name) for ip, (t, name, port) in self._heard.items() if now - t <= within]
+        return [(ip, port, name) for t, ip, port, name in sorted(fresh, reverse=True)]

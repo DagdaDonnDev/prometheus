@@ -108,8 +108,12 @@ def ai_items(root: Path) -> List[Item]:
                           Job("Copy into this folder", ["tools/make_portable.py", "--only", "ollama"],
                               size="1–6 GB, with every graphics card's libraries")))
     else:
+        name = ol.archive_name()
         items.append(Item("The AI", "Ollama (runs the models)", MISSING,
-                          "not installed — get it from ollama.com/download, then come back here"))
+                          "not here yet — downloaded into this folder (it then goes wherever the folder goes)"
+                          if name else "not installed — get it from ollama.com/download, then come back here",
+                          Job("Download", ["-m", "core.ai.ollama_local", "--download"], online=True,
+                              size=ol.SIZES.get(name, "")) if name else None))
     for name in ol._configured_models():
         here = ol._find_manifest(root / "models", name)
         if here:
@@ -379,6 +383,16 @@ def library_items(root: Path) -> List[Item]:
                               confirm=f"Delete {len(twins)} extra cop{'y' if len(twins) == 1 else 'ies'} "
                                       f"({gb(extra)})? One copy of each book is kept."),
                           size_bytes=extra))
+    # A library or Wikipedia zip beside this copy (core/app/packs: made by make_release.py)
+    from core.app import packs
+    for pack in packs.find(root):
+        if packs.brought_in(root, pack):
+            continue
+        items.append(Item("Library", pack.words(), MISSING if pack.kind == "library" else OPTIONAL,
+                          f"beside this copy: {pack.path}",
+                          Job("Bring it in", ["-m", "core.app.packs", "--import", str(pack.path)],
+                              size=gb(pack.size), long="a few minutes per few GB"),
+                          size_bytes=pack.size))
     from core.library.library_index import LibraryIndex
     index = LibraryIndex(root / "memory" / "library_search.sqlite")
     chunks = root / "memory" / "chunks_fallback.json"

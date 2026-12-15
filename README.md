@@ -57,6 +57,37 @@ prometheus/
 ```
 The commands in this README are run **inside `app`** (`cd app` first).
 
+### From the download page (the easy way)
+1. Download `Prometheus-<version>.zip` and unzip it anywhere — a USB stick is fine. If there's
+   a library zip (`Prometheus-Library-<date>.zip`), put it beside the unzipped folder.
+2. Double-click `Prometheus.exe`. The first time it opens **Set up Prometheus**: a checklist of
+   what this copy doesn't have yet — the library zip it found beside it, Ollama and the models
+   (needed to chat), voice, maps, Wikipedia — each with its size, and the free space on the
+   drive. The AI, voice, maps and the library are ticked; the million-article Wikipedia isn't.
+3. Press **Set up**. Each part downloads one after another and carries on if the connection
+   drops; anything that needs the internet is skipped (with a note) when there's none. Then
+   **Restart Prometheus**. From then on it works offline.
+   *Skip for now* opens the app as it is; Settings › Updates › **Open setup** brings the
+   checklist back. Windows may say "Windows protected your PC" the first time (the program
+   isn't signed): More info › Run anyway.
+
+A library zip brought in this way arrives ready: the books, their page pictures and the word
+search the other computer already made — nothing is read again. A copy that already has
+books of its own only adds the new ones (and reads those).
+
+**Making the download (for whoever hands Prometheus out):**
+```bash
+python tools/make_release.py                      # Prometheus-<version>.zip (code + portable Python)
+python tools/make_release.py --library            # + Prometheus-Library-<date>.zip (your books)
+python tools/make_release.py --wikipedia          # + Prometheus-Wikipedia-<date>.zip
+python tools/make_release.py --library --vectors  # the library zip carries the meaning search too
+```
+They land in `app/dist/release/` with `SHA256SUMS.txt`. The app zip holds only what's in git —
+never your books, chats, memory, models, maps or voices — plus the portable Python if this copy
+has one (`make_portable.py --only python`; then a Windows computer needs nothing installed).
+Your books go in the library zip only if you make one: check you may share them. GitHub
+Releases takes files up to 2 GB each; a bigger library or Wikipedia zip needs other hosting.
+
 ### Fastest — one script does it all
 ```bash
 # Windows: double-click app\setup.bat
@@ -445,8 +476,10 @@ about 40 MB, plus Qt's camera and video libraries for the QR scanner.
   using stops answering, it tries the others and stays on the one that answers — WiFi
   at home, Tailscale when you're out.
 - **Another network (this phone's hotspot, a friend's WiFi):** the laptop gets a new
-  address there. When none of the saved ones answer, the phone looks on the network it's
-  on — including the hotspot it's hosting — for a Prometheus Hub that takes its token,
+  address there. The Hub says where it is on every network it's on (a small broadcast every
+  2 seconds — its name and port, never the token), and the phone listens; when none of the
+  saved addresses answer it tries the Hub it heard, then looks address by address on the
+  network it's on — including the hotspot it's hosting — for a Hub that takes its token,
   and remembers it (*Find the Hub on this network* does it straight away). It never looks
   on mobile data or a VPN, and waits longer between looks while there's nothing to find
   (30 s, then up to 5 minutes).

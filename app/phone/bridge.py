@@ -138,6 +138,7 @@ class PhoneBridge(QObject):
         self._next_search = 0.0            # when the poll may look on the network again
         self._search_now = False           # Settings › Find the Hub asked for it
         self._search_gap = SEARCH_EVERY
+        self._listener = None              # net.Listener, from start()
         self._reading = False              # a camera frame is being decoded
         self._frames_seen = self._frames_read = 0
         self._scan_words = ""
@@ -230,7 +231,11 @@ class PhoneBridge(QObject):
 
     @Slot()
     def start(self):
-        """Begin asking the Hub for news (after the screens are up)."""
+        """Begin asking the Hub for news (after the screens are up), and listen for a Hub
+        saying where it is on this network (core/hub/net.py Listener)."""
+        if self._listener is None:
+            self._listener = net.Listener().start()
+            log("look: listening for a Hub on this network")
         self._poll_timer.start()
         self.check()
 
@@ -249,8 +254,10 @@ class PhoneBridge(QObject):
 
         others = [a for a in self._get("addresses", []) or [] if client is None or a != client.host]
         # Step 4 below: when nothing saved answers, look on this network (not too often)
-        search = token and (self._search_now or time.time() >= self._next_search)
+        search = bool(token) and (self._search_now or time.time() >= self._next_search)
         candidates = self._search_candidates() if search else []
+        # Hubs heard on this network lately: tried first, every time (one knock each)
+        heard = self._listener.heard() if self._listener is not None and token else []
         known_name = self._get("hub_name", "")
         self._search_now = False
 
@@ -280,17 +287,28 @@ class PhoneBridge(QObject):
             except Exception as e:                 # never let the poll thread die
                 news = {"address": client.address if client else "", "error": str(e), "kind": "error"}
             # Step 4: still nothing — the laptop may have a new address on this network
-            # (a phone's hotspot, another router): look for a Hub that takes our token
-            if news.get("kind") == "offline" and candidates:
+            # (a phone's hotspot, another router). First a Hub heard saying where it is…
+            if news.get("kind") == "offline":
+                for ip, hub_port, name in sorted(heard, key=lambda h: h[2] != known_name):
+                    try:
+                        news = ask(HubClient(ip, hub_port, token, timeout=OTHER_TIMEOUT))
+                        news.update(found=True, port=hub_port, how="heard")
+                        break
+                    except Exception:
+                        continue
+            # …then knocking on every address of this phone's WiFi / hotspot networks
+            if news.get("kind") == "offline" and search:
                 news["searched"] = True
-                try:
-                    self._looking.emit()
-                    found = net.find_hub(candidates, port, token, known_name)
-                    if found:
-                        news = ask(HubClient(found, port, token, timeout=OTHER_TIMEOUT))
-                        news["found"] = True
-                except Exception:
-                    pass
+                log(f"look: nothing heard; {len(candidates)} addresses to knock on")
+                if candidates:
+                    try:
+                        self._looking.emit()
+                        found = net.find_hub(candidates, port, token, known_name)
+                        if found:
+                            news = ask(HubClient(found, port, token, timeout=OTHER_TIMEOUT))
+                            news.update(found=True, how="looked")
+                    except Exception as e:
+                        log(f"look: {e!r}")
             try:
                 self._polled.emit(news)
             except RuntimeError:
@@ -313,8 +331,9 @@ class PhoneBridge(QObject):
             words = ("Hub offline. Working locally." if news.get("kind") == "offline" else news["error"])
             self._set_status(False, words)
             if news.get("searched") and self._scan_words.startswith("Looking"):
-                self._say_scan("No Hub on this network. Is the laptop on it (or on this phone's hotspot), "
-                               "with Settings › Phone and Hub switched on?")
+                self._say_scan("No Hub found on this network. Check the laptop is on it (or on this phone's "
+                               "hotspot) with Settings › Phone and Hub switched on — and if Windows calls that "
+                               "network Public, press Make it Private there.")
             if self._scan_words.startswith("Found the Hub"):
                 self._say_scan("Found the Hub's code, but it doesn't answer yet. Is Settings › Phone and Hub "
                                "switched on there, and is this phone on its WiFi (or Tailscale)?")
@@ -326,6 +345,9 @@ class PhoneBridge(QObject):
         if news.get("found"):                                # found on this network: keep it too
             kept = [a for a in self._get("addresses", []) or [] if a != news["host"]]
             self._settings["addresses"] = ([news["host"]] + kept)[:6]
+            if news.get("port"):
+                self._settings["port"] = news["port"]
+            log(f"look: found the Hub at {news['host']} ({news.get('how', '')})")
             self._next_search = 0.0
             self._say_scan(f"Found the Hub on this network at {news['host']}.")
         st = news["status"]
@@ -371,7 +393,9 @@ class PhoneBridge(QObject):
             pass
         known = {n[0] for n in networks}
         networks += [n for n in net.own_networks() if n[0] not in known]
-        return net.look_on(networks)
+        hosts = net.look_on(networks)
+        log("look: this phone's networks: " + (", ".join(f"{ip}/{p} {name}" for ip, p, name in networks) or "none seen"))
+        return hosts
 
     @Slot()
     def findHub(self):

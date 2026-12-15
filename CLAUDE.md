@@ -1901,3 +1901,41 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   (cameras found, camera on/error from Scanner.qml via `bridge.note`, first frame, frame size/format, each read).
   "Paste its link" → *Paste the Hub link* + a line saying what it is; laptop QR 280 px + *Copy the Hub link*.
   The owner's camera/photo failure itself is NOT diagnosed yet — waiting for their logcat. tests/test_find_hub.py (7).
+- Owner, then: "still nothing phone side, just stuck on looking for the Hub … connected to the phones hotspot".
+  Stuck: `_looking` only fired with candidates, but with NONE (Android hosting the hotspot: QNetworkInterface /
+  ioctl see nothing usable) nothing ever replaced the words. Now a due search is always "searched" (message
+  "No Hub found … Make it Private"), and the Hub ANNOUNCES itself: `net.Announcer` (HubServer.start when host
+  isn't loopback; UDP every ANNOUNCE_EVERY 2 s to each wifi address's /24 broadcast from that address + to
+  255.255.255.255, port ANNOUNCE_PORT 47811, {"app","name","port"}, no token), phone `net.Listener` (bridge.start;
+  `heard()` ≤ HEARD_FOR 15 s) → poll Step 4 tries heard hubs first (every poll, saved name first; port taken from
+  it), then knocking. `log("look: …")` lines (networks seen, addresses, found how). tests/test_find_hub.py (9).
+  Untested on a real phone/hotspot.
+
+## Distributing it (owner, 2026-12-15: "best way to distribute … an exe that can download everything?";
+## "ill zip a knowledge base beside it"; "Build those two")
+- `tools/make_release.py [--library] [--wikipedia] [--vectors] [--no-runtime] [--out]`: app zip
+  Prometheus-<YYYY.MM.DD-sha7>.zip = `git ls-files` (LEAVE_OUT CLAUDE.md, app/packaging/android/) + app/runtime
+  (portable Python, if there) under "Prometheus/", + app/release.json {version, commit, made} + "Start here.txt";
+  SHA256SUMS.txt. Never memory/models/map/voices/logs/books (only tracked files).
+- `core/app/packs.py`: pack = zip with prometheus_pack.json first {kind library|wikipedia, made, files, books,
+  bytes, has_index, has_vectors, from}; `make` (library: knowledge_base minus wikipedia/ + wiki sqlites +
+  memory/chunks_fallback.json, processed_sources.json, library_search.sqlite, chroma_db with --vectors; pictures/
+  PDFs/sqlite stored), `find(root)` (app, its parent, grandparent), `bring_in`: no library of its own (no non-.md
+  processed entries) → everything, `_rekey` (importer key = md5(relpath + mtime); zips keep 2-s times), the
+  index's meta signature set to the landed chunks file (`_index_for`), memory files via swap.swap_in; else only
+  missing books + `tools/ingest.py`. Names outside root never written. memory/packs.json = brought in.
+  `python -m core.app.packs --find/--import/--make`. inventory: a pack beside → "Library" row, Job "Bring it in".
+- `core/app/fetch.py`: resumable download (.part + Range, TRIES 6, percent lines). `ollama_local --download`
+  (`download_ollama`: ARCHIVES per OS/arch from github.com/ollama/ollama/releases/latest/download/ — Windows zip
+  ollama.exe + lib/ollama (cuda_v12/13, vulkan) 1.77 GB, Linux .tar.zst 1.68 GB (tar --zstd or zstandard),
+  macOS tgz 0.19 GB with ollama at the top → find_ollama also checks ollama/ollama; unpack to ollama.new, swap).
+  inventory: missing Ollama → Job Download.
+- `ui/panels/setup_page.SetupPage`: `_Look` thread (inventory.scan + disk_usage) → `_Row` per missing item with a
+  job (deduped by args; LEFT_OUT duplicates/scanned/word index; group Check left out; deleting jobs never; NOT_TICKED
+  top-million Wikipedia / close-up), GROUP_ORDER packages → library → AI → voice → map, "Ticked: up to X GB. Free…"
+  (`size_gb`), Set up → `_Online` → IngestRunner per row (script = args[0]); offline → online rows skipped; Stop;
+  done → Restart Prometheus / Close. config `setup_seen` (a config file without it = an existing copy → True).
+  MainWindow `_maybe_setup` (QTimer after start: not seen → `_show_setup`; else a waiting pack → status line),
+  `_show_setup` (page in `_pages`, no page button), `_setup_closed`/`_setup_restart`; Settings › Updates *Open
+  setup*. tests/test_release.py (11). Screenshot: scratchpad/setupshot/setup.png (a brand-new copy: 13 rows).
+- Not done: updates for a copy without .git (from release zips), copy-to-another-drive, code signing.

@@ -59,7 +59,8 @@ def find_ollama() -> Optional[str]:
     (tools/make_portable.py puts it there), then PATH, then where the
     Windows/macOS installers put it.
     """
-    for own in (PROJECT_DIR / "ollama" / "ollama.exe", PROJECT_DIR / "ollama" / "bin" / "ollama"):
+    for own in (PROJECT_DIR / "ollama" / "ollama.exe", PROJECT_DIR / "ollama" / "bin" / "ollama",
+                PROJECT_DIR / "ollama" / "ollama"):                   # (macOS archive: at the top)
         if own.is_file() and (os.name == "nt" or os.access(own, os.X_OK)):
             return str(own)
     # ollama.exe by name on Windows: Python's which() looks in the current folder
@@ -955,6 +956,118 @@ def status() -> int:
     return 0
 
 
+# ── Fetching Ollama itself (a new computer's first-launch setup) ─────────────────────
+#
+# Ollama's own builds from its GitHub releases, unpacked into app/ollama — the same place
+# tools/make_portable.py copies an installed one to, and where find_ollama() looks first.
+# Every graphics card's libraries come with it (CUDA and Vulkan), like make_portable keeps.
+
+RELEASES = "https://github.com/ollama/ollama/releases/latest/download/"
+ARCHIVES = {("nt", "amd64"): "ollama-windows-amd64.zip", ("nt", "arm64"): "ollama-windows-arm64.zip",
+            ("linux", "amd64"): "ollama-linux-amd64.tar.zst", ("linux", "arm64"): "ollama-linux-arm64.tar.zst",
+            ("darwin", "amd64"): "ollama-darwin.tgz", ("darwin", "arm64"): "ollama-darwin.tgz"}
+SIZES = {"ollama-windows-amd64.zip": "about 1.8 GB", "ollama-windows-arm64.zip": "about 1.8 GB",
+         "ollama-linux-amd64.tar.zst": "about 1.7 GB", "ollama-linux-arm64.tar.zst": "about 1.7 GB",
+         "ollama-darwin.tgz": "about 0.2 GB"}
+
+
+def archive_name() -> str:
+    """Ollama's download for this computer ("" if there isn't one)."""
+    import platform
+    machine = platform.machine().lower()
+    arch = "arm64" if machine in ("arm64", "aarch64") else "amd64" if machine in ("amd64", "x86_64") else ""
+    system = "nt" if os.name == "nt" else sys.platform if sys.platform in ("darwin",) else \
+        "linux" if sys.platform.startswith("linux") else ""
+    return ARCHIVES.get((system, arch), "")
+
+
+def unpack(archive: Path, into: Path) -> None:
+    """
+    zip (Windows), tgz (macOS) or tar.zst (Linux: Python can't read zstd before 3.14,
+    so tar --zstd, or the zstandard package when it's there).
+    """
+    import tarfile
+    import zipfile
+    into.mkdir(parents=True, exist_ok=True)
+    name = archive.name
+    if name.endswith(".zip"):
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(into)
+    elif name.endswith((".tgz", ".tar.gz")):
+        with tarfile.open(archive, "r:gz") as t:
+            t.extractall(into, filter="data") if hasattr(tarfile, "data_filter") else t.extractall(into)
+    elif name.endswith(".tar.zst"):
+        try:
+            import zstandard
+            with open(archive, "rb") as raw, zstandard.ZstdDecompressor().stream_reader(raw) as plain, \
+                    tarfile.open(fileobj=plain, mode="r|") as t:
+                t.extractall(into, filter="data") if hasattr(tarfile, "data_filter") else t.extractall(into)
+        except ImportError:
+            from core.app import quiet
+            done = subprocess.run(["tar", "--zstd", "-xf", str(archive), "-C", str(into)],
+                                  capture_output=True, text=True, **quiet.tool())
+            if done.returncode:
+                raise RuntimeError("couldn't unpack it — install zstd (e.g. sudo apt install zstd) "
+                                   f"and try again ({done.stderr.strip()[:120]})")
+    else:
+        raise RuntimeError(f"don't know how to unpack {name}")
+
+
+def download_ollama() -> int:
+    """
+    Step 1: which file (this computer's system and processor)
+    Step 2: download it beside the app (resumes if cut off — core/app/fetch.py)
+    Step 3: unpack into ollama.new/, check the program is in it, then swap it in as
+            ollama/ (an older copy is moved aside first and removed after)
+    Step 4: delete the download
+    """
+    from core.app import fetch
+    name = archive_name()
+    if not name:
+        print("[X] Ollama has no download for this computer — get it from ollama.com/download")
+        return 1
+    have = find_ollama()
+    if have and str(PROJECT_DIR / "ollama") in have:
+        print(f"[OK] Ollama is already here: {have}")
+        return 0
+    folder = PROJECT_DIR / "downloads"
+    archive = folder / name
+    print(f"Downloading Ollama ({SIZES.get(name, '')}) — it carries on if the connection drops")
+    try:
+        fetch.download(RELEASES + name, archive, what="Ollama")
+    except fetch.FetchError as e:
+        print(f"[X] {e}")
+        return 1
+    print("Unpacking Ollama…")
+    fresh, old, target = PROJECT_DIR / "ollama.new", PROJECT_DIR / "ollama.old", PROJECT_DIR / "ollama"
+    shutil.rmtree(fresh, ignore_errors=True)
+    try:
+        unpack(archive, fresh)
+    except (RuntimeError, OSError, Exception) as e:
+        shutil.rmtree(fresh, ignore_errors=True)
+        print(f"[X] {e}")
+        return 1
+    exe = next((p for p in (fresh / "ollama.exe", fresh / "bin" / "ollama", fresh / "ollama") if p.is_file()), None)
+    if exe is None:
+        shutil.rmtree(fresh, ignore_errors=True)
+        print("[X] the download didn't have the ollama program in it")
+        return 1
+    if os.name != "nt":
+        exe.chmod(exe.stat().st_mode | 0o111)
+    if target.exists():
+        shutil.rmtree(old, ignore_errors=True)
+        target.rename(old)
+    fresh.rename(target)
+    shutil.rmtree(old, ignore_errors=True)
+    archive.unlink(missing_ok=True)
+    try:
+        folder.rmdir()
+    except OSError:
+        pass
+    print(f"[OK] Ollama is ready: {target}")
+    return 0
+
+
 def main(argv: List[str]) -> int:
     """
     python -m core.ai.ollama_local --move [NAME…]   move models into prometheus/models
@@ -962,6 +1075,7 @@ def main(argv: List[str]) -> int:
     python -m core.ai.ollama_local --remove NAME    delete one from there (not one Settings uses)
     python -m core.ai.ollama_local --has NAME       exit code 0 if it's there
     python -m core.ai.ollama_local --find           which ollama program (exit 1 if none)
+    python -m core.ai.ollama_local --download       fetch Ollama itself into app/ollama (new computers)
     python -m core.ai.ollama_local --get-missing    download the models Settings uses that aren't here
     python -m core.ai.ollama_local --cli ARGS…      the ollama command on Prometheus's copy + models
     python -m core.ai.ollama_local --list           what's there
@@ -982,6 +1096,8 @@ def main(argv: List[str]) -> int:
         return run_cli(argv[1:])
     if argv[0] == "--find":
         return find_program()
+    if argv[0] == "--download":
+        return download_ollama()
     if argv[0] == "--get-missing":
         return get_missing()
     if argv[0] == "--remove" and len(argv) > 1:

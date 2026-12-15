@@ -204,6 +204,8 @@ class HubServer:
         self._server = None
         self._thread: Optional[threading.Thread] = None
         self.error = ""
+        self.announcer = None                   # net.Announcer: tells phones on the network where this is
+        self.announce = True
 
     def start(self, wait: float = 5.0) -> bool:
         try:
@@ -228,6 +230,9 @@ class HubServer:
         end = time.time() + wait
         while time.time() < end:
             if getattr(self._server, "started", False):
+                if self.announce and self.host not in ("127.0.0.1", "localhost"):
+                    from core.hub import net
+                    self.announcer = net.Announcer(self.state.name, self.port).start()
                 return True
             if not self._thread.is_alive():
                 self.error = self.error or f"port {self.port} may be in use"
@@ -241,6 +246,9 @@ class HubServer:
         return bool(self._thread and self._thread.is_alive() and getattr(self._server, "started", False))
 
     def stop(self, wait: float = 3.0):
+        if self.announcer is not None:
+            self.announcer.stop()
+            self.announcer = None
         if self._server is not None:
             self._server.should_exit = True
         if self._thread is not None:

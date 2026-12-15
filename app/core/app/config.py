@@ -137,6 +137,7 @@ class Config:
     # Character voices got their own personalities (core/voice/personas, 2026-12-10). Profiles saved
     # for them before that (often just whatever was showing in Settings) were set aside here, once.
     personas_applied: bool = False
+    setup_seen: bool = False            # the first-launch setup screen was shown (ui/panels/setup_page.py)
     voice_profiles_before: Dict[str, Dict[str, str]] = field(default_factory=dict)
 
     # Obsidian (Settings → Obsidian): the vault folder, and whether your own
@@ -215,6 +216,8 @@ class Config:
             # Once: character voices start with their own personality (owner: "automatically
             # speak in each of these personalities when that voice is chosen"); what was saved
             # for them before is kept in voice_profiles_before
+            if "setup_seen" not in data:                # a copy already in use: no first-launch screen
+                cfg.setup_seen = True
             if "personas_applied" not in data:          # (a config from before this — once)
                 from core.voice.personas import built_in
                 for voice in [v for v in cfg.voice_profiles if built_in(v)]:

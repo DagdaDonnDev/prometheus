@@ -137,6 +137,55 @@ class TestFindHub(Hubs):
                 self.assertTrue(_pump(self.app, 10, lambda: phone.connected), phone.status)
 
 
+def _free_udp() -> int:
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+class TestTheHubSaysWhereItIs(Hubs):
+    """The phone hosting the hotspot can't list its own networks: the Hub announces itself."""
+
+    def test_heard_on_the_network(self):
+        port = _free_udp()
+        ear = net.Listener(port).start()
+        self.addCleanup(ear.stop)
+        time.sleep(0.2)
+        mouth = net.Announcer("Laptop", 8080, targets=[("", "127.0.0.1")], every=0.1, to=port).start()
+        self.addCleanup(mouth.stop)
+        self.assertTrue(_pump(self.app, 5, lambda: ear.heard()))
+        self.assertEqual(ear.heard()[0], ("127.0.0.1", 8080, "Laptop"))
+        self.assertIsNone(net.read_announcement(b"not json"))
+        self.assertIsNone(net.read_announcement(b'{"app": "other", "port": 1}'))
+        self.assertEqual(net.broadcast_targets(["192.168.43.17", "100.70.1.2"]),
+                         [("192.168.43.17", "192.168.43.255"), ("", "255.255.255.255")])
+
+    def test_the_phone_connects_to_what_it_hears_with_nothing_to_knock_on(self):
+        from phone.bridge import PhoneBridge
+        port = _free_udp()
+        with mock.patch.object(net, "ANNOUNCE_PORT", port), \
+                mock.patch.object(PhoneBridge, "_search_candidates", lambda self: []):   # Android saw no networks
+            phone = PhoneBridge(folder=self.tmp / "phone3")
+            self.addCleanup(phone._poll_timer.stop)
+            phone.start()
+            self.addCleanup(lambda: phone._listener and phone._listener.stop())
+            time.sleep(0.2)
+            # scanned at home; now the laptop is on this phone's hotspot with a new address
+            phone.useLink(net.hub_link(["home-laptop.invalid"], 9, "secret-token", "Laptop"))
+            self.assertTrue(_pump(self.app, 6, lambda: "doesn't answer yet" in phone.scanWords or phone.connected),
+                            phone.status)
+            self.assertFalse(phone.connected)                           # nothing heard yet, nothing to knock on
+            phone.findHub()                                             # Settings › Find the Hub on this network
+            self.assertTrue(_pump(self.app, 6, lambda: "No Hub found" in phone.scanWords))   # (was stuck on "Looking…")
+            mouth = net.Announcer("Laptop", self.port, targets=[("", "127.0.0.1")], every=0.2, to=port).start()
+            self.addCleanup(mouth.stop)
+            self.assertTrue(_pump(self.app, 10, lambda: phone.connected), phone.status)
+        self.assertEqual((phone.host, phone.port), ("127.0.0.1", self.port))      # its port came with it
+
+
 class TestPublicNetwork(unittest.TestCase):
     def test_profiles_and_the_private_command(self):
         one = net.parse_profiles('{"Name":"Sam\'s Pixel","InterfaceAlias":"Wi-Fi","Category":"Public"}')
