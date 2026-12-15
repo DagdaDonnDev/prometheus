@@ -894,9 +894,28 @@ def _patch_java_theme_icons(target, slugs) -> bool:
     return True
 
 
+def _patch_manifest_keyboard(dist) -> bool:
+    """The on-screen keyboard shrinks the window instead of covering it (adjustResize,
+    as Qt's own Android template has): p4a's Qt manifest says nothing, so Android may
+    slide the whole screen up — the status line off the top — or cover the message box."""
+    path = dist / "src" / "main" / "AndroidManifest.xml"
+    if not path.exists():
+        return False
+    xml = path.read_text()
+    m = re.search(r'<activity\b[^>]*android:name="org\.kivy\.android\.PythonActivity"[^>]*>', xml, re.S)
+    if not m or "windowSoftInputMode" in m.group(0):
+        return bool(m)
+    tag = m.group(0)
+    fixed = tag[:-1].rstrip() + '\n            android:windowSoftInputMode="adjustResize">'
+    path.write_text(xml.replace(tag, fixed, 1))
+    return True
+
+
 def before_apk_assemble(toolchain, *args, **kwargs):
     info("p4a_hook: before_apk_assemble — patching PythonActivity.java")
     dist = _dist_dir(toolchain)
+    if _patch_manifest_keyboard(dist):
+        info("p4a_hook: the keyboard resizes the window (windowSoftInputMode adjustResize)")
 
     if _install_adaptive_icon(dist):
         info("p4a_hook: installed the adaptive launcher icon (res/mipmap-anydpi-v26/icon.xml)")

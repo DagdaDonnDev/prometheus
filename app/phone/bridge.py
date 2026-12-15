@@ -48,6 +48,7 @@ PHOTO_WIDTHS = (1000, 2000, 3200)   # a picked photo: tried at these widths, sma
 FRAME_GAP = 0.3           # seconds between camera frames read
 SEARCH_EVERY = 30          # seconds between looking for the Hub on this network (when it's lost)…
 SEARCH_MAX = 300           # …doubling after each miss up to this (the laptop may just be off)
+LIVE_MS = 80              # the answer being written is redrawn at most this often
 OTHER_TIMEOUT = 2.5        # seconds each other address gets when the usual one is quiet
 HERE = Path(__file__).resolve().parent
 
@@ -107,6 +108,8 @@ class PhoneBridge(QObject):
     _looking = Signal()                    # the poll thread started looking on this network
     scanChanged = Signal()                 # the scanner's words
     linked = Signal()                      # a Hub code was read and saved: close the scanner
+    liveChanged = Signal()                 # the answer being written (not the whole chat list)
+    toast = Signal(str)                    # a short line at the bottom ("Copied")
 
     def __init__(self, folder: Path = None, parent=None):
         super().__init__(parent)
@@ -142,6 +145,17 @@ class PhoneBridge(QObject):
         self._reading = False              # a camera frame is being decoded
         self._frames_seen = self._frames_read = 0
         self._scan_words = ""
+        # The answer as it's written: its own property, drawn at most every LIVE_MS — the
+        # chat list itself only changes when a message is added or finished (re-reading the
+        # whole list for every word jumped it back to the top and stuttered on a phone)
+        self._live = ""
+        self._live_section = ""            # the section the answer being written belongs to
+        self._live_timer = QTimer(self)
+        self._live_timer.setSingleShot(True)
+        self._live_timer.setInterval(LIVE_MS)
+        self._live_timer.timeout.connect(self.liveChanged.emit)
+        self._walkie_open = False          # the Walkie page is on screen
+        self._walkie_unread = 0
         self._type_timer = QTimer(self)
         self._type_timer.timeout.connect(self._type_tick)
         self._spin_timer = QTimer(self)
@@ -186,6 +200,22 @@ class PhoneBridge(QObject):
         self._save_settings()
         self.changed.emit()
         self.check()
+
+    @Slot(str)
+    def setName(self, name: str):
+        """Your name in the walkie-talkie ("[name]>")."""
+        name = (name or "").strip().lower() or "phone"
+        if name != self._get("name", "phone"):
+            self._settings["name"] = name
+            self._save_settings()
+            self.changed.emit()
+
+    @Slot(str)
+    def copy(self, text: str):
+        """Long-press a message: it goes on the clipboard."""
+        if QGuiApplication.instance() and text:
+            QGuiApplication.clipboard().setText(text)
+            self.toast.emit("Copied")
 
     @Slot(str)
     def setTheme(self, key: str):
@@ -236,6 +266,9 @@ class PhoneBridge(QObject):
         if self._listener is None:
             self._listener = net.Listener().start()
             log("look: listening for a Hub on this network")
+            QTimer.singleShot(1500, lambda: self._listener is not None and self._listener.error
+                              and log(f"look: can't listen for the Hub ({self._listener.error}) — "
+                                      "only knocking on addresses will find it"))
         self._poll_timer.start()
         self.check()
 
@@ -613,6 +646,8 @@ class PhoneBridge(QObject):
         return self._chats.setdefault(section, {"chat_id": "", "messages": []})
 
     messages = Property("QVariantList", lambda self: self._chat(self._section)["messages"], notify=chatChanged)
+    liveText = Property(str, lambda self: self._live, notify=liveChanged)
+    liveSection = Property(str, lambda self: self._live_section, notify=liveChanged)
 
     @Slot()
     def newChat(self):
@@ -632,9 +667,11 @@ class PhoneBridge(QObject):
         chat["messages"].append({"role": "assistant", "text": ""})
         del chat["messages"][:-KEEP_MESSAGES]
         self._busy = True
+        self._live, self._live_section = "", section
         self._stop.clear()
         self.changed.emit()
         self.chatChanged.emit()
+        self.liveChanged.emit()
         client = self._client(timeout=8.0)
 
         def work():
@@ -668,11 +705,9 @@ class PhoneBridge(QObject):
                 "Sums still work here, and walkie-talkie messages send once it's back.")
 
     def _on_token(self, section: str, piece: str):
-        msgs = self._chat(section)["messages"]
-        if msgs and msgs[-1]["role"] == "assistant":
-            msgs[-1]["text"] += piece
-            if section == self._section:
-                self.chatChanged.emit()
+        self._live += piece
+        if section == self._section and not self._live_timer.isActive():
+            self._live_timer.start()
 
     def _on_answered(self, section: str, done: dict):
         chat = self._chat(section)
@@ -680,11 +715,14 @@ class PhoneBridge(QObject):
             if "error" in done:
                 chat["messages"][-1]["text"] = done["error"]
                 chat["messages"][-1]["note"] = True
-            elif done.get("reply"):
-                chat["messages"][-1]["text"] = done["reply"]
+            else:                       # the whole reply; stopped part way → what had come
+                chat["messages"][-1]["text"] = done.get("reply") or self._live or "(stopped)"
         if done.get("chat_id"):
             chat["chat_id"] = done["chat_id"]
         self._busy = False
+        self._live = ""
+        self._live_timer.stop()
+        self.liveChanged.emit()
         _write(self._dir / "chats.json", self._chats)
         self.changed.emit()
         self.chatChanged.emit()
@@ -702,6 +740,15 @@ class PhoneBridge(QObject):
         return "\n".join(lines)
 
     walkieLog = Property(str, _walkie_text, notify=walkieChanged)
+    walkieUnread = Property(int, lambda self: self._walkie_unread, notify=walkieChanged)
+
+    @Slot(bool)
+    def setWalkieOpen(self, shown: bool):
+        """The Walkie page came on screen (its messages read) or went."""
+        self._walkie_open = shown
+        if shown and self._walkie_unread:
+            self._walkie_unread = 0
+            self.walkieChanged.emit()
     spinner = Property(str, lambda self: (f"[{self._their_name}]> {spinners.frame(self._get('spinner', 'loop'), self._spin_i)}"
                                           if self._spin_timer.isActive() else ""), notify=walkieChanged)
 
@@ -776,6 +823,8 @@ class PhoneBridge(QObject):
         if item.get("sender") != "phone":
             self._spin_timer.stop()                  # their message arrived: no more spinner
             self._their_typing_at = 0.0
+            if not self._walkie_open:
+                self._walkie_unread += 1
         if animate:
             self._pending.append((prefix, text))
             if not self._type_timer.isActive():

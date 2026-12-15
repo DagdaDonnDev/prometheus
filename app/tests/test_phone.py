@@ -182,3 +182,90 @@ class TestBuildKit(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPhoneScreens(unittest.TestCase):
+    """The reworked screens (phone/qml/App.qml) and what the bridge gives them."""
+
+    def setUp(self):
+        self.app = _app()
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
+        from phone.bridge import PhoneBridge
+        self.phone = PhoneBridge(folder=self.tmp)
+
+    def test_every_theme_loads_without_a_qml_warning(self):
+        from PySide6.QtCore import QObject, QUrl, qInstallMessageHandler
+        from PySide6.QtQml import QQmlApplicationEngine
+        import PySide6.QtQuick  # noqa: F401  (Qt Quick types readable from Python)
+        said = []
+        old = qInstallMessageHandler(lambda kind, ctx, msg: said.append(msg))
+        self.addCleanup(lambda: qInstallMessageHandler(old))
+        engine = QQmlApplicationEngine()
+        self.addCleanup(engine.deleteLater)
+        engine.load(QUrl.fromLocalFile(str(APP / "phone" / "qml" / "App.qml")))
+        root = engine.rootObjects()[0]
+        root.setProperty("bridge", self.phone)
+        tabs = root.findChild(QObject, "tabs")
+        for key in self.phone.themeKeys:
+            self.phone.setTheme(key)
+            for page in range(3):
+                tabs.setProperty("currentIndex", page)
+                _pump(self.app, 0.05, lambda: False)
+            self.assertEqual(root.property("light"), key in ("light", "contrast_light", "cassette"), key)
+        problems = [m for m in said if "qml" in m.lower() or "TypeError" in m or "ReferenceError" in m]
+        self.assertEqual(problems, [])
+
+    def test_the_answer_being_written_doesnt_redraw_the_whole_chat(self):
+        counts = {"chat": 0, "live": 0}
+        self.phone.chatChanged.connect(lambda: counts.__setitem__("chat", counts["chat"] + 1))
+        self.phone.liveChanged.connect(lambda: counts.__setitem__("live", counts["live"] + 1))
+        self.phone._section = "survival"
+        self.phone._busy, self.phone._live_section = True, "survival"
+        for word in ("Boil ", "it ", "for ", "a ", "minute."):
+            self.phone._on_token("survival", word)
+        _pump(self.app, 0.3, lambda: False)
+        self.assertEqual(self.phone.liveText, "Boil it for a minute.")
+        self.assertEqual(counts["chat"], 0)                     # the list wasn't re-read per word
+        self.assertLessEqual(counts["live"], 2)                 # drawn at most every LIVE_MS
+        self.phone._chat("survival")["messages"] += [{"role": "user", "text": "q"}, {"role": "assistant", "text": ""}]
+        self.phone._on_answered("survival", {})                 # stopped part way: what had come is kept
+        self.assertEqual(self.phone.messages[-1]["text"], "Boil it for a minute.")
+        self.assertEqual(self.phone.liveText, "")
+
+    def test_walkie_dot_copy_and_name(self):
+        from PySide6.QtGui import QGuiApplication
+        self.phone._add_walkie({"sender": "hub", "name": "ethan", "text": "hi"}, animate=False)
+        self.phone._add_walkie({"sender": "phone", "name": "sam", "text": "hey"}, animate=False)
+        self.assertEqual(self.phone.walkieUnread, 1)            # only theirs counts
+        self.phone.setWalkieOpen(True)
+        self.assertEqual(self.phone.walkieUnread, 0)
+        self.phone._add_walkie({"sender": "hub", "name": "ethan", "text": "seen?"}, animate=False)
+        self.assertEqual(self.phone.walkieUnread, 0)            # the page is open: read as it comes
+        toasts = []
+        self.phone.toast.connect(toasts.append)
+        self.phone.copy("Boil it for a minute.")
+        self.assertEqual(QGuiApplication.clipboard().text(), "Boil it for a minute.")
+        self.assertEqual(toasts, ["Copied"])
+        self.phone.setName("  Sam ")
+        self.assertEqual(self.phone.name, "sam")
+
+    def test_the_build_makes_the_keyboard_resize_the_window(self):
+        import types
+        sys.modules.setdefault("pythonforandroid", types.ModuleType("pythonforandroid"))
+        logger = types.ModuleType("pythonforandroid.logger")
+        logger.info = logger.warning = lambda *a: None
+        sys.modules.setdefault("pythonforandroid.logger", logger)
+        sys.path.insert(0, str(APP / "packaging" / "android"))
+        import p4a_hook
+        dist = self.tmp / "dist"
+        (dist / "src" / "main").mkdir(parents=True)
+        manifest = dist / "src" / "main" / "AndroidManifest.xml"
+        manifest.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application>\n<activity android:name="org.kivy.android.PythonActivity"\n'
+                            '    android:launchMode="singleTask">\n</activity>\n</application></manifest>')
+        self.assertTrue(p4a_hook._patch_manifest_keyboard(dist))
+        self.assertTrue(p4a_hook._patch_manifest_keyboard(dist))                 # twice: still once
+        text = manifest.read_text()
+        self.assertEqual(text.count('android:windowSoftInputMode="adjustResize"'), 1)
+        import xml.dom.minidom
+        xml.dom.minidom.parseString(text)

@@ -69,6 +69,11 @@ def repo_url(top: Path = None) -> str:
     return REPO_URL
 
 
+def repo_url_for_adopt() -> str:
+    """The clone's own origin when there is one, else the project's address."""
+    return repo_url() if top_dir() is not None else REPO_URL
+
+
 def online(url: str = "https://github.com", timeout: float = 5) -> bool:
     try:
         req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Prometheus-update"})
@@ -279,12 +284,15 @@ def apply(sha: str, top: Path = None, url: str = None, undo: bool = False) -> di
         except Exception:                                     # not fetched yet
             g.fetch(url or repo_url(top), BRANCH)
             changes = g.log(sha, current)
-        backup = _backup_edited(top, g.changed())
+        # A copy that came as a release zip and was just made updatable (adopt): its files
+        # are the release's own, so nothing of the owner's to keep — no backup that once
+        backup = "" if state.get("adopted") and not state.get("now") else _backup_edited(top, g.changed())
         old_reqs = g.file_at(current, "app/requirements.txt")
         new_reqs = g.file_at(sha, "app/requirements.txt")
         _log(f"{'undo' if undo else 'update'} {current[:8]} → {sha[:8]} ({len(changes)} changes, by {g.name})"
              + (f"; edited files saved to {backup}" if backup else ""))
         g.reset(sha)
+        _bat_line_ends(top)
         result.update(ok=True, error="", came_from=current, now=sha, changes=len(changes), backup=backup,
                       undo_to="" if undo else current,
                       packages=bool(new_reqs is not None and old_reqs != new_reqs))
@@ -295,6 +303,84 @@ def apply(sha: str, top: Path = None, url: str = None, undo: bool = False) -> di
         result.update(ok=False, error=str(e))                 # undo_to stays as it was
     _write_state(result)
     return result
+
+
+def _bat_line_ends(top: Path):
+    """Batch files need Windows line endings (cmd misreads labels and goto with bare LF);
+    .gitattributes says so, but dulwich may write them as stored (LF)."""
+    for f in list(Path(top).glob("*.bat")) + list((Path(top) / "app").glob("*.bat")):
+        try:
+            data = f.read_bytes()
+            if b"\n" in data.replace(b"\r\n", b""):
+                f.write_bytes(data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        except OSError:
+            pass
+
+
+# ── A release copy made updatable ───────────────────────────────────────────
+
+def adopt(top: Path = None, url: str = REPO_URL, branch: str = BRANCH, say=print) -> dict:
+    """
+    A copy unzipped from a release (tools/make_release.py) has no .git, so the daily
+    check can't update it. This makes it a git copy without git installed (dulwich):
+      Step 1: .git made in the Prometheus folder, the project fetched into it (code
+              and its history, a few MB)
+      Step 2: this copy is marked as the version the zip was made from (app/release.json),
+              its index built from the files as they are — nothing on disk is touched,
+              so it's safe while Prometheus runs
+      Step 3: how many updates there are since; they go in when Prometheus restarts
+              (start(sha): a helper waits for the window to close, applies, reopens)
+    A copy that already has .git only does step 3.
+    """
+    top = Path(top or PROJECT_DIR.parent)
+    made = False
+    if not (top / ".git").exists():
+        from dulwich import porcelain
+        from dulwich.index import Index, index_entry_from_stat
+        from dulwich.object_store import iter_tree_contents
+        from dulwich.repo import Repo
+        say("Making this copy updatable — fetching the project from GitHub…")
+        repo = Repo.init(str(top))
+        made = True
+        try:
+            got = porcelain.fetch(repo, url, quiet=True, errstream=io.BytesIO(), outstream=io.StringIO())
+            latest = got.refs.get(f"refs/heads/{branch}".encode())
+            if not latest:
+                raise RuntimeError(f"no branch '{branch}' at {url}")
+            try:
+                release = json.loads((top / "app" / "release.json").read_text(encoding="utf-8")).get("commit", "")
+            except (OSError, ValueError):
+                release = ""
+            base = release.encode() if release and release.encode() in repo.object_store else latest
+            repo.refs[f"refs/heads/{branch}".encode()] = base
+            repo.refs.set_symbolic_ref(b"HEAD", f"refs/heads/{branch}".encode())
+            repo.refs[f"refs/remotes/origin/{branch}".encode()] = latest
+            config = repo.get_config()
+            config.set((b"remote", b"origin"), b"url", url.encode())
+            config.set((b"remote", b"origin"), b"fetch", b"+refs/heads/*:refs/remotes/origin/*")
+            config.write_to_path()
+            index = Index(repo.index_path(), read=False)
+            for entry in iter_tree_contents(repo.object_store, repo[base].tree):
+                f = top / entry.path.decode("utf-8")
+                if f.is_file():
+                    index[entry.path] = index_entry_from_stat(os.lstat(f), entry.sha, entry.mode)
+            index.write()
+            say(f"This copy is version {base.decode()[:7]}" + (" (from the release it came in)" if release else ""))
+        except Exception as e:
+            shutil.rmtree(top / ".git", ignore_errors=True)        # all or nothing
+            return {"ok": False, "error": f"Couldn't make this copy updatable: {e}"}
+    c = check(top, url)
+    if not c.ok:
+        return {"ok": False, "error": c.error}
+    state = read_state()
+    if made:
+        state.update(adopted=True)
+        state.pop("now", None)
+    state.update(waiting=c.commits, latest=c.latest)
+    _write_state(state)
+    say(f"{c.commits} update{'s' if c.commits != 1 else ''} since this copy was made — "
+        "put in when Prometheus restarts" if c.available else "Prometheus is up to date.")
+    return {"ok": True, "commits": c.commits, "latest": c.latest, "current": c.current}
 
 
 def undo_target() -> str:
@@ -398,6 +484,11 @@ def start(sha: str = "", pid: int = None, undo: bool = False, restart_only: bool
 
 
 def main(argv: List[str]) -> int:
+    if "--adopt" in argv:                     # the first-launch setup's "Prometheus itself" row
+        result = adopt(url=argv[argv.index("--url") + 1] if "--url" in argv else repo_url_for_adopt())
+        if not result["ok"]:
+            print(f"[X] {result['error']}")
+        return 0 if result["ok"] else 1
     if "--check" in argv:
         c = check()
         if c.error:

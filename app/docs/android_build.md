@@ -47,6 +47,9 @@ its settings — only if it's signed with the same key.
   `android.add_jars`, each once (plus `Qt6AndroidMultimedia.jar` when it's there);
   `android.qt_libs`, `--qt-libs` and the PySide6 recipe's modules must agree (Core Gui
   Network OpenGL Qml Quick QuickControls2).
+- **The keyboard:** the hook adds `android:windowSoftInputMode="adjustResize"` to PythonActivity
+  (`_patch_manifest_keyboard`) — p4a's Qt manifest says nothing, so Android could slide the
+  whole screen up or cover the message box.
 - **The camera (QR scanner):** Qt Multimedia is NOT in `qt_libs` (those are loaded at
   start — a problem there would stop the app opening). `phone/qml/Scanner.qml` imports
   QtMultimedia through a Loader, and `bridge.watchSink` imports `PySide6.QtMultimedia`

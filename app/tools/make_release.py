@@ -55,23 +55,44 @@ press More info, then Run anyway.
 """
 
 
+def _git(*args) -> str:
+    """git's answer, or "" when git isn't installed (GitHub Desktop doesn't add it to PATH)."""
+    try:
+        done = subprocess.run(["git", *args], cwd=TOP, capture_output=True)
+        return done.stdout.decode("utf-8") if done.returncode == 0 else ""
+    except OSError:
+        return ""
+
+
+def _repo():
+    """The repository through dulwich (in requirements.txt; the updater uses it too)."""
+    try:
+        from dulwich.repo import Repo
+        return Repo(str(TOP))
+    except Exception:
+        return None
+
+
 def version() -> dict:
-    def git(*args):
-        try:
-            return subprocess.run(["git", *args], cwd=TOP, capture_output=True, text=True).stdout.strip()
-        except OSError:
-            return ""
-    sha = git("rev-parse", "HEAD")
+    sha = _git("rev-parse", "HEAD").strip()
+    if not sha and _repo() is not None:
+        sha = _repo().head().decode("ascii")
     return {"version": time.strftime("%Y.%m.%d") + (f"-{sha[:7]}" if sha else ""), "commit": sha,
             "made": time.strftime("%Y-%m-%d %H:%M")}
 
 
 def tracked() -> list:
-    """Every file git keeps (so nothing local — books, chats, models — can slip in)."""
-    done = subprocess.run(["git", "ls-files", "-z"], cwd=TOP, capture_output=True)
-    if done.returncode:
-        raise SystemExit("[X] make_release needs the git copy of Prometheus (git ls-files failed)")
-    names = [n for n in done.stdout.decode("utf-8").split("\0") if n]
+    """Every file git keeps (so nothing local — books, chats, models — can slip in):
+    git ls-files, else the same list read with dulwich."""
+    listed = _git("ls-files", "-z")
+    if listed:
+        names = [n for n in listed.split("\0") if n]
+    else:
+        repo = _repo()
+        if repo is None:
+            raise SystemExit("[X] make_release needs the git copy of Prometheus (no git, and dulwich "
+                             "couldn't read it — pip install dulwich)")
+        names = [p.decode("utf-8") for p in repo.open_index()]
     return [n for n in names if not any(n == x or n.startswith(x) for x in LEAVE_OUT)
             and (TOP / n).is_file()]
 

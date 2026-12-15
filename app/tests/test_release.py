@@ -8,6 +8,7 @@ first-launch setup screen (ui/panels/setup_page.py). Downloads come from a local
 import http.server
 import io
 import json
+import re
 import os
 import shutil
 import socketserver
@@ -344,3 +345,123 @@ class TestSetupScreen(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestReleaseWithoutGit(unittest.TestCase):
+    """A Windows PC with GitHub Desktop has no git command: dulwich reads the same list."""
+
+    def test_dulwich_lists_what_git_lists(self):
+        import importlib
+        sys.path.insert(0, str(APP / "tools"))
+        old = os.getcwd()
+        self.addCleanup(lambda: os.chdir(old))
+        mr = importlib.import_module("make_release")
+        with_git = mr.tracked()
+        info_git = mr.version()
+        with mock.patch.object(mr, "_git", return_value=""):
+            without = mr.tracked()
+            info = mr.version()
+        self.assertEqual(sorted(without), sorted(with_git))
+        self.assertEqual(info["commit"], info_git["commit"])
+        self.assertIn("app/main.py", without)
+
+    def test_the_bat_asks_and_passes_only_what_the_builder_knows(self):
+        raw = (APP / "make_release.bat").read_bytes()
+        self.assertTrue(raw.decode("ascii"))                               # cmd reads it as ANSI: plain ASCII
+        self.assertNotIn(b"\n", raw.replace(b"\r\n", b""))                  # every line CRLF
+        text = raw.decode("ascii")
+        self.assertIn(r"tools\make_release.py %ARGS%", text)
+        builder = (APP / "tools" / "make_release.py").read_text(encoding="utf-8")
+        for flag in re.findall(r"--[a-z-]+", text.split("%PY% tools\\make_release.py")[0]):
+            if flag != "--fix-runtime" and flag != "--only":
+                self.assertIn(f'"{flag}"', builder, flag)
+
+
+class TestSetupUpdatesItself(unittest.TestCase):
+    """A copy from a release zip (no .git) made updatable by setup, then updated at the restart."""
+
+    def _git(self, cwd, *args):
+        import subprocess
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True,
+                       capture_output=True)
+
+    def setUp(self):
+        import shutil as sh
+        if sh.which("git") is None:
+            self.skipTest("git isn't installed here (it only makes the test's own repository)")
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
+        # the project on "GitHub": two versions
+        self.src = self.tmp / "project"
+        (self.src / "app").mkdir(parents=True)
+        (self.src / ".gitattributes").write_text("*.bat text eol=crlf\n")
+        (self.src / "app" / "main.py").write_text("print('v1')\n")
+        (self.src / "app" / "run.bat").write_bytes(b"@echo off\r\n:top\r\necho hi\r\n")
+        self._git(self.src, "init", "-q", "-b", "main")
+        self._git(self.src, "add", "-A")
+        self._git(self.src, "commit", "-q", "-m", "one")
+        import subprocess
+        self.v1 = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.src, capture_output=True, text=True).stdout.strip()
+        (self.src / "app" / "main.py").write_text("print('v2')\n")
+        (self.src / "app" / "new.py").write_text("x = 1\n")
+        self._git(self.src, "add", "-A")
+        self._git(self.src, "commit", "-q", "-m", "two")
+        self.v2 = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.src, capture_output=True, text=True).stdout.strip()
+        # the release copy: version one's files, unzipped, no .git
+        self.copy = self.tmp / "Prometheus"
+        (self.copy / "app").mkdir(parents=True)
+        (self.copy / ".gitattributes").write_text("*.bat text eol=crlf\n")
+        (self.copy / "app" / "main.py").write_text("print('v1')\n")
+        (self.copy / "app" / "run.bat").write_bytes(b"@echo off\r\n:top\r\necho hi\r\n")
+        (self.copy / "app" / "release.json").write_text(json.dumps({"commit": self.v1}))
+        (self.copy / "app" / "memory").mkdir()
+        (self.copy / "app" / "memory" / "mine.json").write_text("{}")         # the person's own: untouched
+
+    def test_made_updatable_then_updated(self):
+        from core.app import updater
+        with mock.patch.object(updater, "STATE", self.copy / "app" / "memory" / "update_state.json"), \
+                mock.patch.object(updater, "LOG", self.copy / "app" / "logs" / "update.log"), \
+                mock.patch.object(updater, "online", return_value=True):
+            said = []
+            result = updater.adopt(self.copy, url=str(self.src), say=said.append)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual((result["current"], result["latest"], result["commits"]), (self.v1, self.v2, 1))
+            self.assertTrue((self.copy / ".git").is_dir())
+            self.assertEqual((self.copy / "app" / "main.py").read_text(), "print('v1')\n")  # nothing touched yet
+            g = updater._backend(self.copy)
+            self.assertEqual(g.changed(), [])                                # the index matches the files
+            state = updater.read_state()
+            self.assertEqual((state["waiting"], state["latest"], state["adopted"]), (1, self.v2, True))
+            # the restart: the helper applies it
+            done = updater.apply(self.v2, top=self.copy, url=str(self.src))
+            self.assertTrue(done["ok"], done)
+            self.assertEqual(done["backup"], "")                              # a fresh copy: nothing to keep
+            self.assertEqual((self.copy / "app" / "main.py").read_text(), "print('v2')\n")
+            self.assertTrue((self.copy / "app" / "new.py").is_file())
+            self.assertTrue((self.copy / "app" / "memory" / "mine.json").is_file())
+            self.assertNotIn(b"\n", (self.copy / "app" / "run.bat").read_bytes().replace(b"\r\n", b""))
+            # a later run: already a git copy, only checks
+            again = updater.adopt(self.copy, url=str(self.src), say=said.append)
+            self.assertEqual((again["ok"], again["commits"]), (True, 0))
+
+    def test_a_failure_leaves_no_half_made_git_folder(self):
+        from core.app import updater
+        with mock.patch.object(updater, "STATE", self.copy / "app" / "memory" / "update_state.json"):
+            result = updater.adopt(self.copy, url=str(self.tmp / "nowhere"), say=lambda s: None)
+        self.assertFalse(result["ok"])
+        self.assertFalse((self.copy / ".git").exists())
+
+    def test_the_setup_screen_offers_it_first(self):
+        from PySide6.QtWidgets import QApplication
+        from ui.panels import setup_page as sp
+        app = QApplication.instance() or QApplication([])
+        with mock.patch.object(sp.inventory, "scan", return_value=_Report([])):
+            page = sp.SetupPage()
+            end = time.time() + 5
+            while not page.rows and time.time() < end:
+                app.processEvents()
+                time.sleep(0.02)
+        first = page.rows[0]
+        self.assertEqual(first.item.group, "Prometheus")
+        self.assertTrue(first.tick.isChecked())
+        self.assertEqual(first.job.args, ["-m", "core.app.updater", "--adopt"])

@@ -30,7 +30,7 @@ from ui import page_frame
 
 # Run in this order: packages first (the others use them), the library (no internet
 # needed), then the AI, voice, maps, Wikipedia
-GROUP_ORDER = ["Python packages", "Library", "The AI", "Voice", "Map"]
+GROUP_ORDER = ["Prometheus", "Python packages", "Library", "The AI", "Voice", "Map"]
 LEFT_OUT = ("Duplicate copies", "Scanned books", "Word search index")       # not first-launch things
 LEFT_OUT_GROUPS = ("Check",)                                               # needs the AI working first
 NOT_TICKED = ("Wikipedia (top million", "Close-up")                         # big; ticked by choice
@@ -170,7 +170,15 @@ class SetupPage(QWidget):
         self.rows, self.free = [], free_gb
         seen = set()
         have: Dict[str, List[str]] = {}
-        items = sorted(report.items, key=lambda i: GROUP_ORDER.index(i.group) if i.group in GROUP_ORDER else 99)
+        # Prometheus itself first: the latest version from GitHub (a copy from a release zip
+        # is made updatable — core/app/updater.adopt); it goes in at the restart
+        latest = inventory.Item("Prometheus", "Prometheus itself — the latest version", inventory.MISSING,
+                                "checks GitHub for a newer version; it's put in when Prometheus restarts, and "
+                                "from then on it checks once a day by itself",
+                                inventory.Job("Get it", ["-m", "core.app.updater", "--adopt"], online=True,
+                                              size="a few MB"))
+        items = sorted([latest] + list(report.items),
+                       key=lambda i: GROUP_ORDER.index(i.group) if i.group in GROUP_ORDER else 99)
         for item in items:
             if item.state == inventory.OK:
                 have.setdefault(item.group, []).append(item.name)

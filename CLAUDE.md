@@ -1939,3 +1939,35 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   `_show_setup` (page in `_pages`, no page button), `_setup_closed`/`_setup_restart`; Settings › Updates *Open
   setup*. tests/test_release.py (11). Screenshot: scratchpad/setupshot/setup.png (a brand-new copy: 13 rows).
 - Not done: updates for a copy without .git (from release zips), copy-to-another-drive, code signing.
+
+## Phone app screens reworked (owner, 2026-12-15: "improve the mobile app, ui wise and just do a whole check")
+- App.qml: components Card / Note (bar, words plain) / Heading / Hint / Primary (our own accent_fill background +
+  on_accent text — Material's highlighted fill doesn't draw in every renderer: light themes showed blank main
+  buttons) / PageTab (dot) / Composer (TextArea ≤120 high, Enter sends, Shift+Enter new line, placeholder as a
+  child of the box). `light` = bg luminance >150 → Material.Light (menus/dialogs). Header: dot + hub name + status,
+  tap = check(), BusyIndicator. Chat: offline Note, empty state (examples only when connected), Markdown answers,
+  "Thinking…", press-and-hold copy → toast. Walkie: card log, unread dot. Settings: The Hub / Type it in instead
+  (folded once a token exists) / You (name on editingFinished, theme) / Away from home. Back button (Android only).
+- bridge: `liveText`/`liveSection` + LIVE_MS 80 throttle (`_on_token` no longer re-emits chatChanged per word —
+  the list was re-read per token: jumped to the top, stuttered); stopped answers keep what came. `walkieUnread` +
+  `setWalkieOpen`, `setName`, `copy` + `toast`. Listener error logged.
+- Build hook `_patch_manifest_keyboard` (adjustResize; checked on p4a's real template rendered with jinja2).
+- tests/test_phone.py TestPhoneScreens (4: every theme × page loads with no QML warning, live text, walkie dot/
+  copy/name, keyboard patch). Screens: scratchpad/phoneui/shots.py → sheet.png. Not checked on a real phone.
+
+## Release .bat + setup updates Prometheus itself (owner, 2026-12-15: "a .bat to make a release zip"; "on setup
+## will auto update prometheus to latest version")
+- `app/make_release.bat` (CRLF, ASCII): portable Python first (+ --fix-runtime) else python/py -3/python3; `choice`
+  library (→ vectors), Wikipedia (only if there is one); warns when there's no portable Python; runs
+  tools/make_release.py, opens dist\release. make_release `_git` → `_repo()` dulwich fallback for ls-files/HEAD
+  (GitHub Desktop leaves no git on PATH). Untested on real Windows cmd (no wine here); tests check CRLF/ASCII and
+  that its flags exist in the builder.
+- `updater.adopt(top, url)`: no .git → dulwich Repo.init in the Prometheus folder, fetch, refs/heads/main = the
+  release.json commit (else latest), HEAD symbolic, origin url + refspec in config, index built from that tree
+  with the files' own stat (`index_entry_from_stat`, nothing written to disk — safe while running); failure →
+  .git removed. Then check() → state waiting/latest (+ adopted). `--adopt` CLI. apply: no edited-files backup on
+  an adopted copy's first update; `_bat_line_ends` after every reset (dulwich may write .bat as LF).
+  Setup: first row "Prometheus itself — the latest version" (group Prometheus, Job --adopt, online) built in
+  setup_page (not inventory — This copy would always list it). `_setup_restart`: .git + state waiting/latest →
+  `_start_update(latest)` (helper waits, applies, reopens), else plain restart. tests/test_release.py
+  TestSetupUpdatesItself (3, real local repos) + TestReleaseWithoutGit (2).

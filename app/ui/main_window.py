@@ -679,8 +679,15 @@ class MainWindow(QMainWindow):
         self._show_page("Chat")
 
     def _setup_restart(self):
+        """Setup's Restart: with a newer version fetched (its first row), the helper puts it
+        in while the window is closed and reopens it; else just close and reopen."""
         self._remember_map("setup_seen", True)
-        self._restart_app()
+        from core.app import updater
+        state = updater.read_state()
+        if updater.top_dir() is not None and state.get("waiting") and state.get("latest"):
+            self._start_update(state["latest"])
+        else:
+            self._restart_app()
 
     def _restart_app(self):
         """Close and open again (after Settings › This copy fetched something the

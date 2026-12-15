@@ -61,7 +61,10 @@ The commands in this README are run **inside `app`** (`cd app` first).
 1. Download `Prometheus-<version>.zip` and unzip it anywhere — a USB stick is fine. If there's
    a library zip (`Prometheus-Library-<date>.zip`), put it beside the unzipped folder.
 2. Double-click `Prometheus.exe`. The first time it opens **Set up Prometheus**: a checklist of
-   what this copy doesn't have yet — the library zip it found beside it, Ollama and the models
+   what this copy doesn't have yet — first **Prometheus itself, the latest version** (a copy from
+   a release zip is made updatable — no git needed — and the newer version goes in at the
+   restart; after that it checks once a day by itself), then the library zip it found beside
+   it, Ollama and the models
    (needed to chat), voice, maps, Wikipedia — each with its size, and the free space on the
    drive. The AI, voice, maps and the library are ticked; the million-article Wikipedia isn't.
 3. Press **Set up**. Each part downloads one after another and carries on if the connection
@@ -75,7 +78,9 @@ A library zip brought in this way arrives ready: the books, their page pictures 
 search the other computer already made — nothing is read again. A copy that already has
 books of its own only adds the new ones (and reads those).
 
-**Making the download (for whoever hands Prometheus out):**
+**Making the download (for whoever hands Prometheus out):** double-click `app\make_release.bat`.
+It asks whether to add your library (and the meaning search) and Wikipedia, makes the zips and
+opens the folder they're in. It needs no git installed (it reads the copy with dulwich). Or:
 ```bash
 python tools/make_release.py                      # Prometheus-<version>.zip (code + portable Python)
 python tools/make_release.py --library            # + Prometheus-Library-<date>.zip (your books)
@@ -470,6 +475,14 @@ about 40 MB, plus Qt's camera and video libraries for the QR scanner.
   then *Paste the Hub link*. Or type the address, port and token by hand.
   Also your name, and the theme — the same themes as the laptop. The launcher icon
   follows the theme (it switches when you leave the app).
+- **How it looks (2026-12-15 rework):** cards on every page; the main button on each screen
+  is drawn in the theme's own fill so it reads in every theme (light ones too — their menus
+  and dialogs are light now); the box you type in grows to four lines, Enter sends; answers
+  show their formatting (bold, lists) and arrive smoothly; **press and hold** a message to
+  copy it; a dot on **Walkie** when the laptop texted while you were elsewhere; Android's
+  back button closes the scanner, then goes back to Chat, then leaves; the keyboard pushes
+  the box up instead of covering it. Settings: *The Hub* (scan, photo, paste, find), *Type it
+  in instead* (folded away once a code has filled it), *You* (name, theme), *Away from home*.
 - **The top line:** a dot and "Connected to Hub (192.168.1.20:8080)" (or "… · over the
   internet"), or "Hub offline. Working locally." — sums still work on the phone then.
 - **Home and away:** the phone keeps every address from the code. When the one it was
