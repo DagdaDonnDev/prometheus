@@ -2002,6 +2002,7 @@ class MainWindow(QMainWindow):
                 from core.hub import net
                 self._say(f"✓ Hub on — on the phone, use {net.best_address()}"
                           + (f" port {c.hub_port}" if int(c.hub_port or 8080) != 8080 else ""), 8000)
+                self._warn_if_public()
         elif self._hub is not None:
             self._hub.stop()
         on = bool(self._hub and self._hub.running)
@@ -2011,6 +2012,17 @@ class MainWindow(QMainWindow):
         self._tell_settings_hub()
         if not on and self._chat_stack.currentWidget() is self._walkie_view:
             self._load_tab(self.tab_manager.active_tab_id)
+
+    def _warn_if_public(self):
+        """Windows calls this network Public → the phone may be kept out: say it once a start."""
+        from ui.dialogs.settings_dialog import _PublicCheck
+        from ui.threads import keep_alive
+        keep_alive(getattr(self, "_public_job", None))
+        self._public_job = _PublicCheck()
+        self._public_job.found.connect(lambda public: public and self._say(
+            f"⚠ Windows calls \u201c{public[0]['name'] or 'this network'}\u201d a Public network — the phone "
+            "may not reach the Hub on it. Settings › Phone and Hub › Make it Private.", 15000))
+        self._public_job.start()
 
     def _tell_settings_hub(self):
         """Settings › Phone and Hub: running or not (and why), and the token in use."""

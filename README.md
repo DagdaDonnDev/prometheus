@@ -433,8 +433,10 @@ about 40 MB, plus Qt's camera and video libraries for the QR scanner.
   (Settings › Phone and Hub) and it fills in everything — every address, the port and
   the token — and connects. Android asks once whether Prometheus may use the camera.
   No camera, or it isn't allowed? *From a photo* reads the code from a picture or a
-  screenshot, and *Paste its link* takes the code's text copied from any other camera
-  app (it starts `prometheus://hub`). Or type the address, port and token by hand.
+  screenshot (a big photo is read at a bigger size if the code is small in it). Or use
+  the **Hub link** — the code's text written out, starting `prometheus://hub`: on the
+  laptop press *Copy the Hub link*, send it to yourself in any app, copy it on the phone,
+  then *Paste the Hub link*. Or type the address, port and token by hand.
   Also your name, and the theme — the same themes as the laptop. The launcher icon
   follows the theme (it switches when you leave the app).
 - **The top line:** a dot and "Connected to Hub (192.168.1.20:8080)" (or "… · over the
@@ -442,6 +444,12 @@ about 40 MB, plus Qt's camera and video libraries for the QR scanner.
 - **Home and away:** the phone keeps every address from the code. When the one it was
   using stops answering, it tries the others and stays on the one that answers — WiFi
   at home, Tailscale when you're out.
+- **Another network (this phone's hotspot, a friend's WiFi):** the laptop gets a new
+  address there. When none of the saved ones answer, the phone looks on the network it's
+  on — including the hotspot it's hosting — for a Prometheus Hub that takes its token,
+  and remembers it (*Find the Hub on this network* does it straight away). It never looks
+  on mobile data or a VPN, and waits longer between looks while there's nothing to find
+  (30 s, then up to 5 minutes).
 
 **Building it** (on the build computer, Windows with WSL — the whole kit is in
 `app/packaging/android/`, step by step in `app/docs/android_build.md`):
@@ -984,7 +992,7 @@ in *The phone app (Android)* above.
 
 - **Turn it on:** Settings › **Phone and Hub** › *Let a phone use this computer*. The page
   shows a **QR code**: scan it with the phone app (Settings › *Scan the Hub's code*) and
-  the phone has everything. Next to it, the same in words: this computer's address, the
+  the phone has everything (*Copy the Hub link* gives the same as text). Next to it, the same in words: this computer's address, the
   port (8080 unless you change it) and the **token** — a shared secret the phone sends
   with every request. Anyone with the token (or a photo of the code) can ask this
   computer, so keep it to your group; *New token* makes another one and shuts out
@@ -998,6 +1006,11 @@ in *The phone app (Android)* above.
   itself when that doesn't answer. Tailscale needs the internet; at home on the WiFi
   nothing does. (Not recommended: opening port 8080 on your router instead — the Hub
   talks plain HTTP, so the token would cross the internet readable.)
+- **A "Public" network (Windows):** Windows calls some networks Public — a phone's
+  hotspot usually — and if Prometheus was only allowed through the firewall on Private
+  networks, the phone's requests are dropped without a word. Settings › Phone and Hub says
+  so (and the status line, when the Hub starts) with a *Make it Private* button: Windows
+  asks whether to allow the change, then the phone gets through.
 - **Wrong tokens:** an address that gets the token wrong 10 times in a minute is
   refused for a minute ("Too many wrong tokens. Wait a minute.").
 - **No screen (a Pi):** `python main.py --headless` — it prints the addresses, the token

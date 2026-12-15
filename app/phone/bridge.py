@@ -44,7 +44,10 @@ TYPE_MAX_MS = 2500         # …but never longer than this for one message
 TYPING_FOR = 4.0           # their spinner stays this long after the last "typing" news
 KEEP_MESSAGES = 200        # per section, on the phone
 SCAN_WIDTH = 800           # camera frames are read at most this wide (pure Python decoding)
+PHOTO_WIDTHS = (1000, 2000, 3200)   # a picked photo: tried at these widths, smallest first
 FRAME_GAP = 0.3           # seconds between camera frames read
+SEARCH_EVERY = 30          # seconds between looking for the Hub on this network (when it's lost)…
+SEARCH_MAX = 300           # …doubling after each miss up to this (the laptop may just be off)
 OTHER_TIMEOUT = 2.5        # seconds each other address gets when the usual one is quiet
 HERE = Path(__file__).resolve().parent
 
@@ -101,6 +104,7 @@ class PhoneBridge(QObject):
     _answered = Signal(str, object)        # section, done event (or {"error": words})
     _sent = Signal(object)
     _read = Signal(str, bool)              # decoded text ("" = no code), from a photo?
+    _looking = Signal()                    # the poll thread started looking on this network
     scanChanged = Signal()                 # the scanner's words
     linked = Signal()                      # a Hub code was read and saved: close the scanner
 
@@ -130,7 +134,12 @@ class PhoneBridge(QObject):
         self._answered.connect(self._on_answered)
         self._sent.connect(self._on_sent)
         self._read.connect(self._on_read)
+        self._looking.connect(lambda: self._set_status(False, "Looking for the Hub on this network…"))
+        self._next_search = 0.0            # when the poll may look on the network again
+        self._search_now = False           # Settings › Find the Hub asked for it
+        self._search_gap = SEARCH_EVERY
         self._reading = False              # a camera frame is being decoded
+        self._frames_seen = self._frames_read = 0
         self._scan_words = ""
         self._type_timer = QTimer(self)
         self._type_timer.timeout.connect(self._type_tick)
@@ -231,14 +240,19 @@ class PhoneBridge(QObject):
             self._again = True                   # settings changed mid-check: ask again after it
             return
         client = self._client()
-        if client is None:
+        port, token = int(self._get("port", 8080) or 8080), self._get("token", "")
+        if client is None and not (token and self._search_now):
             self._set_status(False, "Hub not set up yet — Settings.")
             return
         self._polling = True
         after = self._walkie_after
 
-        others = [a for a in self._get("addresses", []) or [] if a != client.host]
-        port, token = client.port, client.token
+        others = [a for a in self._get("addresses", []) or [] if client is None or a != client.host]
+        # Step 4 below: when nothing saved answers, look on this network (not too often)
+        search = token and (self._search_now or time.time() >= self._next_search)
+        candidates = self._search_candidates() if search else []
+        known_name = self._get("hub_name", "")
+        self._search_now = False
 
         def ask(c):
             news = {"address": c.address, "host": c.host}
@@ -248,9 +262,11 @@ class PhoneBridge(QObject):
 
         def work():
             try:
+                if client is None:                     # no address yet, only the token: just look
+                    raise HubError("offline", "Hub offline. Working locally.")
                 news = ask(client)
             except HubError as e:
-                news = {"address": client.address, "error": e.words, "kind": e.kind}
+                news = {"address": client.address if client else "", "error": e.words, "kind": e.kind}
                 # the usual address is quiet: the Hub's other ones (WiFi ↔ over the internet)
                 if e.kind == "offline":
                     for other in others:
@@ -262,7 +278,19 @@ class PhoneBridge(QObject):
                         except Exception:
                             continue
             except Exception as e:                 # never let the poll thread die
-                news = {"address": client.address, "error": str(e), "kind": "error"}
+                news = {"address": client.address if client else "", "error": str(e), "kind": "error"}
+            # Step 4: still nothing — the laptop may have a new address on this network
+            # (a phone's hotspot, another router): look for a Hub that takes our token
+            if news.get("kind") == "offline" and candidates:
+                news["searched"] = True
+                try:
+                    self._looking.emit()
+                    found = net.find_hub(candidates, port, token, known_name)
+                    if found:
+                        news = ask(HubClient(found, port, token, timeout=OTHER_TIMEOUT))
+                        news["found"] = True
+                except Exception:
+                    pass
             try:
                 self._polled.emit(news)
             except RuntimeError:
@@ -275,9 +303,18 @@ class PhoneBridge(QObject):
             self._again = False
             self.check()
             return
+        # a search that found nothing waits longer each time (the laptop may just be off)
+        if news.get("searched") and not news.get("found"):
+            self._next_search = time.time() + self._search_gap
+            self._search_gap = min(SEARCH_MAX, self._search_gap * 2)
+        elif "error" not in news:
+            self._search_gap = SEARCH_EVERY
         if "error" in news:
             words = ("Hub offline. Working locally." if news.get("kind") == "offline" else news["error"])
             self._set_status(False, words)
+            if news.get("searched") and self._scan_words.startswith("Looking"):
+                self._say_scan("No Hub on this network. Is the laptop on it (or on this phone's hotspot), "
+                               "with Settings › Phone and Hub switched on?")
             if self._scan_words.startswith("Found the Hub"):
                 self._say_scan("Found the Hub's code, but it doesn't answer yet. Is Settings › Phone and Hub "
                                "switched on there, and is this phone on its WiFi (or Tailscale)?")
@@ -286,6 +323,11 @@ class PhoneBridge(QObject):
             self._say_scan("")
         if news.get("host") and news["host"] != self._get("host"):
             self._settings["host"] = news["host"]           # answered on another of its addresses
+        if news.get("found"):                                # found on this network: keep it too
+            kept = [a for a in self._get("addresses", []) or [] if a != news["host"]]
+            self._settings["addresses"] = ([news["host"]] + kept)[:6]
+            self._next_search = 0.0
+            self._say_scan(f"Found the Hub on this network at {news['host']}.")
         st = news["status"]
         self._hub_name, self._ai = st.get("name", ""), bool(st.get("ai", True))
         if st.get("sections"):
@@ -308,6 +350,38 @@ class PhoneBridge(QObject):
     def _set_status(self, ok: bool, words: str):
         self._connected, self._status = ok, words
         self.changed.emit()
+
+    # ── Finding the Hub on this network ────────────────────────────────────
+
+    def _search_candidates(self):
+        """Every other address on this phone's WiFi / hotspot networks (core/hub/net.py)."""
+        networks = []
+        try:
+            # Qt sees Android's interfaces (the hotspot's too) where the ioctl may not
+            from PySide6.QtNetwork import QAbstractSocket, QNetworkInterface
+            for iface in QNetworkInterface.allInterfaces():
+                flags = iface.flags()
+                if not flags & QNetworkInterface.InterfaceFlag.IsUp or flags & QNetworkInterface.InterfaceFlag.IsLoopBack:
+                    continue
+                for entry in iface.addressEntries():
+                    ip = entry.ip()
+                    if ip.protocol() == QAbstractSocket.NetworkLayerProtocol.IPv4Protocol:
+                        networks.append((ip.toString(), entry.prefixLength(), iface.name()))
+        except Exception:
+            pass
+        known = {n[0] for n in networks}
+        networks += [n for n in net.own_networks() if n[0] not in known]
+        return net.look_on(networks)
+
+    @Slot()
+    def findHub(self):
+        """Settings › Find the Hub on this network: look now (needs the token from a scan)."""
+        if not self._get("token"):
+            self._say_scan("Scan the Hub's code first — the phone needs its token to find it.")
+            return
+        self._say_scan("Looking for the Hub on this network…")
+        self._search_now = True
+        self.check()
 
     # ── The Hub's QR code ───────────────────────────────────────────────────
 
@@ -343,8 +417,11 @@ class PhoneBridge(QObject):
         text = QGuiApplication.clipboard().text() if QGuiApplication.instance() else ""
         if self.useLink(text):
             return True
-        self._say_scan("Nothing to paste — copy the code's text first (it starts prometheus://hub)."
-                       if not text.strip() else "What's copied isn't a Hub link (it starts prometheus://hub).")
+        self._say_scan("Nothing copied yet. On the laptop: Settings › Phone and Hub › Copy the Hub link, "
+                       "send it to yourself in any app, copy it there, then Paste the Hub link here."
+                       if not text.strip() else
+                       "What's copied isn't the Hub link (that starts prometheus://hub) — the laptop's "
+                       "Settings › Phone and Hub › Copy the Hub link gives you it.")
         return False
 
     @Slot()
@@ -358,17 +435,28 @@ class PhoneBridge(QObject):
         self.stopScan()
         try:
             from PySide6.QtMultimedia import QVideoSink     # noqa: F401 (the frames' types)
-        except ImportError:
-            self._say_scan("This copy can't read the camera — use a photo of the code, or paste its link.")
+        except ImportError as e:
+            log(f"scan: PySide6.QtMultimedia didn't load: {e}")
+            self._say_scan("This copy can't read the camera — use a photo or a screenshot of the code instead.")
             return
         if sink is None:
+            log("scan: the camera page has no video sink")
             return
+        log("scan: watching the camera")
         self._sink = sink
         self._last_frame = 0.0
         sink.videoFrameChanged.connect(self._on_frame)
 
+    @Slot(str)
+    def note(self, words: str):
+        """A line from the QML side (the camera's errors) into the log."""
+        log(f"scan: {words}")
+
     @Slot()
     def stopScan(self):
+        if getattr(self, "_sink", None) is not None:
+            log(f"scan: closed after {self._frames_seen} frames, {self._frames_read} read")
+        self._frames_seen = self._frames_read = 0
         sink, self._sink = getattr(self, "_sink", None), None
         if sink is not None:
             try:
@@ -382,44 +470,66 @@ class PhoneBridge(QObject):
         skipped — the next one comes soon enough.
         """
         now = time.time()
+        self._frames_seen += 1
+        if self._frames_seen == 1:
+            log("scan: the camera's first frame came in")
         if self._reading or now - getattr(self, "_last_frame", 0.0) < FRAME_GAP:
             return
         self._last_frame = now
         try:
             image = frame.toImage()
-        except Exception:
+        except Exception as e:
+            log(f"scan: couldn't turn a camera frame into a picture: {e!r}")
             return
+        if self._frames_read == 0:
+            log(f"scan: reading frames {image.width()}×{image.height()} (format {image.format()})")
         if not image.isNull():
             self._read_image(image, thorough=False)
 
     @Slot(str)
     def scanFile(self, url: str):
-        """A photo picked on the phone (a file or a content:// address)."""
-        q = QUrl(url)
-        path = q.toLocalFile() if q.isLocalFile() else url
-        image = QImage(path)
+        """
+        A photo or screenshot picked on the phone (a file, or Android's content:// address).
+        Step 1: open it (QImageReader turns it the right way up; a content:// address the
+                reader can't open is read through QFile)
+        Step 2: read it at PHOTO_WIDTHS, smallest first — in a 12-megapixel photo the code
+                may be a small part, too small to read once the photo is shrunk to 1,000 wide
+        """
+        image, how = _open_picture(url)
+        log(f"scan: photo {url[:80]} → {image.width()}×{image.height()} ({how})")
         if image.isNull():
-            self._say_scan("Couldn't open that picture.")
+            self._say_scan(f"Couldn't open that picture ({how}). Try a screenshot of the code instead.")
             return
         self._say_scan("Looking for the code…")
         self._read_image(image, thorough=True)
 
     def _read_image(self, image: QImage, thorough: bool):
-        # Step 1: grey and not too big (on the UI thread: Qt does this in C++, quickly)
-        if image.width() > SCAN_WIDTH:
-            image = image.scaledToWidth(SCAN_WIDTH, Qt.SmoothTransformation)
-        grey = image.convertToFormat(QImage.Format_Grayscale8)
-        w, h, stride = grey.width(), grey.height(), grey.bytesPerLine()
-        pixels = bytes(grey.constBits())[:stride * h]
+        # Step 1: grey, at each size to try (Qt shrinks it in C++, quickly, on this thread)
+        widths = PHOTO_WIDTHS if thorough else (SCAN_WIDTH,)
+        tries = []
+        for width in widths:
+            if tries and image.width() <= tries[-1][0]:
+                break                                   # already tried it at full size
+            sized = image.scaledToWidth(width, Qt.SmoothTransformation) if image.width() > width else image
+            grey = sized.convertToFormat(QImage.Format_Grayscale8)
+            stride = grey.bytesPerLine()
+            tries.append((grey.width(), grey.height(), stride, bytes(grey.constBits())[:stride * grey.height()]))
         self._reading = True
 
         # Step 2: find and read the code (pure Python, on a thread)
         def work():
-            try:
-                text = qr.decode_gray(pixels, w, h, stride, thorough=thorough) or ""
-            except Exception as e:                     # a bad picture must not stop the scanner
-                print(f"[Prometheus] QR read failed: {e}", file=sys.stderr)
-                text = ""
+            text = ""
+            for w, h, stride, pixels in tries:
+                started = time.time()
+                try:
+                    text = qr.decode_gray(pixels, w, h, stride, thorough=thorough) or ""
+                except Exception as e:                 # a bad picture must not stop the scanner
+                    log(f"scan: reading failed: {e!r}")
+                if thorough or text:
+                    log(f"scan: {w}×{h} read in {time.time() - started:.2f} s → "
+                        + ("a code" if text else "no code"))
+                if text:
+                    break
             try:
                 self._read.emit(text, thorough)
             except RuntimeError:
@@ -428,6 +538,9 @@ class PhoneBridge(QObject):
 
     def _on_read(self, text: str, from_photo: bool):
         self._reading = False
+        self._frames_read += 1
+        if text:
+            log(f"scan: the code says {text[:40]}…")
         if not text:
             if from_photo:
                 self._say_scan("No code found in that picture — try a closer, sharper one.")
@@ -689,3 +802,31 @@ def _quietly(fn):
         fn()
     except Exception:
         pass
+
+
+def log(words: str):
+    """One line in the phone's log (adb logcat shows it: grep -i prometheus)."""
+    print(f"[Prometheus] {words}", file=sys.stderr, flush=True)
+
+
+def _open_picture(url: str):
+    """(QImage, how it was opened): a file path, a file:// or content:// address."""
+    from PySide6.QtCore import QFile, QIODevice
+    from PySide6.QtGui import QImageReader
+    q = QUrl(url)
+    path = q.toLocalFile() if q.isLocalFile() else url
+    reader = QImageReader(path)
+    reader.setAutoTransform(True)                  # a phone photo's "this way up" note
+    image = reader.read()
+    if not image.isNull():
+        return image, "reader"
+    problem = reader.errorString()
+    f = QFile(path)                                # Android opens content:// addresses through QFile
+    if f.open(QIODevice.ReadOnly):
+        data = f.readAll()
+        f.close()
+        image = QImage.fromData(data)
+        if not image.isNull():
+            return image, "file"
+        problem = f"{data.size()} bytes, not a picture Qt can read"
+    return QImage(), problem

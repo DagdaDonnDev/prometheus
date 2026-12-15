@@ -227,6 +227,14 @@ class TestPhoneScans(unittest.TestCase):
         self.phone.scanFile(str(photo))
         self.assertTrue(_pump(self.app, 10, lambda: self.phone.connected), self.phone.scanWords)
         self.assertEqual(self.phone.token, "secret-token")
+        # a 12-megapixel photo with the code small in it: read at a bigger size
+        big, *_ = camera_shot(qr.encode(self.link(["127.0.0.1"])), size=220, angle=-6, seed=8, w=4000, h=3000)
+        photo_big = self.tmp / "big.jpg"
+        big.save(str(photo_big), "JPG", 85)
+        self.phone._scan_words = ""
+        self.phone.scanFile(str(photo_big))
+        self.assertTrue(_pump(self.app, 30, lambda: self.phone.scanWords.startswith(("Found", "No code"))))
+        self.assertTrue(self.phone.scanWords.startswith("Found"), self.phone.scanWords)
         # a photo with no code says so
         blank = self.tmp / "blank.png"
         camera_shot([[False] * 21 for _ in range(21)], size=0)[0].save(str(blank))
@@ -235,7 +243,7 @@ class TestPhoneScans(unittest.TestCase):
         # copied from another camera app
         QGuiApplication.clipboard().setText("hello")
         self.assertFalse(self.phone.pasteLink())
-        self.assertIn("isn't a Hub link", self.phone.scanWords)
+        self.assertIn("isn't the Hub link", self.phone.scanWords)
         QGuiApplication.clipboard().setText(self.link(["127.0.0.1"]).replace("8080", "8080"))
         self.assertTrue(self.phone.pasteLink())
 

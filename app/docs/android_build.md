@@ -89,6 +89,7 @@ guess. The app prints `[Prometheus]` lines.
 | `ModuleNotFoundError` on the phone | that module isn't in `tools/build_apk.py STAGE_FILES` |
 | Black screen, `dlopen failed … PythonActivity` | `startApplication` arguments swapped: hook patch 3 |
 | Scanner: "The camera can't be used in this copy of the app" | QtMultimedia's QML module didn't load — look for `QtMultimedia` in logcat (a missing `libQt6Multimedia*` / `libav*`, or the jar) |
+| Scanning from the camera or a photo fails | logcat's `[Prometheus] scan:` lines say each step: cameras found, camera on/errors, the first frame, frame size, each read (size, time, code or not), a photo's size and how it opened |
 | Scanner: black, nothing read | camera permission refused (Android Settings › Apps › Prometheus), or no frames: `Qt6AndroidMultimedia.jar` missing |
 | Exits at once, nothing useful in logcat | a QML error: look for `[Prometheus][QT-` lines |
 | `compileall` fails under `lib2to3/tests/` | the hook adds it to `blacklist.txt` |

@@ -95,3 +95,185 @@ def parse_hub_link(text: str) -> Optional[Dict]:
 def best_address() -> str:
     found = local_addresses()
     return found[0] if found else "127.0.0.1"
+
+
+# ── The phone finding the Hub on the network it's on ─────────────────────────────────
+#
+# The laptop's address changes with the network: a phone's hotspot, a friend's router, the
+# router handing out a new one. When none of the saved addresses answer, the phone looks
+# on its own networks (WiFi it joined, or the hotspot it is hosting) for a Prometheus Hub
+# that takes its token. Only WiFi / hotspot / USB networks are looked on — never mobile
+# data (that's the carrier's network) or a VPN.
+
+NOT_LOOKED_ON = ("lo", "rmnet", "ccmni", "pdp", "v4-", "clat", "tun", "ppp", "wwan", "ipsec",
+                 "dummy", "docker", "veth", "br-", "virbr", "tailscale", "utun", "zt")
+MAX_NETWORKS = 3            # networks looked on at once
+CONNECT_TIMEOUT = 0.4       # seconds for each address to take a connection
+LOOK_WORKERS = 64
+
+
+def own_networks() -> List[tuple]:
+    """
+    (address, prefix length, interface name) for this device's IPv4 networks — standard
+    library only: Linux/Android ask each interface (ioctl); elsewhere the routed address
+    (prefix 24, no name). The phone adds what Qt's QNetworkInterface sees.
+    """
+    found = []
+    try:
+        import fcntl
+        import struct
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            for _index, name in socket.if_nameindex():
+                packed = struct.pack("256s", name.encode()[:15])
+                try:
+                    ip = socket.inet_ntoa(fcntl.ioctl(s.fileno(), 0x8915, packed)[20:24])       # SIOCGIFADDR
+                    mask = socket.inet_ntoa(fcntl.ioctl(s.fileno(), 0x891B, packed)[20:24])     # SIOCGIFNETMASK
+                except OSError:
+                    continue
+                found.append((ip, ipaddress.ip_network(f"0.0.0.0/{mask}").prefixlen, name))
+        finally:
+            s.close()
+    except (ImportError, AttributeError, OSError):
+        pass
+    if not found:
+        found = [(ip, 24, "") for ip in local_addresses()]
+    return found
+
+
+def look_on(networks: List[tuple]) -> List[str]:
+    """
+    The addresses to try: every other address on each WiFi / hotspot network, at most
+    the /24 around this device's own address (a /16 would be 65,000 knocks).
+    """
+    hosts, seen_nets = [], []
+    for ip, prefix, name in networks:
+        if name and name.lower().startswith(NOT_LOOKED_ON):
+            continue
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        if not addr.is_private or addr.is_loopback or addr.is_link_local or addr in TAILSCALE_NET:
+            continue
+        prefix = prefix if isinstance(prefix, int) and 24 <= prefix <= 30 else 24
+        net = ipaddress.ip_network(f"{ip}/{prefix}", strict=False)
+        if net in seen_nets or len(seen_nets) >= MAX_NETWORKS:
+            continue
+        seen_nets.append(net)
+        # nearest addresses first: a hotspot's own address is usually .1, its guests close by
+        mine = int(addr)
+        for h in sorted(net.hosts(), key=lambda h: abs(int(h) - mine)):
+            if h != addr:
+                hosts.append(str(h))
+    return hosts
+
+
+def _answers(host: str, port: int, timeout: float) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def find_hub(candidates: List[str], port: int, token: str, name: str = "",
+             stop=None) -> Optional[str]:
+    """
+    Step 1: knock on every candidate's port at once (CONNECT_TIMEOUT each)
+    Step 2: each that answers: is it Prometheus (/ping)? does it take our token (/status)?
+    A Hub with the saved name wins; else the first that takes the token. None if none.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from core.hub.client import HubClient, HubError
+    if not candidates or not token:
+        return None
+    with ThreadPoolExecutor(max_workers=LOOK_WORKERS) as pool:
+        open_ = [h for h, ok in zip(candidates, pool.map(lambda h: _answers(h, port, CONNECT_TIMEOUT),
+                                                          candidates)) if ok]
+    best = None
+    for host in open_:
+        if stop is not None and stop():
+            return None
+        client = HubClient(host, port, token, timeout=2.0)
+        try:
+            if client.ping().get("app") != "prometheus":
+                continue
+            status = client.status()
+        except (HubError, ValueError, AttributeError):
+            continue
+        if not name or status.get("name", "") == name:
+            return host
+        best = best or host
+    return best
+
+
+# ── Windows: a "Public" network keeps the phone out ──────────────────────────────────
+#
+# Windows' firewall treats networks it calls Public (a hotspot, a café) more strictly; if
+# Prometheus was only allowed on Private networks the phone's requests are dropped without
+# a word. The laptop says so, and can switch the network to Private (Windows asks first).
+
+def parse_profiles(text: str) -> List[Dict]:
+    """Get-NetConnectionProfile as JSON → [{name, alias, category}] (one object or a list;
+    the category as a word, or Windows' number 0 Public / 1 Private / 2 Domain)."""
+    import json
+    try:
+        data = json.loads(text or "null")
+    except ValueError:
+        return []
+    if isinstance(data, dict):
+        data = [data]
+    words = {0: "Public", 1: "Private", 2: "DomainAuthenticated"}
+    out = []
+    for item in data or []:
+        if not isinstance(item, dict):
+            continue
+        cat = item.get("Category", item.get("NetworkCategory"))
+        cat = words.get(cat, cat) if isinstance(cat, int) else str(cat or "")
+        out.append({"name": str(item.get("Name") or ""), "alias": str(item.get("InterfaceAlias") or ""),
+                    "category": cat})
+    return out
+
+
+def public_networks() -> List[Dict]:
+    """The networks this Windows PC is on that it calls Public ([] elsewhere or unknown)."""
+    import os
+    import subprocess
+    if os.name != "nt":
+        return []
+    from core.app import quiet
+    script = ("Get-NetConnectionProfile | Select-Object Name,InterfaceAlias,"
+              "@{n='Category';e={[string]$_.NetworkCategory}} | ConvertTo-Json -Compress")
+    try:
+        done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                              capture_output=True, text=True, timeout=15, **quiet.tool())
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [p for p in parse_profiles(done.stdout) if p["category"].lower() == "public"]
+
+
+def make_private_command(alias: str) -> List[str]:
+    """
+    The command that asks Windows (its "allow changes?" box) to call this network Private:
+    an elevated PowerShell running Set-NetConnectionProfile, its script passed encoded so
+    no network name can break the quoting.
+    """
+    import base64
+    inner = f"Set-NetConnectionProfile -InterfaceAlias '{alias.replace(chr(39), chr(39) * 2)}' -NetworkCategory Private"
+    encoded = base64.b64encode(inner.encode("utf-16-le")).decode("ascii")
+    outer = (f"Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden "
+             f"-ArgumentList '-NoProfile','-EncodedCommand','{encoded}'")
+    return ["powershell", "-NoProfile", "-NonInteractive", "-Command", outer]
+
+
+def make_private(alias: str) -> str:
+    """Run it (Windows asks the person). "" when done, else what went wrong."""
+    import subprocess
+    from core.app import quiet
+    try:
+        done = subprocess.run(make_private_command(alias), capture_output=True, text=True,
+                              timeout=120, **quiet.tool())
+    except (OSError, subprocess.SubprocessError) as e:
+        return str(e)
+    return (done.stderr or "").strip().splitlines()[-1] if done.returncode else ""

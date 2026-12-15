@@ -11,7 +11,7 @@ package.name = prometheus
 package.domain = org.prometheus
 
 # (machine) the app folder
-source.dir = /mnt/c/Users/OBRIET/Dev/Projects/Extra/SURVIVAL/prometheus/app
+source.dir = /set/by/setup_buildozer_spec.sh
 source.include_exts = py,qml,png,jpg,svg,json
 source.include_patterns = phone/**,core/hub/**,core/app/calc.py,core/ai/app_tools.py
 source.exclude_dirs = .git,build,dist,.buildozer,bin,memory,models,map,knowledge_base,voices,ollama,runtime,piper,tests
@@ -27,9 +27,9 @@ android.api = 33
 android.minapi = 21
 android.ndk_api = 21
 # (machine)
-android.sdk_path = /home/eobrien/.pyside6_android_deploy/android-sdk
+android.sdk_path = /set/by/setup_buildozer_spec.sh
 # (machine)
-android.ndk_path = /home/eobrien/.pyside6_android_deploy/android-ndk/android-ndk-r28c
+android.ndk_path = /set/by/setup_buildozer_spec.sh
 android.archs = arm64-v8a
 android.allow_backup = True
 
@@ -40,7 +40,7 @@ android.permissions = android.permission.INTERNET,android.permission.ACCESS_NETW
 # NOT quoted: quotes make invalid manifest XML and Gradle fails at processDebugMainManifest
 android.apptheme = @android:style/Theme.NoTitleBar
 # (machine)
-android.icon = /mnt/c/Users/OBRIET/Dev/Projects/Extra/SURVIVAL/prometheus/app/packaging/android/icon.png
+android.icon = /set/by/setup_buildozer_spec.sh
 
 # The Qt bootstrap, not Kivy's SDL2 (which crashes on launch)
 p4a.bootstrap = qt
@@ -50,7 +50,7 @@ p4a.bootstrap = qt
 p4a.branch = v2024.01.21
 
 # (machine) the recipes that unpack the PySide6/shiboken6 wheels (packaging/android/recipes)
-p4a.local_recipes = /mnt/c/Users/OBRIET/Dev/Projects/Extra/SURVIVAL/prometheus/app/packaging/android/recipes
+p4a.local_recipes = /set/by/setup_buildozer_spec.sh
 
 # The Qt modules the phone uses — keep in step with --qt-libs below and the PySide6 recipe
 android.qt_libs = Quick,Core,Qml,Gui,QuickControls2,OpenGL,Network
@@ -59,14 +59,14 @@ p4a.setup_py = false
 
 # (machine) packaging/android/p4a_hook.py: libc++_shared.so + every Qt .so flattened into
 # libs/, the PythonActivity.java patches Qt 6.11 needs, the adaptive and per-theme icons
-p4a.hook = /mnt/c/Users/OBRIET/Dev/Projects/Extra/SURVIVAL/prometheus/app/packaging/android/p4a_hook.py
+p4a.hook = /set/by/setup_buildozer_spec.sh
 
 # (machine) all three, each once: missing either of the first two fails the Java compile,
 # missing Qt6AndroidQuick.jar fails only at run time (JNI_ERR), a duplicate breaks Gradle
-android.add_jars = /mnt/c/Users/OBRIET/Dev/Projects/Extra/SURVIVAL/prometheus/app/packaging/android/jars/Qt6Android.jar,/mnt/c/Users/OBRIET/Dev/Projects/Extra/SURVIVAL/prometheus/app/packaging/android/jars/Qt6AndroidBindings.jar,/mnt/c/Users/OBRIET/Dev/Projects/Extra/SURVIVAL/prometheus/app/packaging/android/jars/Qt6AndroidQuick.jar,/mnt/c/Users/OBRIET/Dev/Projects/Extra/SURVIVAL/prometheus/app/packaging/android/jars/Qt6AndroidMultimedia.jar
+android.add_jars = /set/by/setup_buildozer_spec.sh
 
 # --private: the staged phone app (tools/build_apk.py --stage); --icon matches android.icon
-p4a.extra_args = --private=/tmp/prometheus-phone-staging --load-local-libs=plugins_platforms_qtforandroid --qt-libs=Quick,Core,Qml,Gui,QuickControls2,OpenGL,Network --icon=/mnt/c/Users/OBRIET/Dev/Projects/Extra/SURVIVAL/prometheus/app/packaging/android/icon.png
+p4a.extra_args = --private=/tmp/prometheus-phone-staging --load-local-libs=plugins_platforms_qtforandroid --qt-libs=Quick,Core,Qml,Gui,QuickControls2,OpenGL,Network --icon=/set/by/setup_buildozer_spec.sh
 
 [buildozer]
 log_level = 2

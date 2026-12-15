@@ -1885,3 +1885,19 @@ Decision layers live in `core/answers/pipeline.py` (`QueryPipeline`, no Qt). The
   bar. Build: CAMERA permission, hook keeps libQt6Multimedia*/libav*, setup script OPTIONAL_JARS
   Qt6AndroidMultimedia.jar, STAGE_FILES + net.py/qr.py. NOT checked: the camera on a real phone, the build with
   multimedia. tests/test_qr_pairing.py (14; the camera page fed frames through its real video sink).
+- Owner, 2026-12-15: "doesnt work if the phone is hosting the mobile hotspot"; "phone had issues with camera and
+  reading qr from photo … paste a link what link?". `net.own_networks()` (ioctl SIOCGIFADDR/NETMASK per interface,
+  else local_addresses /24) + bridge `_search_candidates` (QNetworkInterface first) → `net.look_on` (private, not
+  `NOT_LOOKED_ON` rmnet/ccmni/tun/tailscale…, ≤ the /24 around us, MAX_NETWORKS 3, nearest first) → `find_hub`
+  (64 threads knock 0.4 s, then /ping app == prometheus + /status takes the token; saved hub_name preferred).
+  Poll Step 4: offline after every saved address → search (SEARCH_EVERY 30 s doubling to SEARCH_MAX 300 — the
+  back-off sits before the error return; a test caught it after); found → host + front of addresses. Settings
+  *Find the Hub on this network* (`findHub`, works with only a token). Windows: `net.public_networks()`
+  (Get-NetConnectionProfile JSON → `parse_profiles`), `make_private(alias)` (elevated Set-NetConnectionProfile via
+  -EncodedCommand, -Wait); Settings › Phone and Hub #checkNote bar + *Make it Private* (`_PublicCheck`/
+  `_MakePrivate` QThreads); window `_warn_if_public` on Hub start. Untested on real Windows/Android.
+  Scanning: `_open_picture` (QImageReader autoTransform, else QFile for content://), photos at PHOTO_WIDTHS
+  1000/2000/3200 (a small code in a 12 MP photo needs 2000), `log()` "[Prometheus] scan:" lines for every step
+  (cameras found, camera on/error from Scanner.qml via `bridge.note`, first frame, frame size/format, each read).
+  "Paste its link" → *Paste the Hub link* + a line saying what it is; laptop QR 280 px + *Copy the Hub link*.
+  The owner's camera/photo failure itself is NOT diagnosed yet — waiting for their logcat. tests/test_find_hub.py (7).

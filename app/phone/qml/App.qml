@@ -76,7 +76,7 @@ ApplicationWindow {
         var allowed = bridge.cameraAllowed()
         if (allowed === "ask") { bridge.askCamera(); return }      // cameraAnswered opens it
         if (allowed === "denied") {
-            scanner.cameraWords = "The camera isn't allowed for Prometheus (Android Settings › Apps). Use a photo or paste the link instead."
+            scanner.cameraWords = "The camera isn't allowed for Prometheus (Android Settings › Apps). Use a photo or screenshot of the code, or paste the Hub link instead."
         } else {
             scanner.cameraWords = ""
         }
@@ -86,7 +86,7 @@ ApplicationWindow {
     Connections {
         target: bridge
         function onCameraAnswered(yes) {
-            scanner.cameraWords = yes ? "" : "Without the camera: use a photo of the code, or paste its link."
+            scanner.cameraWords = yes ? "" : "Without the camera: use a photo or screenshot of the code, or paste the Hub link."
             scanner.visible = true
             bridge.startScan()
         }
@@ -275,10 +275,24 @@ ApplicationWindow {
                     Button {
                         objectName: "pasteButton"
                         Layout.fillWidth: true
-                        text: "Paste its link"
+                        text: "Paste the Hub link"
                         flat: true
                         onClicked: bridge.pasteLink()
                     }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: col("text_muted", "#aab0bd")
+                    text: "The Hub link is what the code says, written out (it starts prometheus://hub). On the laptop, Copy the Hub link and send it to yourself in any app; or let your phone's own camera read the code and copy what it shows. Then Paste the Hub link here."
+                }
+                Button {
+                    objectName: "findButton"
+                    Layout.fillWidth: true
+                    text: "Find the Hub on this network"
+                    flat: true
+                    visible: bridge && bridge.token !== ""
+                    onClicked: bridge.findHub()
                 }
                 Label {
                     objectName: "scanWords"
@@ -314,7 +328,7 @@ ApplicationWindow {
                     Layout.topMargin: 8
                     wrapMode: Text.Wrap
                     color: col("text_muted", "#aab0bd")
-                    text: "Away from home: install Tailscale (free) on the laptop and this phone, signed in to the same account. The laptop's code then carries its Tailscale address too, and the phone switches to it when the WiFi one doesn't answer."
+                    text: "On another network (this phone's hotspot, a friend's WiFi) the laptop gets a new address; the phone looks for it by itself when the saved ones don't answer. Away from home: install Tailscale (free) on the laptop and this phone, signed in to the same account. The laptop's code then carries its Tailscale address too, and the phone switches to it when the WiFi one doesn't answer."
                 }
                 Label { text: "Theme"; font.pixelSize: 20; Layout.topMargin: 16 }
                 ComboBox {
@@ -368,9 +382,9 @@ ApplicationWindow {
                     text: {
                         if (scanner.cameraWords !== "") return scanner.cameraWords
                         if (cameraLoader.status === Loader.Error)
-                            return "The camera can't be used in this copy of the app. Use a photo of the code, or paste its link."
+                            return "The camera can't be used in this copy of the app. Use a photo or screenshot of the code, or paste the Hub link."
                         if (cameraLoader.item && !cameraLoader.item.hasCamera)
-                            return "This phone has no camera Prometheus can use. Use a photo of the code, or paste its link."
+                            return "This phone has no camera Prometheus can use. Use a photo or screenshot of the code, or paste the Hub link."
                         if (cameraLoader.item && cameraLoader.item.problem !== "")
                             return "Camera problem: " + cameraLoader.item.problem
                         return bridge ? bridge.scanWords : ""
@@ -385,7 +399,7 @@ ApplicationWindow {
                         visible: photoLoader.status === Loader.Ready
                         onClicked: photoLoader.item.open()
                     }
-                    Button { Layout.fillWidth: true; text: "Paste its link"; flat: true; onClicked: bridge.pasteLink() }
+                    Button { Layout.fillWidth: true; text: "Paste the Hub link"; flat: true; onClicked: bridge.pasteLink() }
                     Button { objectName: "scanClose"; Layout.fillWidth: true; text: "Close"; onClicked: scanner.visible = false }
                 }
             }

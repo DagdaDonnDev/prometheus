@@ -15,12 +15,19 @@ Item {
     readonly property alias videoSink: view.videoSink
 
     MediaDevices { id: mediaDevices }
+    Component.onCompleted: if (bridge) bridge.note("cameras found: " + mediaDevices.videoInputs.length)
+    onBridgeChanged: if (bridge) bridge.note("cameras found: " + mediaDevices.videoInputs.length)
 
     CaptureSession {
         camera: Camera {
             id: cam
             active: root.running && root.hasCamera
             focusMode: Camera.FocusModeAuto
+            // into the phone's log (adb logcat | grep -i prometheus) — what went wrong, if anything
+            onErrorOccurred: function (error, errorString) {
+                if (root.bridge) root.bridge.note("camera error " + error + ": " + errorString)
+            }
+            onActiveChanged: if (root.bridge) root.bridge.note("camera " + (active ? "on" : "off"))
         }
         videoOutput: view
     }

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel,
     QLineEdit, QComboBox, QCheckBox, QPushButton,
     QTabWidget, QWidget, QSpinBox, QDoubleSpinBox,
-    QGroupBox, QFormLayout, QScrollArea, QPlainTextEdit, QStackedWidget
+    QGroupBox, QFormLayout, QScrollArea, QPlainTextEdit, QStackedWidget, QFrame
 )
 from PySide6.QtCore import Qt, QObject, QSize, QThread, QTimer, Signal
 
@@ -918,8 +918,18 @@ class SettingsForms:
         from ui.qr_view import QrView
         code_row = QHBoxLayout()
         code_row.setSpacing(16)
-        self._hub_code = QrView(220)
-        code_row.addWidget(self._hub_code, 0, Qt.AlignTop)
+        code_col = QVBoxLayout()
+        code_col.setSpacing(8)
+        self._hub_code = QrView(280)                 # bigger reads better through a phone camera
+        code_col.addWidget(self._hub_code)
+        # the same as words, to send to the phone in any app (then Paste the Hub link there)
+        self._hub_copy = QPushButton("Copy the Hub link")
+        icons.put(self._hub_copy, "copy", tip="The code's text — send it to yourself, then Paste the Hub link on the phone")
+        theme.fix_height(self._hub_copy, "row")
+        self._hub_copy.clicked.connect(self._copy_hub_link)
+        code_col.addWidget(self._hub_copy)
+        code_col.addStretch()
+        code_row.addLayout(code_col)
         self._hub_where = QLabel()
         self._hub_where.setObjectName("infoValue")
         self._hub_where.setWordWrap(True)
@@ -931,6 +941,22 @@ class SettingsForms:
         self.hub_status.setObjectName("infoLabel")
         self.hub_status.setWordWrap(True)
         form.addRow(self.hub_status)
+        # Windows: a network it calls Public may keep the phone out (checked on a thread)
+        self._hub_public = QFrame()
+        self._hub_public.setObjectName("checkNote")
+        public_row = QHBoxLayout(self._hub_public)
+        public_row.setContentsMargins(12, 8, 8, 8)
+        self._hub_public_words = QLabel("")
+        self._hub_public_words.setWordWrap(True)
+        public_row.addWidget(self._hub_public_words, 1)
+        self._hub_private_btn = QPushButton("Make it Private")
+        icons.put(self._hub_private_btn, "shield", tip="Windows asks first; then the phone can reach the Hub")
+        theme.fix_height(self._hub_private_btn, "row")
+        self._hub_private_btn.clicked.connect(self._make_network_private)
+        public_row.addWidget(self._hub_private_btn, 0, Qt.AlignTop)
+        self._hub_public.hide()
+        form.addRow(self._hub_public)
+        self._check_public_network()
         note = QLabel("Anyone with the token (or a photo of the code) can ask this computer, so only show it "
                       "to people you trust; New token shuts out everyone who had the old one. Without a "
                       "screen (a Pi): python main.py --headless prints the code in the console.")
@@ -943,6 +969,54 @@ class SettingsForms:
         self._hub_token.textChanged.connect(lambda *_: self._show_hub_where())
         self._show_hub_where()
         return w
+
+    def _copy_hub_link(self):
+        from PySide6.QtGui import QGuiApplication
+        QGuiApplication.clipboard().setText(getattr(self, "_hub_link_text", ""))
+        self._hub_copy.setText("Copied — send it to the phone")
+        QTimer.singleShot(4000, lambda: self._hub_copy.setText("Copy the Hub link"))
+
+    def _check_public_network(self):
+        """Step 1: ask Windows which networks it calls Public (PowerShell, on a thread)."""
+        from ui.threads import keep_alive
+        keep_alive(getattr(self, "_public_job", None))
+        self._public_job = _PublicCheck()
+        self._public_job.found.connect(self._show_public_network)
+        self._public_job.start()
+
+    def _show_public_network(self, public: list):
+        """Step 2: say so (a warning bar, plain words) with the one-click fix."""
+        if not public:
+            self._hub_public.hide()
+            return
+        self._public_alias = public[0]["alias"]
+        name = public[0]["name"] or self._public_alias or "this network"
+        self._hub_public_words.setText(
+            f"Windows calls the network \u201c{name}\u201d Public. If Prometheus was only allowed through the "
+            "firewall on Private networks, the phone can't reach the Hub on it (a phone's hotspot usually "
+            "counts as Public). Make it Private — Windows asks first — or, by hand: the WiFi icon › this "
+            "network's Properties › Private network.")
+        self._hub_private_btn.setEnabled(bool(self._public_alias))
+        self._hub_public.show()
+
+    def _make_network_private(self):
+        alias = getattr(self, "_public_alias", "")
+        if not alias:
+            return
+        self._hub_private_btn.setEnabled(False)
+        self._hub_public_words.setText("Waiting for Windows (it asks whether to allow the change)…")
+        from ui.threads import keep_alive
+        keep_alive(getattr(self, "_private_job", None))
+        self._private_job = _MakePrivate(alias)
+        self._private_job.done.connect(self._made_private)
+        self._private_job.start()
+
+    def _made_private(self, problem: str):
+        if problem:
+            self._hub_public_words.setText(f"Windows didn't change it: {problem}")
+            self._hub_private_btn.setEnabled(True)
+            return
+        self._check_public_network()
 
     def _new_hub_token(self):
         from core.hub.server import new_token
@@ -959,8 +1033,9 @@ class SettingsForms:
         token = self._hub_token.text().strip()
         wifi = [a for a in self._addresses if net.kind(a) != "internet"]
         far = [a for a in self._addresses if net.kind(a) == "internet"]
-        lines = ["Scan this with the Prometheus phone app (Settings › Scan the Hub's code)."
-                 if token else "Turn the Hub on (or press New token) to make its code."]
+        lines = ["Scan this with the Prometheus phone app (Settings › Scan the Hub's code). No luck with "
+                 "the camera? Copy the Hub link, send it to yourself in any app, and Paste the Hub link "
+                 "on the phone." if token else "Turn the Hub on (or press New token) to make its code."]
         lines.append("On this WiFi: " + (", ".join(wifi) if wifi else "this computer isn't on a network"))
         if far:
             lines.append("Over the internet (Tailscale): " + ", ".join(far))
@@ -972,9 +1047,10 @@ class SettingsForms:
         lines.append(f"Token: {token or '(made when the Hub starts)'}")
         self._hub_where.setText("\n".join(lines))
         name = getattr(self.config, "assistant_name", "") or "Prometheus"
-        self._hub_code.set_text(net.hub_link(self._addresses, port, token, name)
-                                if token and self._addresses else "")
-        self._hub_code.setVisible(bool(token and self._addresses))
+        self._hub_link_text = net.hub_link(self._addresses, port, token, name) if token and self._addresses else ""
+        self._hub_code.set_text(self._hub_link_text)
+        self._hub_code.setVisible(bool(self._hub_link_text))
+        self._hub_copy.setVisible(bool(self._hub_link_text))
 
     def _build_about_tab(self) -> QWidget:
         w = QWidget()
@@ -1329,3 +1405,27 @@ class SettingsPage(SettingsForms, QWidget):
     def _saved(self):
         self.changed.emit()
 
+
+class _PublicCheck(QThread):
+    """core.hub.net.public_networks() off the UI thread (PowerShell takes a second or two)."""
+    found = Signal(list)
+
+    def run(self):
+        from core.hub import net
+        try:
+            self.found.emit(net.public_networks())
+        except Exception:
+            self.found.emit([])
+
+
+class _MakePrivate(QThread):
+    """core.hub.net.make_private(alias): Windows' own "allow changes?" box, then the change."""
+    done = Signal(str)
+
+    def __init__(self, alias: str):
+        super().__init__()
+        self.alias = alias
+
+    def run(self):
+        from core.hub import net
+        self.done.emit(net.make_private(self.alias))
